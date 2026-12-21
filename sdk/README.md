@@ -1,8 +1,8 @@
 # Runbox SDKs
 
 The [agent protocol guide](../docs/agent-api.md) maps all three SDKs to the
-same text, patch, job, stream, terminal and MCP operations. Build SDKs
-and server from this checkout to use the new methods before a release.
+same text, patch, job, stream, terminal and MCP operations. Use version 0.3.0 or
+later of both the SDK and the server for these operations.
 
 | Language | Install | Source |
 |---|---|---|

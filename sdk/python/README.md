@@ -61,7 +61,7 @@ them by that path. `exec` returns the parsed JSON response, including
 
 ## Agent operations
 
-From the repository root, run `python -m pip install './sdk/python[mcp]'`
+Use Runbox 0.3.0 or later. Run `python -m pip install 'runbox-sdk[mcp]'`
 to include the optional MCP client. The standard install includes urllib3
 and websockets. Use the client from the quick start.
 
@@ -87,7 +87,7 @@ asyncio.run(inspect_file())
 ```
 
 Use `client.exec("rg -n -- print hello.py")` to search. See
-[protocols and methods](../../docs/agent-api.md) and the
+[protocols and methods](https://github.com/xy200303/runbox/blob/main/docs/agent-api.md) and the
 [Python streaming and terminal examples](../../tests/integration/test_sdks.py).
 
 ## Files
@@ -198,6 +198,6 @@ request too large.
 
 ## Links
 
-- API reference: [docs/api.md](../../docs/api.md)
-- Deployment and hardening: [docs/deployment.md](../../docs/deployment.md)
-- Changelog: [CHANGELOG.md](../../CHANGELOG.md)
+- API reference: [docs/api.md](https://github.com/xy200303/runbox/blob/main/docs/api.md)
+- Deployment and hardening: [docs/deployment.md](https://github.com/xy200303/runbox/blob/main/docs/deployment.md)
+- Changelog: [CHANGELOG.md](https://github.com/xy200303/runbox/blob/main/CHANGELOG.md)

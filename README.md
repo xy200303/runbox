@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://github.com/xy200303/runbox/actions/workflows/ci.yml"><img src="https://github.com/xy200303/runbox/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
-  <img src="https://img.shields.io/badge/version-0.2.5-2563EB?style=for-the-badge" alt="Version 0.2.5">
+  <img src="https://img.shields.io/badge/version-0.3.0-2563EB?style=for-the-badge" alt="Version 0.3.0">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/license-MIT-16A34A?style=for-the-badge" alt="MIT license">
   <img src="https://img.shields.io/badge/docker-ready-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker ready">
@@ -95,21 +95,18 @@ Choose Runbox when you want one container next to your application, semi-trusted
 
 ## Docker images
 
-Build from source for the new [Linux tools and LaTeX workflow](docs/toolchain.md).
-Run `command -v rg` to locate ripgrep in the workspace. The published
-image sizes below refer to v0.2.5, before the new tools.
+Runbox 0.3.0 ships [Linux tools and LaTeX support](docs/toolchain.md).
+All three variants expose the same API. The service starts as root in the
+container and switches to a dedicated UID for each workspace.
 
-Three variants share the same API and run as root inside the container so they
-can assign per-identity UIDs:
+| Variant | Pull | Use |
+|---|---|---|
+| `full` | `docker pull xy200303/runbox:latest` | Toolbox plus Chinese LaTeX, Office documents and scientific computing |
+| `minimal` | `docker pull xy200303/runbox:latest-minimal` | Git, ripgrep, Python, Node.js and PDF text extraction |
+| `toolbox` | `docker pull xy200303/runbox:latest-toolbox` | Minimal plus native builds, testing, linting and TypeScript |
 
-| Variant | Pull | Download | Use |
-|---|---|---|---|
-| `full` | `docker pull xy200303/runbox:latest` | ~600 MB | Office documents, spreadsheets, pandas/numpy, native builds |
-| `minimal` | `docker pull xy200303/runbox:latest-minimal` | ~170 MB | Code, text, PDF extraction |
-| `toolbox` | `docker pull xy200303/runbox:latest-toolbox` | ~285 MB | Compiling without the Office layer |
-
-Versioned tags follow the release, for example `v0.2.5`, `v0.2.5-minimal` and
-`v0.2.5-toolbox`.
+Versioned tags follow the release, for example `v0.3.0`, `v0.3.0-minimal` and
+`v0.3.0-toolbox`.
 
 Run any variant with the same command; only the image tag changes:
 
@@ -469,7 +466,7 @@ Authentication is `Authorization: Bearer <RUNBOX_API_KEY>`. `/health` and `/read
 | POST | `/v1/patch` | Check or apply Git diffs |
 | WS | `/v1/terminal` | Interactive Linux terminal |
 | MCP | `/mcp` | Streamable HTTP tools |
-| GET / PUT / PATCH | `/v1/text?path=src/main.py` | [Read lines, write UTF-8 text or edit multiple matches](docs/api.md#text-files) in source builds |
+| GET / PUT / PATCH | `/v1/text?path=src/main.py` | [Read lines, write UTF-8 text or edit multiple matches](docs/api.md#text-files) |
 | POST | `/v1/files` | Upload one file; returns its path |
 | POST | `/v1/files/batch` | Upload several files; returns their paths |
 | GET | `/v1/path?path=out/x` | Download by workspace path |
@@ -478,7 +475,7 @@ Authentication is `Authorization: Bearer <RUNBOX_API_KEY>`. `/health` and `/read
 | DELETE | `/v1/workspace` | Remove the workspace |
 
 Run `rg -n`, `rg --json` or `find` with `/v1/exec` or the MCP `execute_command` tool.
-See the [HTTP API](docs/api.md) and the [agent protocols and SDK guide](docs/agent-api.md). Build from the current checkout for the new endpoints.
+See the [HTTP API](docs/api.md) and the [agent protocols and SDK guide](docs/agent-api.md). Use a 0.3.0 or newer runner for the new endpoints.
 
 ## Batch download
 
@@ -597,7 +594,7 @@ Durations accept `30s`, `15m`, `7d` or bare seconds; sizes accept `20MiB`, `20MB
 
 ## Image contents
 
-These capabilities describe builds from the current source tree. Query
+These capabilities describe the 0.3.0 images. Query
 `GET /v1/capabilities` to check a running image.
 
 | Capability | Full | Minimal | Toolbox |

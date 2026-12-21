@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="https://github.com/xy200303/runbox/actions/workflows/ci.yml"><img src="https://github.com/xy200303/runbox/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI 状态"></a>
-  <img src="https://img.shields.io/badge/version-0.2.5-2563EB?style=for-the-badge" alt="版本 0.2.5">
+  <img src="https://img.shields.io/badge/version-0.3.0-2563EB?style=for-the-badge" alt="版本 0.3.0">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go 1.26">
   <img src="https://img.shields.io/badge/license-MIT-16A34A?style=for-the-badge" alt="MIT 许可证">
   <img src="https://img.shields.io/badge/docker-ready-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker">
@@ -95,17 +95,15 @@ Runbox 采用 **dify-sandbox 的形态**：一个长期运行的容器，承载�
 
 ## 镜像
 
-当前源码构建的镜像提供 [Linux 命令行工具和 LaTeX 编译环境](docs/toolchain.md)。在工作区用 `command -v rg` 检查 ripgrep 的安装路径。下表体积来自已发布的 v0.2.5，新增工具需要从源码构建。
+Runbox 0.3.0 内置 [Linux 命令行工具与 LaTeX 编译环境](docs/toolchain.md)。三个镜像共用同一套 API。容器内的服务以 root 启动，再为工作区分配独立 UID。
 
-三个变体共用同一套 API；容器内以 root 启动，才能为每个身份分配独立 UID：
+| 变体 | 拉取 | 适用 |
+|---|---|---|
+| `full` | `docker pull xy200303/runbox:latest` | 在 toolbox 基础上增加中文 LaTeX、Office 文档处理与科学计算 |
+| `minimal` | `docker pull xy200303/runbox:latest-minimal` | Git、ripgrep、Python、Node.js 和 PDF 文本提取 |
+| `toolbox` | `docker pull xy200303/runbox:latest-toolbox` | 在 minimal 基础上增加原生编译、测试、代码检查和 TypeScript |
 
-| 变体 | 拉取 | 解包后体积 | 适用 |
-|---|---|---|---|
-| `full` | `docker pull xy200303/runbox:latest` | 约 1.4GB | Office 文档、表格、pandas/numpy |
-| `minimal` | `docker pull xy200303/runbox:latest-minimal` | 约 585MB | 代码、文本、PDF 提取 |
-| `toolbox` | `docker pull xy200303/runbox:latest-toolbox` | minimal + 约 300MB | 需要编译原生扩展的包 |
-
-版本 tag 跟随 release，例如 `v0.2.5`、`v0.2.5-minimal`、`v0.2.5-toolbox`。
+固定版本可使用标签  `v0.3.0`、`v0.3.0-minimal`、`v0.3.0-toolbox`。
 
 三个变体用同一条命令启动，只换镜像 tag：
 
@@ -397,7 +395,7 @@ file.pipe(res)
 | POST | `/v1/patch` | 检查或应用 Git 补丁 |
 | WS | `/v1/terminal` | Linux 交互终端 |
 | MCP | `/mcp` | Streamable HTTP 工具调用 |
-| GET / PUT / PATCH | `/v1/text?path=src/main.py` | 按行续读、写入、批量精确替换（源码构建） |
+| GET / PUT / PATCH | `/v1/text?path=src/main.py` | 按行续读、写入、批量精确替换 |
 | POST | `/v1/files` | 上传单个文件，返回路径 |
 | POST | `/v1/files/batch` | 一次上传多个文件，返回路径 |
 | GET | `/v1/path?path=out/x` | 按工作区路径下载 |
@@ -407,7 +405,7 @@ file.pipe(res)
 
 搜索时直接用 `/v1/exec` 或 MCP `execute_command` 运行 `rg -n`、`rg --json` 或 `find`。
 
-新增接口请从源码构建。[HTTP API](docs/api.md) 和[协议与 SDK 对照表](docs/agent-api.md)列出调用方式。[Agent 接入示例](docs/agent-file-operations.zh-CN.md)说明怎样处理重复匹配、长行和后台任务。
+新增接口需要 0.3.0 或更高版本。[HTTP API](docs/api.md) 和[协议与 SDK 对照表](docs/agent-api.md)列出调用方式。[Agent 接入示例](docs/agent-file-operations.zh-CN.md)说明怎样处理重复匹配、长行和后台任务。
 
 ## 批量下载
 
@@ -516,7 +514,7 @@ RUNBOX_ROOT/
 
 ## 镜像内容
 
-以下能力对应当前源码的构建目标。调用方也可以通过 `GET /v1/capabilities` 查询运行中镜像的能力。
+以下能力对应 0.3.0 镜像。调用方也可以通过 `GET /v1/capabilities` 查询运行中镜像的能力。
 
 | 能力 | 完整镜像 | 精简镜像 | Toolbox |
 |---|---|---|---|

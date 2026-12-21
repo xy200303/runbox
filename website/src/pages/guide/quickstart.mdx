@@ -30,16 +30,16 @@ docker run -d --name runbox \
 
 ```bash
 curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"0.2.5","uptime_seconds":2}
+# {"status":"healthy","version":"v0.3.0","uptime_seconds":2}
 ```
 
-以下体积来自 v0.2.5 的 amd64 发布记录。当前源码版的工具清单见[部署与加固](/guide/deploy)。
+需要固定版本时，使用下表中的标签。完整工具清单见[部署与加固](/guide/deploy)。
 
-| Tag | 下载体积 | 适合 |
+| 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
-| `latest-minimal` | 约 170 MB 下载 | 代码、文本、PDF 抽取 |
-| `latest` | 约 600 MB 下载 | Office 文档、表格、pandas/numpy、原生扩展编译 |
-| `latest-toolbox` | 约 285 MB 下载 | 只编译，不需要 Office |
+| `v0.3.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
+| `v0.3.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
+| `v0.3.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
 ## 2. 跑一条命令
 
@@ -110,7 +110,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用当前源码版服务端和 SDK。
+构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用 0.3.0 或更高版本的服务端和 SDK。
 
 ## 下一步
 

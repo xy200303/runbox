@@ -54,7 +54,7 @@ Express handler). Attachments land in `files/<name>` inside the workspace.
 
 ## Agent operations
 
-Build from the current checkout to try these methods. Use the same
+These methods require Runbox 0.3.0 or later. Use the same
 client as in the quick start.
 
 ```ts
@@ -78,7 +78,7 @@ try {
 }
 ```
 
-See [protocols and methods](../../docs/agent-api.md) and the
+See [protocols and methods](https://github.com/xy200303/runbox/blob/main/docs/agent-api.md) and the
 [Node streaming and terminal examples](../../tests/integration/node_sdk.mjs).
 
 ## Files
@@ -175,6 +175,6 @@ file-backed uploads when available). Ships ESM with TypeScript types. Terminals 
 
 ## Links
 
-- API reference: [docs/api.md](../../docs/api.md)
-- Deployment and hardening: [docs/deployment.md](../../docs/deployment.md)
-- Changelog: [CHANGELOG.md](../../CHANGELOG.md)
+- API reference: [docs/api.md](https://github.com/xy200303/runbox/blob/main/docs/api.md)
+- Deployment and hardening: [docs/deployment.md](https://github.com/xy200303/runbox/blob/main/docs/deployment.md)
+- Changelog: [CHANGELOG.md](https://github.com/xy200303/runbox/blob/main/CHANGELOG.md)

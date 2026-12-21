@@ -6,7 +6,7 @@ description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式�
 
 # Agent 接入
 
-本页以仓库源码版为准。先用 `GET /v1/capabilities` 查看服务端的 `features`，远端发布镜像和软件包可能还没有这些功能。接入时使用[相同的身份头](/guide/identity)，将 Runner 密钥保存在服务端。
+以下操作需要 Runbox 0.3.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`。接入时使用[相同的身份头](/guide/identity)，将 Runner 密钥保存在服务端。
 
 ## 选择执行方式
 
@@ -17,7 +17,7 @@ description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式�
 | 提交耗时测试 | `POST /v1/jobs` | 已受理的任务继续运行 |
 | 调试交互式程序 | `GET /v1/terminal` 升级为 WebSocket | 关闭终端 |
 
-源码版 Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 [HTTP 流式传输](/guide/api#下载)。
+Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 [HTTP 流式传输](/guide/api#下载)。
 
 ## 搜索和编辑文件
 

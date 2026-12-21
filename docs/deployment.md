@@ -2,19 +2,14 @@
 
 ## Image variants
 
-The table describes the v0.2.5 release. For builds from this branch see
-[Linux toolchain](toolchain.md) for the additional packages in each target.
+All v0.3.0 variants share the same API. See the [Linux toolchain](toolchain.md)
+for a detailed package list.
 
-| Target | Contents | Rough size | Use |
-|---|---|---|---|
-| `full` (default) | Debian 12 slim, agent CLI, Python/Node, poppler, `build-essential`, LibreOffice, CJK fonts, data libraries | ~600 MB download | Document work and native builds |
-| `minimal` | Debian 12 slim, agent CLI, Python/Node, poppler; no LibreOffice/CJK/data libraries | ~170 MB download | Code/text workloads |
-| `toolbox` | minimal plus `build-essential` and development headers | ~285 MB download | Compilation only, no LibreOffice |
-
-The sizes are amd64 download sizes from the published registry manifests;
-unpacked footprints are roughly three to four times larger. `full` is the
-default because document conversion is the common agent workload; use
-`minimal` when size matters.
+| Target | Contents | Use |
+|---|---|---|
+| `full` (default) | Toolbox plus TeX Live, CJK fonts, Pandoc, LibreOffice and scientific Python | Chinese LaTeX, document conversion and data analysis |
+| `minimal` | Debian 12 slim, Git, ripgrep, Python, Node.js and Poppler | Code, text and PDF extraction |
+| `toolbox` | Minimal plus native build tools, Git LFS, pytest, TypeScript and formatters | Compilation and testing |
 
 ### Why Debian slim
 
@@ -66,9 +61,9 @@ Prebuilt multi-arch images are published by the `docker` workflow:
 ```text
 xy200303/runbox:latest
 xy200303/runbox:latest-minimal
-xy200303/runbox:v0.2.5
-xy200303/runbox:v0.2.5-minimal
-xy200303/runbox:v0.2.5-toolbox
+xy200303/runbox:v0.3.0
+xy200303/runbox:v0.3.0-minimal
+xy200303/runbox:v0.3.0-toolbox
 ```
 
 Pin a version tag in production; do not rely on `latest`.

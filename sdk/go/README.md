@@ -85,8 +85,7 @@ so the command refers to them by that relative path. `Result` carries
 
 ## Agent operations
 
-Use a client bound to one identity. Build from this checkout for these
-methods. The example fits inside the quick start's `main` function.
+Use a client bound to one identity. These methods require Runbox 0.3.0 or later. The example fits inside the quick start's `main` function.
 
 ```go
 ctx := context.Background()

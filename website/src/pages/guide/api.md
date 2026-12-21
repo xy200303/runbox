@@ -25,9 +25,9 @@ description: Runbox 的 HTTP 接口一览：执行、上传、按路径下载、
 | `GET` | `/v1/archive?path=out&path=tmp` | 文件或目录打包成 tar 下载 |
 | `DELETE` | `/v1/workspace` | 删除该身份的工作区 |
 
-## 源码版接口
+## Agent 接口
 
-通过 `GET /v1/capabilities` 检查版本和功能。调用方式见 [Agent 接入](/guide/agent)。
+以下接口从 0.3.0 开始提供。通过 `GET /v1/capabilities` 检查版本和功能。调用方式见 [Agent 接入](/guide/agent)。
 
 | Method | Path | 用途 |
 | --- | --- | --- |

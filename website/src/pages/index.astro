@@ -29,7 +29,7 @@ const faqs = [
   <section class="hero">
     <div class="container hero-row">
       <div class="hero-text">
-        <a class="release" href={repo + '/releases'}><span></span>开源项目 <i></i> MIT 许可 <Icon name="next" size={14}/></a>
+        <a class="release" href={repo + '/releases/tag/v0.3.0'}><span></span>Runbox v0.3.0 <i></i> MIT 许可 <Icon name="next" size={14}/></a>
         <h1 lang="en">Run in a box.</h1>
         <p class="subtitle">为 AI Agent 打造的轻量执行沙箱</p>
         <p class="summary">在一台服务器上，为每个 Agent 提供独立的 Linux 工作区。<wbr />执行代码、编辑文件、安装依赖，随时按路径取回结果。</p>
@@ -67,7 +67,7 @@ const faqs = [
   <section class="variants">
     <div class="container">
       <h2>按工作内容选择镜像</h2>
-      <p>下面的工具清单对应当前源码。每个版本都可以在仓库根目录单独构建。</p>
+      <p>0.3.0 提供三个镜像，均支持 Linux amd64 和 arm64。</p>
       <div class="image-lines">
         {images.map(([name, role, body]) => <div class="image-line">
           <b>{name}</b><strong>{role}</strong><p>{body}</p>

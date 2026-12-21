@@ -78,7 +78,7 @@ No authentication. Suitable for container probes.
 ```json
 {
   "status": "healthy",
-  "version": "0.2.5",
+  "version": "v0.3.0",
   "uptime_seconds": 42
 }
 ```
@@ -120,7 +120,7 @@ and paths never become labels.
 
 ```json
 {
-  "version": "0.2.5",
+  "version": "v0.3.0",
   "os": "linux",
   "arch": "amd64",
   "limits": {
@@ -159,7 +159,7 @@ for using the installed tools through `POST /v1/exec`.
 
 ## Text files
 
-Source builds with `features.text_api` support the following operations. All
+Runners with `features.text_api` support the following operations. All
 requests use the usual bearer token and identity headers. Paths are relative
 to that identity's workspace. Only regular UTF-8 files without NUL bytes
 are accepted. Symlinks are rejected, including in parent directories.

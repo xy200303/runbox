@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 — 2026-12-21
+
+Runbox now supports interactive agent workflows across the Go, Python and
+Node.js SDKs. Upgrade the runner and SDKs together to use the new endpoints.
+
+- Read UTF-8 text by line or byte offset, replace files, apply exact edits
+  and check or apply unified diffs. Callers coordinate concurrent writes.
+- Stream command output over NDJSON, run background jobs with incremental logs
+  and cancellation, or open interactive Linux terminals over WebSocket.
+- Connect MCP clients through Streamable HTTP at `/mcp`. File uploads and
+  downloads still use streaming HTTP. Use `rg` and other standard CLI tools
+  through command execution for search.
+- Choose a minimal image for file and code tasks, toolbox for native builds
+  and linting, or full for Chinese LaTeX, Office and scientific computing.
+  For source builds, use `deploy/Dockerfile.full`, `deploy/Dockerfile.toolbox`
+  or `deploy/Dockerfile.minimal`. The Compose file remains at the root.
+- Update the Go networking dependency to address
+  [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052).
+- Publish the [Astro documentation](https://runbox.xyun.dev/guide/agent) and
+  [performance and security report](https://runbox.xyun.dev/validation),
+  including the PDF, LaTeX sources and raw measurements.
+
 ## 0.2.5 — 2026-11-05
 
 - Images are published to Docker Hub (`xy200303/runbox`) instead of GHCR, so

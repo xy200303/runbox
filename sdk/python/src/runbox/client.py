@@ -103,7 +103,7 @@ class Client:
         identity: Optional[Identity] = None,
         extra: Optional[Dict[str, str]] = None,
     ) -> Dict[str, str]:
-        headers = {"Accept": "application/json", "User-Agent": "runbox-python/0.2.5"}
+        headers = {"Accept": "application/json", "User-Agent": "runbox-python/0.3.0"}
         selected = self._resolve_identity(identity)
         if selected is not None:
             headers.update(selected.headers())

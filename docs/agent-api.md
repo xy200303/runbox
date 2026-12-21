@@ -1,8 +1,8 @@
 # Agent protocols and SDKs
 
-Build the runner and SDKs from the same checkout. Use `GET /v1/capabilities`
+Use Runbox 0.3.0 or later for the runner and SDKs. Use `GET /v1/capabilities`
 to check `features.text_api`, `apply_patch`, `jobs`, `exec_stream`,
-`terminal` and `mcp`. Previously released images may lack these endpoints.
+`terminal` and `mcp`. Earlier images may lack these endpoints.
 
 All examples assume the [normal authentication and identity headers](api.md#authentication-and-identity).
 Use one client per identity or the SDK's explicit identity override. A
