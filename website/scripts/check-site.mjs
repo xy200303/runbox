@@ -27,6 +27,9 @@ for (const url of urls) {
   const zh = origin + (slug || '/')
   const en = origin + '/en' + slug
   const html = read((pathname === '/' ? '' : pathname.slice(1) + '/') + 'index.html')
+  if (pathname !== '/') {
+    assert(read(pathname.slice(1) + '.html') === html, 'Missing legacy HTML entry: ' + pathname)
+  }
   const head = html.split('</head>')[0]
   assert(urls.has(zh) && urls.has(en), 'Missing translation for ' + url)
   assert(head.includes(`rel="canonical" href="${url}"`), 'Incorrect canonical URL: ' + url)

@@ -27,4 +27,4 @@ npm run build
 npm run preview
 ```
 
-构建会执行类型检查、静态渲染和[站点检查](scripts/check-site.mjs)，核对公开网址、语言对应关系、搜索索引、Markdown、结构化数据与报告文件。[Pages 工作流](../.github/workflows/pages.yml) 只发布 `dist/public/`，部署环境无需 Node.js 服务。
+构建会执行类型检查、静态渲染和[站点检查](scripts/check-site.mjs)，核对公开网址、语言对应关系、搜索索引、Markdown、结构化数据与报告文件。[Pages 工作流](../.github/workflows/pages.yml) 只发布 `dist/public/`，部署环境无需 Node.js 服务。静态文件同时保留旧版 `.html` 地址，例如 `/guide/api.html` 和 `/guide/api/` 共用同一个规范网址 `/guide/api`。

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { home } from '../src/home.ts'
 import { origin, repo, report, sources, version } from '../src/site.ts'
 
@@ -42,6 +42,12 @@ for (const lang of ['zh', 'en']) {
   ])
   index.push('', en ? '## English' : '## 简体中文', '')
   for (const page of [landing, ...docs]) {
+    // GitHub Pages used to serve /guide/api.html at both /guide/api and
+    // /guide/api.html. Keep bookmarks and incoming links to those files valid.
+    if (page.href !== '/') {
+      const path = page.href.slice(1)
+      copyFileSync(new URL(path + '/index.html', output), new URL(path + '.html', output))
+    }
     index.push(`- [${page.title}](${origin}${page.href}) ([Markdown](${origin}/${file(page)})) — ${page.text}`)
     full.push('', read(file(page)).trim())
   }
