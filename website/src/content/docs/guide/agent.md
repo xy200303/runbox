@@ -1,4 +1,5 @@
 ---
+icon: Bot
 title: Agent 接入
 description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式命令、后台任务与交互式终端。
 ---

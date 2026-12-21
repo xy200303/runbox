@@ -120,6 +120,6 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `
 
 ## 参与开发
 
-Go 服务入口在 [cmd/runboxd](cmd/runboxd)，执行与存储逻辑在 [internal](internal)，镜像构建文件在 [deploy](deploy)，中英文 Starlight 官网在 [website](website)。提交 PR 前请运行 `make check`。
+Go 服务入口在 [cmd/runboxd](cmd/runboxd)，执行与存储逻辑在 [internal](internal)，镜像构建文件在 [deploy](deploy)，中英文 Fumapress 官网在 [website](website)。提交 PR 前请运行 `make check`。
 
 [架构设计](docs/architecture.md) · [工程文档](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [报告安全问题](SECURITY.md) · [MIT 许可证](LICENSE)

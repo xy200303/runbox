@@ -1,4 +1,5 @@
 ---
+icon: UserRound
 title: Identities and isolation
 description: Choose identity headers, understand persistent Linux UID allocation, and configure a gateway for a shared Runbox container.
 ---

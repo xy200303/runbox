@@ -1,4 +1,5 @@
 ---
+icon: Server
 title: 部署与加固
 description: 卷布局、能力集、反向代理、资源上限，以及 egress 与磁盘配额该放在哪一层。
 ---

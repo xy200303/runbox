@@ -1,4 +1,5 @@
 ---
+icon: UserRound
 title: 身份模型
 description: Runbox 的两种身份写法、规范化规则、UID 分配与隔离边界。
 ---
@@ -10,7 +11,7 @@ Runbox 的隔离单位是**身份**。每个请求必须带且只带一种身份
 | 模式 | 请求头 | 什么时候用 |
 | --- | --- | --- |
 | 单标识 | `X-Runbox-Identity: <token>` | 调用方已经有一份不透明的用户标识 |
-| 分层 | `X-Runbox-Namespace: <namespace>`<br>`X-Runbox-Principal: <principal>` | 需要租户 + 用户两层结构，后续按租户做统计或运营 |
+| 分层 | `X-Runbox-Namespace: <namespace>`<br />`X-Runbox-Principal: <principal>` | 需要租户 + 用户两层结构，后续按租户做统计或运营 |
 
 约束：
 

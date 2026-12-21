@@ -1,0 +1,7 @@
+{
+  "pages": [
+    "---Getting started---", "guide/quickstart", "guide/identity", "guide/deploy",
+    "---Development---", "guide/agent", "guide/api", "guide/latex",
+    "---Evaluation---", "validation"
+  ]
+}

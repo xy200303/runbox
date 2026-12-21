@@ -1,9 +1,8 @@
 ---
+icon: Rocket
 title: 快速开始
 description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go 执行命令并下载产物。
 ---
-
-import CodeTabs from "../../../components/CodeTabs.astro"
 
 准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。以下命令在同一个终端中执行，以便后续请求读取密钥。
 
@@ -89,7 +88,80 @@ curl -fsS "http://localhost:8099/v1/archive?path=out" \
 
 在同一个终端中安装你需要的 SDK。示例从环境变量读取上一步生成的密钥。使用 Node.js 时请选择 ES 模块，Go 示例应放在已初始化的 Go 模块中。
 
-<CodeTabs />
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```bash
+python -m pip install runbox-sdk
+```
+
+```python
+import os
+from runbox import Client, Identity
+
+client = Client(
+    "http://127.0.0.1:8099",
+    api_key=os.environ["RUNBOX_API_KEY"],
+    identity=Identity(token="alice"),
+)
+client.write_text("hello.py", "print(6 * 7)")
+result = client.exec("python3 hello.py")
+print(result["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```bash
+npm install runbox-sdk
+```
+
+```js
+import { Client } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  apiKey: process.env.RUNBOX_API_KEY,
+  identity: { token: 'alice' },
+})
+
+const result = await client.exec('python3 -c "print(6 * 7)"')
+console.log(result.stdout)
+```
+
+</Tab>
+<Tab value="Go">
+
+```bash
+go get github.com/xy200303/runbox/sdk/go
+```
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "os"
+    sandbox "github.com/xy200303/runbox/sdk/go"
+)
+
+func main() {
+    client, err := sandbox.NewClient(sandbox.ClientOptions{
+        BaseURL: "http://127.0.0.1:8099",
+        APIKey: os.Getenv("RUNBOX_API_KEY"),
+        Identity: sandbox.TokenIdentity("alice"),
+    })
+    if err != nil { panic(err) }
+    result, err := client.Run(context.Background(),
+        sandbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
+    if err != nil { panic(err) }
+    fmt.Println(result.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
 
 ## 5. 从源码构建
 

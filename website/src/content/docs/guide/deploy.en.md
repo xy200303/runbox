@@ -1,4 +1,5 @@
 ---
+icon: Server
 title: Deployment and hardening
 description: Compare the three Runbox images, persist SQLite and workspaces, configure a reverse proxy and set container resource limits.
 ---

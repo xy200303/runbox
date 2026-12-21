@@ -1,18 +1,14 @@
 ---
+icon: ChartNoAxesCombined
 title: Performance and security report
-sidebar:
-  label: Benchmarks
 description: Inspect Runbox command latency, successful throughput, file transfer and isolation tests on a two-CPU Linux container. Download the PDF, raw data and LaTeX sources.
 ---
-
-import Throughput from '../../../components/Throughput.astro'
-import ReportFiles from '../../../components/ReportFiles.astro'
 
 21 December 2026 · Linux container · 2 CPUs · 2 GiB RAM · loopback · tmpfs
 
 A short command took **3.99 ms** at the median. Adding 10,000 empty files raised that to **75.51 ms**. A direct 4 KiB read in the larger workspace took **0.63 ms**. When the path is known, use the [text API](/en/guide/agent#search-and-edit).
 
-<ReportFiles />
+[Read the 13-page PDF (Chinese)](/reports/runbox_benchmark_report.pdf) · [Download LaTeX and raw data](/reports/runbox_benchmark_sources.zip)
 
 ## Correctness and security
 
@@ -29,7 +25,7 @@ With a 64 KiB quota, a command wrote 128 KiB. The next command returned `409 quo
 
 ## Throughput
 
-<Throughput />
+<Throughput lang="en" />
 
 Each client used a separate identity and a persistent connection, running 16 sequential `printf ok` commands per round for five rounds. Rates are the median successful requests per second. Rejected requests are reported separately.
 

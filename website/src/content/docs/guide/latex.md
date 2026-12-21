@@ -1,4 +1,5 @@
 ---
+icon: FileText
 title: 编译中文 LaTeX
 description: 用 Runbox full 镜像和 Python SDK 写入 UTF-8 源文件，通过 latexmk、XeLaTeX 与中文字体生成 PDF，按工作区路径下载。
 ---

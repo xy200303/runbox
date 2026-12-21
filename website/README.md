@@ -1,6 +1,8 @@
 # Runbox 官网
 
-[runbox.xyun.dev](https://runbox.xyun.dev) 使用 Astro 和 Starlight 静态构建，GitHub Pages 自动发布。建议使用 Node.js 24。在 `website/` 目录执行以下命令。
+[runbox.xyun.dev](https://runbox.xyun.dev) 采用 Fumapress 独立版，以 Waku、React、TypeScript 和 Vite 构建静态站点。文档使用 Fumadocs UI 的 Spacious 布局。开发环境与 CI 都建议使用 Node.js 24。
+
+在 `website/` 目录运行以下命令启动开发服务器。
 
 ```sh
 npm ci
@@ -9,14 +11,14 @@ npm run dev
 
 ## 内容与导航
 
-- [中文首页与指南](src/content/docs/) 对应根路径，[英文文档](src/content/docs/en/) 对应 `/en`。新增页面时同时提供两个语言版本，在 [astro.config.mjs](astro.config.mjs) 注册侧边栏条目。
-- [组件](src/components/) 负责首页、品牌、SDK 示例、分享信息和报告图表。主题样式在 [theme.css](src/styles/theme.css)，版本和公共资源路径在 [site.ts](src/site.ts)。
-- [路由中间件](src/routes.ts) 保留无扩展名的公开链接。Starlight 生成语言关联、站点地图和 Pagefind 索引，构建预览中可以使用 `Ctrl K` 或 `⌘ K` 搜索。
-- [llms.txt](src/pages/llms.txt.ts) 根据文档集合生成双语索引和测试来源。[search.json](src/pages/search.json.ts) 供旧版客户端使用。
+- [首页](src/pages/index.tsx) 由中英文共用，样式见 [home.css](src/styles/home.css)。[app.css](src/app.css) 包含站点主题、字体和文档排版。版本及公共链接集中在 [site.ts](src/site.ts)。
+- 在 [文档目录](src/content/docs/) 维护 Markdown 和 MDX。中文使用默认文件名，英文使用同目录的 `.en.md` 或 `.en.mdx` 文件。例如 `guide/api.md` 和 `guide/api.en.md` 分别对应 `/guide/api` 与 `/en/guide/api`。
+- 新增页面时同步修改 [中文导航](src/content/docs/meta.json) 和 [英文导航](src/content/docs/meta.en.json)。侧边栏、语言切换与全文搜索由 [press.config.tsx](press.config.tsx) 配置。按 `Ctrl K` 或 `⌘ K` 搜索当前语言的文档。
+- [元数据](src/metadata.ts) 包括分享卡片与 JSON-LD。Fumapress 生成规范网址、语言关联、站点地图、逐页 Markdown 和全文文件。构建时[补充双语索引和报告来源](scripts/prepare-site.mjs)。[search.json](src/pages/_api/search.json.ts) 继续为原有客户端提供页面与章节链接。
 
-## 更新验证报告
+## 更新测试报告
 
-首页与验证页的图表读取 [summary.json](../docs/benchmarks/data/summary.json)。复测后同步更新两页的文字和表格，并将审核过的 PDF 与源码包放入 [public/reports](public/reports/)。构建时 Astro 会原样发布这两个文件。复现步骤见[测试报告说明](../docs/benchmarks/README.md)。
+首页与报告图表读取 [summary.json](../docs/benchmarks/data/summary.json)。复测后同步更新双语文字、表格及 [public/reports](public/reports/) 中的 PDF 与源码包。复现步骤见[测试报告说明](../docs/benchmarks/README.md)。
 
 ## 构建与预览
 
@@ -25,4 +27,4 @@ npm run build
 npm run preview
 ```
 
-静态文件输出到 `dist/`。构建结束后，[站点检查](scripts/check-site.mjs) 会核对公开路径、语言对应关系、Pagefind 收录数、规范网址、结构化数据和 `llms.txt`。CI 和 [Pages 工作流](../.github/workflows/pages.yml) 都使用该目录。已有文章继续输出为 `.html` 文件，保留旧版链接。工程文档见[仓库文档索引](../docs/README.md)。
+构建会执行类型检查、静态渲染和[站点检查](scripts/check-site.mjs)，核对公开网址、语言对应关系、搜索索引、Markdown、结构化数据与报告文件。[Pages 工作流](../.github/workflows/pages.yml) 只发布 `dist/public/`，部署环境无需 Node.js 服务。

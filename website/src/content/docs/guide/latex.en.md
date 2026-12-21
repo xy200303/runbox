@@ -1,4 +1,5 @@
 ---
+icon: FileText
 title: Compile LaTeX to PDF
 description: Write a UTF-8 document, compile Chinese text and math with XeLaTeX and latexmk in Runbox, then download the PDF with the Python SDK.
 ---

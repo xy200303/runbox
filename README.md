@@ -120,6 +120,6 @@ The execution quota is a preflight check. A running command can exceed it. Set h
 
 ## Development
 
-The Go service starts in [cmd/runboxd](cmd/runboxd). See [internal](internal) for execution and storage, [deploy](deploy) for image definitions and [website](website) for the bilingual Starlight site. Run `make check` before opening a pull request.
+The Go service starts in [cmd/runboxd](cmd/runboxd). See [internal](internal) for execution and storage, [deploy](deploy) for image definitions and [website](website) for the bilingual Fumapress site. Run `make check` before opening a pull request.
 
 [Architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [MIT license](LICENSE)

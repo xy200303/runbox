@@ -1,4 +1,5 @@
 ---
+icon: Braces
 title: HTTP API
 description: Look up Runbox HTTP routes, authentication, multipart uploads, range requests, tar downloads, background jobs and recovery from quota errors.
 ---

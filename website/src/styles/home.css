@@ -1,0 +1,212 @@
+.rb-home {
+  width: min(100% - 4rem, 72rem);
+  margin-inline: auto;
+  color: var(--rb-ink);
+  overflow-wrap: anywhere;
+}
+.rb-home :is(h1,h2,dd) {
+  font-family: var(--display);
+  text-wrap: balance;
+}
+.rb-lead {
+  display: grid;
+  grid-template-columns: 1fr 1.07fr;
+  align-items: center;
+  padding-block: clamp(2rem, 4vw, 4rem) clamp(2.6rem, 5vw, 5rem);
+}
+.rb-pitch { position: relative; z-index: 1; padding-block: 1rem }
+.rb-release, .rb-actions a, .rb-command, .rb-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+}
+.rb-release {
+  font-size: .85rem;
+  font-weight: 500;
+  color: var(--rb-muted);
+}
+.rb-release span {
+  padding: .19rem .48rem;
+  border-radius: 6px;
+  font: 400 .78rem var(--font-mono);
+  color: var(--rb-blue);
+  background: color-mix(in srgb, var(--rb-blue) 9%, transparent);
+}
+.rb-release svg { margin-left: -.42rem }
+.rb-release:hover, .rb-foot a:hover { color: var(--rb-blue) }
+.rb-lead h1 {
+  font-size: clamp(2.7rem, 5.2vw, 4.65rem);
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 1.2rem 0 1.35rem;
+  letter-spacing: -.045em;
+}
+.rb-lead h1:lang(en) { font-size: clamp(2.6rem,5.1vw,4.5rem); line-height: 1.06; letter-spacing: -.06em }
+.rb-lead h1 em { color: var(--rb-blue); font-style: normal }
+.rb-home p {
+  color: var(--rb-muted);
+  font-size: 1rem;
+  line-height: 1.85;
+  text-wrap: pretty;
+}
+.rb-lead p { max-width: 27em; font-size: clamp(1rem, 1.34vw, 1.16rem) }
+.rb-art { width: 107%; max-width: none; height: auto; margin-left: -2.2%; pointer-events: none }
+.rb-actions { display: flex; gap: .85rem; margin-block: 1.8rem 1.1rem }
+.rb-actions a {
+  border-radius: .65rem;
+  padding: .78rem 1.48rem;
+  font-size: .97rem;
+  font-weight: 580;
+  border: 1px solid var(--rb-line);
+  box-shadow: 0 2px 4px #17234b08;
+  transition: background-color .16s, border-color .16s;
+}
+.rb-actions a:hover { background: var(--rb-soft); border-color: #9daac1 }
+.rb-actions .rb-primary {
+  color: white;
+  border-color: #1a54d8;
+  background: #205aea;
+  box-shadow: inset 0 1px #ffffff35, 0 3px 9px #215bde25;
+}
+.rb-actions .rb-primary:hover { background: #1549c4; border-color: #1645ae }
+.rb-command {
+  position: relative;
+  font: .83rem/1.5 var(--font-mono);
+  color: var(--rb-muted);
+  gap: .45rem;
+}
+.rb-command > span:first-child { opacity: .7 }
+.rb-command button {
+  cursor: pointer;
+  border-radius: .4rem;
+  padding: .55rem;
+}
+.rb-command button:hover { color: var(--rb-blue); background: var(--rb-soft) }
+.rb-feedback {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  background: var(--rb-ink);
+  color: var(--color-fd-background);
+  padding: .3rem .55rem;
+  border-radius: .4rem;
+}
+.rb-workflows {
+  display: grid;
+  border-block: 1px solid var(--rb-line);
+  grid-template-columns: repeat(3, 1fr);
+  padding-block: 2.6rem 2.9rem;
+}
+.rb-workflows a { padding-inline: clamp(1.2rem, 3vw, 3rem); border-left: 1px solid var(--rb-line) }
+.rb-workflows a:first-child { padding-left: 0; border: none }
+.rb-workflows a:last-child { padding-right: 0 }
+.rb-workflows a > svg { color: var(--rb-blue) }
+.rb-workflows h2 {
+  display: flex;
+  gap: .43rem;
+  align-items: center;
+  margin: .9rem 0 .48rem;
+  font-size: 1.16rem;
+  font-weight: 640;
+  letter-spacing: -.025em;
+}
+.rb-workflows h2 svg { opacity: .42; flex-shrink: 0 }
+.rb-workflows a:hover h2 { color: var(--rb-blue) }
+.rb-workflows a:hover h2 svg { opacity: 1 }
+.rb-workflows p { font-size: .95rem; max-width: 22rem; line-height: 1.75 }
+.rb-sample, .rb-measure {
+  display: grid;
+  grid-template-columns: .88fr 1.34fr;
+  align-items: center;
+  gap: 7%;
+  padding-block: clamp(4rem, 7vw, 6.3rem);
+}
+.rb-kicker {
+  color: var(--rb-blue);
+  font: 500 .82rem/1.4 var(--font-mono);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+:is(.rb-sample, .rb-measure) h2 {
+  margin: .85rem 0 1.2rem;
+  line-height: 1.24;
+  font-size: clamp(1.7rem, 2.45vw, 2.3rem);
+  font-weight: 660;
+  letter-spacing: -.045em;
+}
+.rb-sample p, .rb-measure p { margin-bottom: 1rem }
+.rb-examples { min-width: 0; margin-block: 0; box-shadow: 0 12px 46px #233b7510 }
+.rb-examples [role=tabpanel] { overflow: auto; max-height: 25rem }
+.rb-examples figure { margin-block: 0 }
+.rb-examples figure + figure { margin-top: .6rem }
+.rb-examples pre { font-size: .85rem }
+.rb-link { font-weight: 560; font-size: .95rem; color: var(--rb-blue) }
+.rb-link:hover { text-decoration: underline; text-underline-offset: 4px }
+.rb-measure { border-top: 1px solid var(--rb-line); grid-template-columns: 1fr 1fr }
+.rb-measure dl { display: flex; justify-content: space-around; gap: .9rem }
+.rb-measure dl div { display: flex; flex-direction: column-reverse }
+.rb-measure dt { font-size: .91rem; color: var(--rb-muted) }
+.rb-measure dd { font-size: clamp(2.5rem, 4vw, 3.6rem); font-weight: 590; letter-spacing: -.045em }
+.rb-measure small { font-size: .42em; letter-spacing: -.02em; color: var(--rb-muted) }
+.rb-boundary {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 1.65rem 2rem;
+  border-radius: 1rem;
+  background: var(--rb-soft);
+}
+.rb-boundary p { flex: 1; font-size: .92rem }
+.rb-foot {
+  margin-top: 4rem;
+  border-top: 1px solid var(--rb-line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 2rem;
+  color: var(--rb-muted);
+  padding: 1.9rem 0 2rem;
+  font-size: .91rem;
+}
+.rb-foot .rb-brand { margin-right: auto; font-size: 1.22rem }
+.rb-foot img { width: 1.6rem; height: 1.6rem }
+
+@media (max-width: 60rem) {
+  .rb-lead { grid-template-columns: 1.1fr 1fr }
+  .rb-art { margin-left: 0; width: 105% }
+  .rb-sample, .rb-measure { gap: 4% }
+  .rb-foot { column-gap: 1.25rem }
+}
+@media (max-width: 48rem) {
+  .rb-home { width: min(100% - 2.5rem, 33rem) }
+  .rb-lead { display: block; text-align: center; padding-block: 2rem 1.25rem }
+  .rb-pitch { padding-bottom: 0 }
+  .rb-lead h1 { font-size: clamp(2.35rem,10.6vw,3.65rem); margin: 1rem 0 }
+  .rb-lead h1:lang(en) { font-size: clamp(2.1rem, 10.5vw, 3.5rem) }
+  .rb-lead p { margin-inline: auto; line-height: 1.7 }
+  .rb-actions { justify-content: center; margin-block: 1.4rem .65rem }
+  .rb-actions a { padding: .7rem 1rem; font-size: .92rem }
+  .rb-command { font-size: clamp(.7rem, 3.2vw, .83rem); gap: .3rem }
+  .rb-art { margin: 0 auto; width: min(100%, 24rem) }
+  .rb-workflows, .rb-sample, .rb-measure { grid-template-columns: minmax(0,1fr); gap: 1.8rem }
+  .rb-workflows a { padding: 0 0 0 2.55rem; border: none; position: relative }
+  .rb-workflows a:first-child { padding-left: 2.55rem }
+  .rb-workflows a > svg { position: absolute; left: 0; top: .1rem }
+  .rb-workflows h2 { margin-top: 0 }
+  .rb-workflows p { max-width: none }
+  .rb-sample, .rb-measure { padding-block: 3rem }
+  .rb-measure dl { justify-content: flex-start; column-gap: 2rem }
+  .rb-boundary { display: block; padding: 1.35rem }
+  .rb-boundary p { margin: .6rem 0 }
+  .rb-foot { margin-top: 2rem; gap: .85rem 1rem }
+  .rb-foot .rb-brand { width: 100% }
+}
+@media (max-width: 22rem) {
+  .rb-home { width: calc(100% - 1.75rem) }
+  .rb-actions { gap: .55rem }
+  .rb-actions a { gap: .35rem; padding-inline: .7rem; font-size: .88rem }
+  .rb-command { font-size: .66rem }
+  .rb-command button { padding-inline: .3rem }
+  .rb-measure dl { column-gap: .7rem }
+  .rb-measure dd { font-size: 2.1rem }
+}

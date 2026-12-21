@@ -1,34 +1,66 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { origin, report, sources } from '../src/site.ts'
 
-const read = path => readFileSync(new URL('../dist/' + path, import.meta.url), 'utf8')
-const sitemap = read('sitemap-0.xml')
-const urls = new Set(Array.from(sitemap.matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]))
-const origin = 'https://' + read('CNAME').trim()
+const output = new URL('../dist/public/', import.meta.url)
+const read = file => readFileSync(new URL(file, output), 'utf8')
+const urls = new Set(Array.from(read('sitemap-0.xml').matchAll(/<loc>([^<]+)<\/loc>/g), m => m[1]))
 const index = read('llms.txt')
-const { languages } = JSON.parse(read('pagefind/pagefind-entry.json'))
+const full = read('llms-full.txt')
+const search = JSON.parse(read('api/search.json'))
+const entries = JSON.parse(read('search.json'))
 
-for (const slug of ['', '/guide/quickstart', '/guide/agent', '/guide/api', '/guide/identity',
+assert.equal('https://' + read('CNAME').trim(), origin)
+assert(read('robots.txt').includes('Sitemap: ' + origin + '/sitemap-index.xml'))
+assert(read('sitemap-index.xml').includes('<loc>' + origin + '/sitemap-0.xml</loc>'))
+assert(search.i18n)
+const ids = new Set(search.internalDocumentIDStore.internalIdToId)
+
+for (const path of ['/', '/guide/quickstart', '/guide/agent', '/guide/api', '/guide/identity',
   '/guide/deploy', '/guide/latex', '/validation']) {
-  assert(urls.has(origin + (slug || '/')), 'Missing public page: ' + slug)
+  assert(urls.has(origin + path), 'Missing public page: ' + path)
 }
 
 for (const url of urls) {
   const { pathname } = new URL(url)
-  const html = read((pathname.slice(1) || 'index') + '.html')
   const slug = pathname.replace(/^\/en(?=\/|$)/, '').replace(/\/$/, '')
   const zh = origin + (slug || '/')
   const en = origin + '/en' + slug
+  const html = read((pathname === '/' ? '' : pathname.slice(1) + '/') + 'index.html')
+  const head = html.split('</head>')[0]
   assert(urls.has(zh) && urls.has(en), 'Missing translation for ' + url)
-  assert(html.includes(`rel="canonical" href="${url}"`), 'Incorrect canonical URL: ' + url)
-  assert(html.includes(`hreflang="zh-CN" href="${zh}"`), 'Missing Chinese alternate: ' + url)
-  assert(html.includes(`hreflang="en" href="${en}"`), 'Missing English alternate: ' + url)
-  assert(index.includes(`](${url})`), 'Missing from llms.txt: ' + url)
+  assert(head.includes(`rel="canonical" href="${url}"`), 'Incorrect canonical URL: ' + url)
+  for (const [lang, href] of [['zh-CN', zh], ['en', en], ['x-default', zh]]) {
+    assert(head.toLowerCase().includes(`hreflang="${lang.toLowerCase()}" href="${href}"`), 'Missing ' + lang + ' alternate: ' + url)
+  }
+  assert(!head.includes('noindex') && /name="description" content="[^"]+"/.test(head), url)
+  assert(head.includes('property="og:image"') && head.includes('name="twitter:card"'), url)
+  assert(/<h1[ >]/.test(html) && /<h2[ >]/.test(html), 'Missing pre-rendered headings: ' + url)
   const json = html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)?.[1]
   assert(json && JSON.parse(json)['@graph'].some(item => item.url === url), 'Invalid JSON-LD: ' + url)
+
+  const md = pathname === '/' ? '/index.md' : pathname + '.md'
+  const text = read(md.slice(1)).trim()
+  assert(head.includes(`type="text/markdown" href="${md}"`), 'Missing Markdown alternate: ' + url)
+  assert(index.includes(`](${url})`) && index.includes(`](${origin}${md})`), 'Missing from llms.txt: ' + url)
+  assert(text.startsWith('# ') && full.includes(text), 'Missing from full text: ' + md)
+  assert(!/^<(?:Tabs?|Throughput)\b/m.test(text), 'Unrendered component in ' + md)
+  if (slug) {
+    assert(ids.has(pathname), 'Missing from full-text search: ' + url)
+    assert(entries.some(item => item.href === pathname), 'Missing from search.json: ' + url)
+    const sections = entries.filter(item => item.href.startsWith(pathname + '#'))
+    assert(sections.length > 0, 'Missing sections: ' + url)
+    for (const { href } of sections) {
+      assert(html.includes(`id="${href.split('#')[1]}"`), 'Missing heading: ' + href)
+    }
+  }
 }
 
-assert.equal(languages.en.page_count + languages['zh-cn'].page_count, urls.size)
-assert(read('404.html').includes('name="robots" content="noindex"'))
-assert(!read('404.html').includes('hreflang="x-default"'))
-console.log(`Verified ${urls.size} public pages, language pairs, search and metadata.`)
+for (const path of [report, sources]) {
+  assert(index.includes(origin + path))
+  assert.deepEqual(readFileSync(new URL(path.slice(1), output)), readFileSync(new URL('../public' + path, import.meta.url)))
+}
+const errorPage = read('404.html').split('</head>')[0]
+assert(errorPage.includes('name="robots" content="noindex"'))
+assert(!/hreflang=/i.test(errorPage))
+console.log(`Verified ${urls.size} pages, language pairs, Markdown, metadata, ${entries.length} search entries and report files.`)

@@ -1,9 +1,8 @@
 ---
+icon: Rocket
 title: Quick start
 description: Start Runbox locally with Docker, run a command via curl, retrieve a file and connect with Python, Node.js or Go.
 ---
-
-import CodeTabs from '../../../../components/CodeTabs.astro'
 
 You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep this shell open so later commands inherit `RUNBOX_API_KEY`.
 
@@ -49,7 +48,80 @@ Expect `exit_code: 0` in the JSON response and `hello` from the download. To fet
 
 Install one SDK in your own project. Use an ES module for Node.js or an existing Go module for Go.
 
-<CodeTabs />
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```bash
+python -m pip install runbox-sdk
+```
+
+```python
+import os
+from runbox import Client, Identity
+
+client = Client(
+    "http://127.0.0.1:8099",
+    api_key=os.environ["RUNBOX_API_KEY"],
+    identity=Identity(token="alice"),
+)
+client.write_text("hello.py", "print(6 * 7)")
+result = client.exec("python3 hello.py")
+print(result["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```bash
+npm install runbox-sdk
+```
+
+```js
+import { Client } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  apiKey: process.env.RUNBOX_API_KEY,
+  identity: { token: 'alice' },
+})
+
+const result = await client.exec('python3 -c "print(6 * 7)"')
+console.log(result.stdout)
+```
+
+</Tab>
+<Tab value="Go">
+
+```bash
+go get github.com/xy200303/runbox/sdk/go
+```
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+    "os"
+    sandbox "github.com/xy200303/runbox/sdk/go"
+)
+
+func main() {
+    client, err := sandbox.NewClient(sandbox.ClientOptions{
+        BaseURL: "http://127.0.0.1:8099",
+        APIKey: os.Getenv("RUNBOX_API_KEY"),
+        Identity: sandbox.TokenIdentity("alice"),
+    })
+    if err != nil { panic(err) }
+    result, err := client.Run(context.Background(),
+        sandbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
+    if err != nil { panic(err) }
+    fmt.Println(result.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
 
 ## Next steps
 

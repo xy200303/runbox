@@ -1,20 +1,14 @@
 ---
+icon: ChartNoAxesCombined
 title: 性能与安全测试报告
-sidebar:
-  label: 验证报告
 description: Runbox 智能体沙箱性能与安全测试报告。阅读 13 页 PDF，下载 LaTeX 源码、图表与原始数据，查看命令延迟、并发容量、文件传输和身份隔离结果。
 ---
-
-import Bars from '../../components/Bars.astro'
-import Throughput from '../../components/Throughput.astro'
-import summary from '../../../../docs/benchmarks/data/summary.json'
-import ReportFiles from '../../components/ReportFiles.astro'
 
 2026 年 12 月 21 日 · Linux 沙箱 · 2 CPU / 2 GiB
 
 一次短命令的中位耗时为 **3.99 ms**。工作区增加 10,000 个空文件后，同一命令需要 **75.51 ms**，直接读取 4 KiB 文本仍只需 **0.63 ms**。如果 Agent 已知文件路径，可以优先使用[文本接口](/guide/agent)。
 
-<ReportFiles />
+[阅读 13 页 PDF 报告](/reports/runbox_benchmark_report.pdf) · [下载 LaTeX 源码和原始数据](/reports/runbox_benchmark_sources.zip)
 
 ## 功能与安全回归
 
@@ -37,7 +31,7 @@ Linux 的 runner 包首次有 10 项失败。调整测试临时目录后，降�
 
 ## 并发容量
 
-<Throughput />
+<Throughput lang="zh" />
 
 每个客户端使用独立身份和长连接。每组运行 5 轮，每个线程每轮连续执行 16 次 `printf ok`。图中展示 8 槽位下每轮成功吞吐的中位数，拒绝的请求单独统计。
 
@@ -52,12 +46,12 @@ Linux 的 runner 包首次有 10 项失败。调整测试临时目录后，降�
 
 ## 命令与文件延迟
 
-<Bars items={[
-  { label: '读取 4 KiB', value: summary.latency_ms.read.p50, display: '0.58 ms' },
-  { label: '覆盖写入 4 KiB', value: summary.latency_ms.write.p50, display: '1.00 ms' },
-  { label: 'Shell 短命令', value: summary.latency_ms.shell.p50, display: '3.99 ms' },
-  { label: 'rg 匹配一行', value: summary.latency_ms.rg.p50, display: '9.87 ms' }
-]} />
+| 操作 | 中位耗时 |
+| --- | ---: |
+| 读取 4 KiB | 0.58 ms |
+| 覆盖写入 4 KiB | 1.00 ms |
+| Shell 短命令 | 3.99 ms |
+| rg 匹配一行 | 9.87 ms |
 
 以上为预热后各 60 次测量的中位数。包含 100 ms 人为等待的流式命令，首条输出在 2.88 ms 到达，完整响应耗时 105.88 ms。使用 XeLaTeX 编译单页中文文档并检查页数，中位耗时为 1.01 秒。
 

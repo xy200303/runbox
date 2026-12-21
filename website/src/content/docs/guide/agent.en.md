@@ -1,4 +1,5 @@
 ---
+icon: Bot
 title: Agent integration
 description: Connect to Runbox with HTTP, MCP or WebSocket. Edit text by line, stream command output, follow background jobs and control an interactive terminal.
 ---
