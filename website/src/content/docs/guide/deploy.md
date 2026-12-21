@@ -1,10 +1,7 @@
 ---
-layout: ../../layouts/Guide.astro
 title: 部署与加固
 description: 卷布局、能力集、反向代理、资源上限，以及 egress 与磁盘配额该放在哪一层。
 ---
-
-# 部署与加固
 
 Runbox 的部署单位是一个容器加一个数据卷。下面这些是单机部署时真正需要决定的事。
 

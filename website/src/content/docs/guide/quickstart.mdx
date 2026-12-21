@@ -1,16 +1,13 @@
 ---
-layout: ../../layouts/Guide.astro
 title: 快速开始
-description: 五分钟内起一个 Runbox，跑通第一条命令并按路径取回产物。
+description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go 执行命令并下载产物。
 ---
 
-import CodeTabs from "../../components/CodeTabs.astro"
+import CodeTabs from "../../../components/CodeTabs.astro"
 
-# 快速开始
+准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。以下命令在同一个终端中执行，以便后续请求读取密钥。
 
-Runbox 是一个 HTTP 服务：一个容器、一个进程、一个数据卷。下面用 Docker 起一个实例，再用 cURL 或 SDK 调用它。
-
-## 1. 起一个 runner
+## 1. 启动容器
 
 ```bash
 export RUNBOX_API_KEY="$(openssl rand -hex 32)"
@@ -25,7 +22,7 @@ docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
   -v runbox-data:/workspace \
-  xy200303/runbox:latest
+  xy200303/runbox:v0.3.0
 ```
 
 ```bash
@@ -33,7 +30,7 @@ curl -fsS http://localhost:8099/health
 # {"status":"healthy","version":"v0.3.0","uptime_seconds":2}
 ```
 
-需要固定版本时，使用下表中的标签。完整工具清单见[部署与加固](/guide/deploy)。
+上面使用固定版本的 full 镜像。其他标签提供不同的工具集。完整工具清单见[部署与加固](/guide/deploy)。
 
 | 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
@@ -41,9 +38,9 @@ curl -fsS http://localhost:8099/health
 | `v0.3.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
 | `v0.3.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
-## 2. 跑一条命令
+## 2. 执行命令
 
-身份只有两种写法，二选一，不能同时给：
+为请求指定身份 `alice`。后续使用同一身份，就能继续访问这个工作区。
 
 ```bash
 curl -fsS http://localhost:8099/v1/exec \
@@ -90,15 +87,11 @@ curl -fsS "http://localhost:8099/v1/archive?path=out" \
 
 ## 4. 用 SDK
 
-```bash
-pip install runbox-sdk                     # Python
-npm install runbox-sdk                     # Node.js
-go get github.com/xy200303/runbox/sdk/go    # Go
-```
+在同一个终端中安装你需要的 SDK。示例从环境变量读取上一步生成的密钥。使用 Node.js 时请选择 ES 模块，Go 示例应放在已初始化的 Go 模块中。
 
-<CodeTabs sdkOnly />
+<CodeTabs />
 
-## 5. 从源码跑
+## 5. 从源码构建
 
 使用 Docker Compose 从源码构建，Go 编译在构建容器中完成。UID 隔离需要 Linux。
 
@@ -115,7 +108,7 @@ docker compose up -d --build
 ## 下一步
 
 - [Agent 接入](/guide/agent) · 流式执行、后台任务、终端、补丁与 MCP。
-
+- [编译中文 LaTeX](/guide/latex) · 从写入源文件到下载 PDF。
 - [身份模型](/guide/identity)：两种身份写法、规范化、UID 分配与隔离边界。
 - [HTTP 接口](/guide/api)：执行、上传、下载、列表与配额。
 - [部署与加固](/guide/deploy)：卷、能力集、egress 与硬配额怎么做。

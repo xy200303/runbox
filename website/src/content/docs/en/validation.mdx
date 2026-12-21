@@ -1,0 +1,71 @@
+---
+title: Performance and security report
+sidebar:
+  label: Benchmarks
+description: Inspect Runbox command latency, successful throughput, file transfer and isolation tests on a two-CPU Linux container. Download the PDF, raw data and LaTeX sources.
+---
+
+import Throughput from '../../../components/Throughput.astro'
+import ReportFiles from '../../../components/ReportFiles.astro'
+
+21 December 2026 · Linux container · 2 CPUs · 2 GiB RAM · loopback · tmpfs
+
+A short command took **3.99 ms** at the median. Adding 10,000 empty files raised that to **75.51 ms**. A direct 4 KiB read in the larger workspace took **0.63 ms**. When the path is known, use the [text API](/en/guide/agent#search-and-edit).
+
+<ReportFiles />
+
+## Correctness and security
+
+| Suite | Passed | Coverage |
+| --- | --- | --- |
+| Go core and SDK | 96 distinct tests | 90 on Windows plus 6 Linux-only tests |
+| Python and Node.js SDKs | 17 and 9 | Request and response handling |
+| Image integration | 7 | Identity persistence, archive limits, Chinese LaTeX and shutdown |
+| Security and recovery | 29 | Authentication, file isolation, job visibility, timeout, quotas and cleanup |
+
+Ten Linux runner tests initially failed. Moving the temporary directory made the workspace accessible to the unprivileged child process. Restoring tini as PID 1 resolved the last UID reclamation failure. All 28 runner tests then passed with the same binary. The archive includes the initial failures.
+
+With a 64 KiB quota, a command wrote 128 KiB. The next command returned `409 quota_exceeded`. Deleting the file via HTTP restored access. Enforce hard limits at the storage layer.
+
+## Throughput
+
+<Throughput />
+
+Each client used a separate identity and a persistent connection, running 16 sequential `printf ok` commands per round for five rounds. Rates are the median successful requests per second. Rejected requests are reported separately.
+
+| Slots | Clients | Successful / total | Rejected | Successes/s |
+| --- | --- | --- | --- | --- |
+| 2 | 2 | 160 / 160 | 0% | 547.34 |
+| 2 | 8 | 239 / 640 | 62.66% | 273.43 |
+| 8 | 8 | 640 / 640 | 0% | 527.96 |
+| 8 | 16 | 702 / 1,280 | 45.16% | 364.49 |
+
+Sharing one identity across eight clients reduced throughput to 378.45 successes/s at eight slots. Foreground commands for a single identity are serialized.
+
+## Latency and file transfer
+
+Median of 60 warm measurements per operation in the baseline workspace.
+
+| Operation | Median |
+| --- | --- |
+| Read 4 KiB | 0.58 ms |
+| Overwrite 4 KiB | 1.00 ms |
+| Short command | 3.99 ms |
+| One rg match | 9.87 ms |
+| Build a one-page Chinese document and verify page count | 1.01 s |
+
+A streaming command with a deliberate 100 ms wait produced its first output in 2.88 ms and finished in 105.88 ms.
+
+| Payload | Median upload | Median download | Read last 1 MiB |
+| --- | --- | --- | --- |
+| 1 MiB | 190.49 MiB/s | 577.10 MiB/s | 2.23 ms |
+| 8 MiB | 227.07 MiB/s | 658.29 MiB/s | 1.98 ms |
+| 16 MiB | 229.12 MiB/s | 638.05 MiB/s | 2.53 ms |
+
+All 30 round trips matched their SHA-256 digests and 30 range reads returned the expected bytes.
+
+## Reproduction and limits
+
+The tested binary matched the workspace snapshot from 21 December 2026. Results exclude public networking, TLS and gateways. Tests did not benchmark protocols against each other, rebuild all three images independently, or assess long-term stability, kernel isolation or dependency vulnerabilities.
+
+[Scripts, samples and reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks) · [Deployment guidance](/en/guide/deploy)

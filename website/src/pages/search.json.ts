@@ -1,12 +1,4 @@
-import { guides } from '../site'
-
-type Page = {
-  frontmatter: { description: string }
-  getHeadings(): { depth: number; text: string; slug: string }[]
-}
-
-const pages = import.meta.glob<Page>('./**/*.{md,mdx}', { eager: true })
-const sources = import.meta.glob<string>('./**/*.{md,mdx}', { query: '?raw', import: 'default', eager: true })
+import { getCollection, render } from 'astro:content'
 
 function plainText(markdown: string) {
   return markdown
@@ -17,20 +9,22 @@ function plainText(markdown: string) {
     .trim()
 }
 
-export function GET() {
-  const index = guides.flatMap(({ href, title }) => {
-    const key = Object.keys(pages).find(file => file.replace(/^\.|\.mdx?$/g, '') === href)
-    if (!key) throw new Error('Missing guide: ' + href)
-    const page = pages[key]
-    const sections = sources[key].split(/^#{2,3} .+$/m)
+// Retain the original JSON endpoint for existing clients. The UI uses Pagefind.
+export async function GET() {
+  const docs = await getCollection('docs', ({ data }) => !data.draft && data.template !== 'splash')
+  const pages = await Promise.all(docs.map(async (entry) => {
+    const { headings } = await render(entry)
+    const { title, description } = entry.data
+    const href = '/' + entry.id
+    const sections = (entry.body ?? '').split(/^#{2,3} .+$/m)
     return [
-      { title, href, text: page.frontmatter.description },
-      ...page.getHeadings().filter(h => h.depth === 2 || h.depth === 3).map((heading, i) => ({
-        title: title + ' / ' + heading.text,
-        href: href + '#' + heading.slug,
+      { title, href, text: description },
+      ...headings.filter(h => h.depth === 2 || h.depth === 3).map((h, i) => ({
+        title: title + ' / ' + h.text,
+        href: href + '#' + h.slug,
         text: plainText(sections[i + 1] || ''),
       })),
     ]
-  })
-  return Response.json(index)
+  }))
+  return Response.json(pages.flat())
 }

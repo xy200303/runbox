@@ -1,0 +1,45 @@
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource/ibm-plex-mono/400.css';
+
+:root {
+  --display: 'Space Grotesk Variable', system-ui, 'Microsoft YaHei', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --sl-font: system-ui, 'Microsoft YaHei', sans-serif;
+  --sl-font-mono: var(--mono);
+  --sl-color-accent-low: #142a55;
+  --sl-color-accent: #447cff;
+  --sl-color-accent-high: #afceff;
+  --sl-color-bg: #0c1322;
+  --sl-color-bg-nav: #0e1728;
+  --sl-color-bg-sidebar: #0c1322;
+  --sl-color-hairline: #263550;
+  --sl-content-width: 49rem;
+  --blue: #85b5ff;
+  --line: var(--sl-color-hairline);
+  --muted: #b0bed7;
+  --ink: #f2f6ff;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #ebf2ff;
+  --sl-color-accent: #1c50f6;
+  --sl-color-accent-high: #1645cb;
+  --sl-color-text: #374963;
+  --sl-color-white: #101f3f;
+  --sl-color-bg: #fff;
+  --sl-color-bg-nav: #fff;
+  --sl-color-bg-sidebar: #f9fbff;
+  --sl-color-hairline: #dce4f0;
+  --blue: #1c50f6;
+  --muted: #485e7e;
+  --ink: #102047;
+}
+html[data-has-hero]:not([data-has-sidebar]) { --sl-content-width: 73rem }
+html[data-has-hero] .header { max-width: 83rem; margin-inline: auto }
+.sl-markdown-content { line-height:1.83 }
+.sl-markdown-content table { font-size:.94rem }
+.sl-markdown-content th { color:var(--ink) }
+.content-panel h1, .sl-markdown-content h2, .sl-markdown-content h3 { font-family:var(--display) }
+@media (max-width:48rem) {
+  .sl-markdown-content table { font-size:.86rem }
+  .sl-markdown-content td { min-width:6rem }
+}

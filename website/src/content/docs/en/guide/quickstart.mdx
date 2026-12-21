@@ -1,0 +1,56 @@
+---
+title: Quick start
+description: Start Runbox locally with Docker, run a command via curl, retrieve a file and connect with Python, Node.js or Go.
+---
+
+import CodeTabs from '../../../../components/CodeTabs.astro'
+
+You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep this shell open so later commands inherit `RUNBOX_API_KEY`.
+
+## Start the container
+
+```bash
+export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+
+docker run -d --name runbox \
+  --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,size=512m \
+  --cap-drop ALL \
+  --cap-add CHOWN --cap-add FOWNER --cap-add SETUID \
+  --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8099:8099 \
+  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
+  -v runbox-data:/workspace \
+  xy200303/runbox:v0.3.0
+```
+
+Wait for `curl -fsS http://127.0.0.1:8099/ready` to succeed. The full image includes XeLaTeX. [Compare all three images](/en/guide/deploy) to select a smaller toolchain.
+
+## Execute a command and fetch its output
+
+Run both requests with the same [identity](/en/guide/identity). The first creates a file. The second reads that file from the same workspace over HTTP.
+
+```bash
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p out && echo hello > out/report.txt"}'
+
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/report.txt" \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice"
+```
+
+Expect `exit_code: 0` in the JSON response and `hello` from the download. To fetch the whole directory, use `GET /v1/archive?path=out` and save the response to a tar file.
+
+## Connect an SDK
+
+Install one SDK in your own project. Use an ES module for Node.js or an existing Go module for Go.
+
+<CodeTabs />
+
+## Next steps
+
+Check `GET /v1/capabilities` before enabling agent features. Learn how to [stream events, edit text or use MCP](/en/guide/agent), [compile a PDF](/en/guide/latex) or [deploy behind a gateway](/en/guide/deploy).

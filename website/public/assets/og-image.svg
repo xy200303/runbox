@@ -1,20 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="Runbox — Run in a box.">
-  <rect width="1200" height="630" fill="#0d1117"/>
-
-  <!-- 标记：方框 + 提示符 -->
-  <g transform="translate(80 84)">
-    <rect x="1" y="1" width="70" height="70" rx="16" fill="none" stroke="#34d399" stroke-width="3"/>
-    <path d="M22 29 L31 36 L22 43" fill="none" stroke="#f3f5f7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M40 43 H54" fill="none" stroke="#f3f5f7" stroke-width="3.2" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Runbox — Persistent Linux workspaces for AI agents">
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#87a6db"/>
+    </pattern>
+    <linearGradient id="paper" x2="1" y2="0">
+      <stop stop-color="#f7faff"/><stop offset="1" stop-color="#e4efff"/>
+    </linearGradient>
+    <linearGradient id="depth" x2="0" y2="1">
+      <stop stop-color="#70afff"/><stop offset="1" stop-color="#1d54f6"/>
+    </linearGradient>
+    <g id="plane" stroke-linejoin="round">
+      <path d="m0 -90 173 90v13L0 103l-173-90V0Z" fill="#bed4ff" stroke="#7098ef" />
+      <path d="M0 90v13l173-90V0Z" fill="#7098ef"/>
+      <path d="M0-90 173 0 0 90-173 0Z" fill="white" stroke="#7098ef"/>
+      <path d="M0-76 146 0 0 76-146 0Z" fill="#edf5ff" stroke="#97b7ff" stroke-dasharray="5 6"/>
+    </g>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#paper)" rx="0"/>
+  <rect x="54%" width="46%" height="100%" fill="url(#dots)" opacity=".48"/>
+  <g transform="translate(0 155)">
+    <g transform="translate(71 67) scale(1.24)">
+    <path fill="#378AFF" d="M44 3q4-2 8 0l39 19q5 3 0 6L52 47q-4 2-8 0L5 28q-5-3 0-6Z"/>
+    <path fill="#1C50F6" d="M8 38 44 56q4 2 8 0l36-18v32q0 4-4 6L52 92q-4 2-8 0L12 76q-4-2-4-6Z"/>
+    <path fill="#1034B1" d="M88 38 52 56q-2 1-4 1v36q2 0 4-1l32-16q4-2 4-6Z"/>
+    </g>
+    <g font-family="Segoe UI,Helvetica,Arial,sans-serif" fill="#0b1c42">
+      <text x="214" y="163" font-weight="700" font-size="108" letter-spacing="-5">Runbox</text>
+      <text x="79" y="243" font-weight="500" font-size="30" letter-spacing="-.7" fill="#354c70">Persistent Linux workspaces for AI agents</text>
+    </g>
+    <g transform="translate(920 160) scale(1.26)">
+      <path d="m-320 38 198-103 335 174 97-51M-319 93l95-49 220 114L277 12M-170-170l311 162 149-78" fill="none" stroke="#a1bdf6" stroke-width="1.5"/>
+      <g fill="#467bf7"><circle cx="-224" cy="44" r="5"/><circle cx="213" cy="109" r="5"/><circle cx="224" cy="-51" r="5"/></g>
+      <use href="#plane" y="41"/><use href="#plane" y="5"/>
+      <path d="m0-149 173 90v29L0 60l-173-90v-29Z" fill="#1d54f6"/>
+      <path d="M0 31v29l173-90v-29Z" fill="#1339be"/>
+      <path d="m0-149 173 90L0 31l-173-90Z" fill="url(#depth)"/>
+      <path d="m0-136 148 77L0 18l-148-77Z" fill="none" stroke="#8fceff" stroke-width="1.5"/>
+      <g transform="matrix(1 .52 -1 .52 0 -63)" fill="none" stroke="#fff" stroke-width="13" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M-48-27-20 0-48 27M3 27H48"/>
+      </g>
+      <path d="m106-14 33-17" stroke="#73edff" stroke-width="5" stroke-linecap="round"/>
+    </g>
   </g>
-  <text x="172" y="134" font-family="Segoe UI, Helvetica, Arial" font-size="30" font-weight="600" fill="#f3f5f7" letter-spacing="-0.4">Runbox</text>
-  <text x="175" y="100" font-family="Segoe UI, Helvetica, Arial" font-size="16" fill="#6b7683" letter-spacing="0.6">RUN IN A BOX</text>
-
-  <text x="80" y="330" font-family="Segoe UI, Helvetica, Arial" font-size="78" font-weight="600" fill="#f3f5f7" letter-spacing="-2.6">Run in a box.</text>
-  <text x="80" y="392" font-family="Segoe UI, Microsoft YaHei, Arial" font-size="30" fill="#9aa3ad" letter-spacing="0.2">专为单机服务器打造的轻量 Agent 沙箱</text>
-  <text x="80" y="440" font-family="Segoe UI, Microsoft YaHei, Arial" font-size="21" fill="#6b7683">一个容器 · 多身份 · 按 UID 的文件隔离 · 路径式文件接口</text>
-
-  <line x1="80" y1="520" x2="1120" y2="520" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
-  <text x="80" y="566" font-family="Cascadia Code, Consolas, monospace" font-size="20" fill="#7b8794">runbox.xyun.dev</text>
-  <text x="1120" y="566" text-anchor="end" font-family="Segoe UI, Microsoft YaHei, Arial" font-size="18" fill="#5f6b78">MIT License · v0.2.2</text>
 </svg>

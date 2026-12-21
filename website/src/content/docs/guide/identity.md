@@ -1,10 +1,7 @@
 ---
-layout: ../../layouts/Guide.astro
 title: 身份模型
 description: Runbox 的两种身份写法、规范化规则、UID 分配与隔离边界。
 ---
-
-# 身份模型
 
 Runbox 的隔离单位是**身份**。每个请求必须带且只带一种身份写法，服务端把它规范化成一个稳定的 key，这个 key 决定 UID、工作区目录和 SQLite 里的记录。
 

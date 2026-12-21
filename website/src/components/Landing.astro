@@ -1,0 +1,100 @@
+---
+import CodeTabs from './CodeTabs.astro'
+import { Icon } from '@astrojs/starlight/components'
+import summary from '../../../docs/benchmarks/data/summary.json'
+import { repo, report } from '../site'
+
+const en = Astro.locals.starlightRoute.lang === 'en'
+const base = en ? '/en' : ''
+const workflows = [
+  ['agent', '01', en ? 'Edit a repository' : '修改代码', en
+    ? 'Search with rg, read a line range and check a Git patch before applying it.'
+    : '用 rg 定位代码，按行读取文件，先检查 Git 补丁，再一次修改多个文件。'],
+  [en ? 'agent#background-jobs' : 'agent#后台任务', '02', en ? 'Run a test suite' : '运行测试', en
+    ? 'Stream output, follow a background job by log offset or debug in a WebSocket terminal.'
+    : '实时读取输出，断线后按偏移量继续读后台任务日志，或打开 WebSocket 终端调试。'],
+  ['latex', '03', en ? 'Build a PDF' : '编译中文 PDF', en
+    ? 'Compile LaTeX with XeLaTeX, then stream the result back over HTTP.'
+    : '用 full 镜像中的 XeLaTeX 和中文字体编译文档，按路径直接下载 PDF。'],
+]
+---
+<section class="workflows not-content" aria-label={en ? 'Workflows' : '工作场景'}>
+  {workflows.map(([slug, num, title, text]) => (
+    <a href={base + '/guide/' + slug}>
+      <span>{num}</span><h2>{title}<Icon name="external" size="18px" /></h2>
+      <p>{text}</p>
+    </a>
+  ))}
+</section>
+<section class="sample">
+  <div class="copy not-content">
+    <small>SDK</small>
+    <h2>{en ? 'Run your first script' : '运行第一个脚本'}</h2>
+    <p>{en
+      ? 'Start the container first. Use the same terminal so the SDK can read RUNBOX_API_KEY. The script prints 42.'
+      : '先启动容器，再在同一个终端里安装 SDK。示例会读取环境变量 RUNBOX_API_KEY，在沙箱中运行 Python 并输出 42。'}</p>
+    <a href={base + '/guide/quickstart'}>{en ? 'Start with Docker' : '查看 Docker 启动命令'} <Icon name="right-arrow" size="17px" /></a>
+    <a href={base + '/guide/api'}>{en ? 'Explore the HTTP API' : '查看 HTTP 接口'} <Icon name="right-arrow" size="17px" /></a>
+  </div>
+  <div class="code"><CodeTabs /></div>
+</section>
+<section class="stats not-content">
+  <div>
+    <small>{en ? 'BENCHMARKS' : '实测数据'}</small>
+    <h2>{en ? 'How fast is a command?' : '执行一条命令要多久？'}</h2>
+    <p>{en
+      ? 'Median of 60 warm requests over loopback on Linux with 2 CPUs, 2 GiB of RAM and tmpfs. With 10,000 extra files the command took 75.51 ms.'
+      : '在 2 CPU、2 GiB 内存的 Linux 容器内，使用回环网络和 tmpfs，预热后各测 60 次取中位数。工作区多出一万个空文件时，短命令耗时增至 75.51 ms。'}</p>
+    <a href={base + '/validation'}>{en ? 'See methodology and results' : '查看测试方法和完整结果'} <Icon name="right-arrow" size="17px" /></a>
+  </div>
+  <dl>
+    {[[summary.latency_ms.shell.p50, en ? 'Short shell command' : 'Shell 短命令'],
+      [summary.latency_ms.read.p50, en ? '4 KiB text read' : '读取 4 KiB 文本']].map(([value,label]) =>
+        <div><dt>{label}</dt><dd>{Number(value).toFixed(2)} <span>ms</span></dd></div>)}
+  </dl>
+</section>
+<section class="safety not-content">
+  <h2>{en ? 'Where does Runbox fit?' : '哪些场景适合用 Runbox？'}</h2>
+  <p>{en
+    ? 'Internal coding assistants and trusted automation can reuse a workspace per identity. Each identity has its own Linux UID and files. All share the host kernel. Use a stronger boundary such as a microVM for hostile tenants.'
+    : '适合内部编程助手和半可信的自动化任务。每个身份有自己的 Linux UID 和工作区，所有身份共享宿主机内核。运行互不信任租户提交的代码时，需要额外的隔离层，例如 microVM。'}</p>
+  <a href={base + '/guide/deploy'}>{en ? 'Review deployment guidance' : '阅读部署与加固指南'} <Icon name="right-arrow" size="17px" /></a>
+</section>
+<nav class="links not-content" aria-label={en ? 'Resources' : '项目资源'}>
+  <a href={repo + '/releases'}>{en ? 'Releases' : '发布记录'}</a>
+  <a href="https://hub.docker.com/r/xy200303/runbox">Docker Hub</a>
+  <a href={report}>{en ? 'PDF report' : 'PDF 报告'}</a>
+  <a href="/llms.txt">llms.txt</a>
+  <a href={en ? '/' : '/en'} hreflang={en ? 'zh-CN' : 'en'}>{en ? '简体中文' : 'English'}</a>
+</nav>
+<style>
+  section { border-top:1px solid var(--line); padding-block:clamp(2.75rem,6vw,5.5rem); color:var(--ink) }
+  h2 { font:700 clamp(1.6rem,2.6vw,2.4rem)/1.24 var(--display); letter-spacing:-.035em; margin-bottom:1.1rem }
+  p { line-height:1.85; color:var(--muted); text-wrap:pretty; max-width:48rem; margin-bottom:1.2rem; overflow-wrap:anywhere }
+  a { text-decoration:none; color:var(--blue) }
+  a:hover { text-decoration:underline }
+  .workflows { display:grid; grid-template-columns:repeat(3,1fr); gap:6%; padding-block:2.8rem 3.2rem }
+  .workflows a { color:var(--ink) }
+  .workflows a:hover { color:var(--blue); text-decoration:none }
+  .workflows h2 { display:flex; align-items:center; gap:.6rem; font-size:1.35rem; margin:.6rem 0 }
+  .workflows p { margin:0; font-size:.98rem }
+  small, .workflows span { font: .85rem var(--mono); letter-spacing:.06em; color:var(--blue) }
+  small { display:block; margin-bottom:1rem }
+  .sample, .stats { display:grid; grid-template-columns:.87fr 1.4fr; gap:8%; align-items:center }
+  .code { min-width:0 }
+  .copy > a, .safety > a { display:flex; align-items:center; gap:.5rem; width:fit-content; font-weight:550; margin-top:.6rem }
+  .stats { grid-template-columns:1.15fr 1fr }
+  dl { display:flex; justify-content:space-evenly; gap:1rem }
+  dl div { display:flex; flex-direction:column-reverse }
+  dt { color:var(--muted); font-size:.93rem }
+  dd { font:600 clamp(2rem,4vw,3.7rem) var(--display); color:var(--blue); letter-spacing:-.06em }
+  dd span { font-size:.45em; letter-spacing:0 }
+  .links { display:flex; flex-wrap:wrap; gap:.7rem 1.7rem; padding-top:1.6rem; border-top:1px solid var(--line) }
+  .links a { color:var(--muted); font-size:.95rem }
+  @media(max-width:48rem) {
+    .sample, .stats, .workflows { grid-template-columns:100%; gap:1.65rem }
+    .workflows h2 { display:inline-flex; margin:0 0 .45rem .9rem }
+    .workflows p { font-size:.93rem }
+    dl { justify-content:flex-start; column-gap:2rem }
+  }
+</style>

@@ -1,14 +1,15 @@
 ---
 import summary from '../../../docs/benchmarks/data/summary.json'
 
+const en = Astro.locals.starlightRoute.lang === 'en'
 const points = ([1, 2, 4, 8, 16] as const).map((clients, i) => {
   const rate = summary.load[`8-${clients}`].median_rps
-  return { rate: rate.toFixed(1), label: clients + ' 路', x: 72 + i*103, y: 214 - rate * .29 }
+  return { rate: rate.toFixed(1), label: clients + (en ? (clients === 1 ? ' client' : ' clients') : ' 路'), x: 72 + i*103, y: 214 - rate * .29 }
 })
 const path = points.map(({x,y}) => x + ' ' + y).join(' L')
 ---
-<figure>
-  <figcaption><b>8 槽位的成功吞吐量</b> <span>exec/s</span></figcaption>
+<figure class="not-content">
+  <figcaption><b>{en ? 'Successful requests at 8 slots' : '8 槽位的成功吞吐量'}</b> <span>exec/s</span></figcaption>
   <svg viewBox="0 0 530 260" role="img" aria-label={points.map(p=>p.label+' '+p.rate+' exec/s').join('，')}>
     <defs>
       <linearGradient id="fill-graph" x1="0" x2="0" y1="0" y2="1">
@@ -30,7 +31,7 @@ const path = points.map(({x,y}) => x + ' ' + y).join(' L')
   </svg>
 </figure>
 <style>
-  figure { padding:clamp(12px,2vw,28px); border:1px solid var(--line); border-radius:14px; background:white }
+  figure { padding:clamp(12px,2vw,28px); border:1px solid var(--line); border-radius:14px; background:var(--sl-color-bg) }
   figcaption { display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; font-size:16px }
   span { font:13px var(--mono); color:var(--muted) }
   svg { width:100%; font-size:14px; fill:var(--muted) }

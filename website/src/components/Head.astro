@@ -1,0 +1,55 @@
+---
+import Head from '@astrojs/starlight/components/Head.astro'
+import { origin, repo, report, version } from '../site'
+
+const { lang, entry, id } = Astro.locals.starlightRoute
+const { title, description } = entry.data
+const home = entry.data.template === 'splash'
+const missing = id === '404' || id.endsWith('/404')
+const base = lang === 'en' ? origin + '/en' : origin + '/'
+const url = home ? base : origin + '/' + id
+const product = origin + '/#runbox'
+const image = origin + '/assets/og-image.png'
+
+const graph = home ? [
+  {
+    '@type': 'WebSite', name: 'Runbox', url: base, inLanguage: lang,
+    about: { '@id': product },
+  },
+  {
+    '@type': ['SoftwareApplication', 'SoftwareSourceCode'], '@id': product,
+    name: 'Runbox', url: origin + '/', description, image,
+    logo: origin + '/assets/logo.png', operatingSystem: 'Linux',
+    applicationCategory: 'DeveloperApplication', softwareVersion: version,
+    license: repo + '/blob/main/LICENSE', codeRepository: repo,
+    downloadUrl: repo + '/releases/tag/v' + version, isAccessibleForFree: true,
+  },
+] : [
+  {
+    '@type': id.endsWith('validation') ? 'Report' : 'TechArticle',
+    headline: title, description, url, inLanguage: lang, image,
+    about: { '@id': product, name: 'Runbox' },
+    ...(id.endsWith('validation') && {
+      citation: [origin + report, repo + '/tree/main/docs/benchmarks'],
+    }),
+  },
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Runbox', item: base },
+      { '@type': 'ListItem', position: 2, name: title, item: url },
+    ],
+  },
+]
+---
+<Head />
+<link rel="apple-touch-icon" href="/assets/logo.png" />
+{missing ? <meta name="robots" content="noindex" /> : (
+  <>
+    <meta property="og:image" content={image} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:image" content={image} />
+    <script type="application/ld+json" set:html={JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replaceAll('<', '\\u003c')} />
+  </>
+)}

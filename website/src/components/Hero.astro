@@ -1,0 +1,55 @@
+---
+import DefaultHero from '@astrojs/starlight/components/Hero.astro'
+import { Icon } from '@astrojs/starlight/components'
+import { repo, version } from '../site'
+
+const en = Astro.locals.starlightRoute.lang === 'en'
+const base = en ? '/en' : ''
+---
+{Astro.locals.starlightRoute.id === '404' ? <DefaultHero /> : (
+  <section class="intro">
+    <div class="pitch">
+      <a class="release" href={repo + '/releases/tag/v' + version}>
+        <span>v{version}</span> {en ? 'Release notes' : '查看更新'} <Icon name="right-caret" size="15px" />
+      </a>
+      <h1 id="_top" data-page-title>
+        {en ? <>A Linux sandbox<br/>for <em>AI agents</em></> : <>给 AI Agent 一个<br/><em>持久的</em> Linux 沙箱</>}
+      </h1>
+      <p>{en
+        ? 'Run code, edit files and build PDFs in a workspace that survives the next request. Self-host Runbox in one Docker container.'
+        : '用一个 Docker 容器部署 Runbox。让智能体在同一个工作区里写代码、跑测试、编译 PDF，下次调用时接着做。'}</p>
+      <div class="actions">
+        <a class="primary" href={base + '/guide/quickstart'}>
+          {en ? 'Get started' : '快速开始'} <Icon name="right-arrow" size="19px" />
+        </a>
+        <a href={repo}><Icon name="github" size="20px" /> GitHub</a>
+      </div>
+    </div>
+    <img src="/assets/sandbox.svg" width="640" height="530" fetchpriority="high" alt="" />
+  </section>
+)}
+<style>
+  .intro { display:grid; align-items:center; grid-template-columns:1.08fr 1fr; gap:1rem; padding:clamp(2rem,4vw,4.5rem) 0 clamp(3.5rem,6vw,6rem) }
+  img { width:100%; height:auto; background:radial-gradient(ellipse closest-side, #4c8fff18, transparent) }
+  .release { display:inline-flex; align-items:center; gap:.5rem; text-decoration:none; color:var(--muted); font-size:.88rem }
+  .release span { font:500 .82rem var(--mono); color:var(--blue); border-radius:5px; padding:.25rem .45rem; background:var(--sl-color-accent-low) }
+  .release:hover { color:var(--blue) }
+  h1 { font:700 clamp(2.25rem,4.4vw,4.05rem)/1.23 var(--display); margin:1.3rem 0; letter-spacing:-.02em; color:var(--ink) }
+  h1:lang(en) { font-size:clamp(2.6rem,5.1vw,4.65rem); line-height:1.04; letter-spacing:-.06em }
+  em { font-style:normal; color:var(--blue) }
+  p { color:var(--muted); max-width:29rem; font-size:clamp(1rem,1.3vw,1.2rem); line-height:1.8 }
+  .actions { display:flex; gap:.85rem; margin-top:2rem }
+  .actions a { display:flex; justify-content:center; align-items:center; gap:.6rem; border:1px solid var(--line); border-radius:.65rem; color:var(--ink); text-decoration:none; font-weight:600; padding:.7rem 1.35rem }
+  .actions a:hover { border-color:var(--blue); color:var(--blue) }
+  .actions .primary { background:#1c50f6; color:white; border-color:#1c50f6; box-shadow:0 5px 14px #1c50f628 }
+  .actions .primary:hover { background:#123ece; color:white }
+  @media(max-width:48rem) {
+    .intro { grid-template-columns:1fr; padding:2rem 0; text-align:center }
+    h1 { font-size:clamp(1.9rem,9.7vw,3.45rem) }
+    h1:lang(en) { font-size:clamp(2.1rem,10.7vw,3.8rem) }
+    .actions { justify-content:center; margin-top:1.5rem }
+    .actions a { padding:.65rem .95rem }
+    img { width:min(88%,23rem); margin:auto }
+    p { margin:auto; text-wrap:pretty }
+  }
+</style>

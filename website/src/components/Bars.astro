@@ -2,7 +2,7 @@
 interface Props { items: { label:string; display:string; value:number }[]; max?: number }
 const { items, max = Math.max(...Astro.props.items.map(i=>i.value)) } = Astro.props
 ---
-<figure>
+<figure class="not-content">
   {items.map(item => <div><span>{item.label}</span><meter min="0" max={max} value={item.value} aria-label={item.label}/><b>{item.display}</b></div>)}
 </figure>
 <style>

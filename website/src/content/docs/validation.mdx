@@ -1,16 +1,14 @@
 ---
-layout: ../layouts/Guide.astro
-title: 验证报告
+title: 性能与安全测试报告
+sidebar:
+  label: 验证报告
 description: Runbox 智能体沙箱性能与安全测试报告。阅读 13 页 PDF，下载 LaTeX 源码、图表与原始数据，查看命令延迟、并发容量、文件传输和身份隔离结果。
-outline: [2, 3]
 ---
 
-import Bars from '../components/Bars.astro'
-import Throughput from '../components/Throughput.astro'
-import summary from '../../../docs/benchmarks/data/summary.json'
-import ReportFiles from '../components/ReportFiles.astro'
-
-# 性能与安全测试报告
+import Bars from '../../components/Bars.astro'
+import Throughput from '../../components/Throughput.astro'
+import summary from '../../../../docs/benchmarks/data/summary.json'
+import ReportFiles from '../../components/ReportFiles.astro'
 
 2026 年 12 月 21 日 · Linux 沙箱 · 2 CPU / 2 GiB
 

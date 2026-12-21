@@ -1,10 +1,7 @@
 ---
-layout: ../../layouts/Guide.astro
 title: HTTP 接口
 description: Runbox 的 HTTP 接口一览：执行、上传、按路径下载、tar 批量下载、列表与配额。
 ---
-
-# HTTP 接口
 
 所有接口都在 `:8099` 上，认证是 `Authorization: Bearer <RUNBOX_API_KEY>`，身份头见[身份模型](/guide/identity)。
 

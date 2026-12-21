@@ -15,8 +15,9 @@ On Windows and macOS the runner cannot switch UIDs. It still runs commands as
 the current user for development and tests; use the Docker image for any
 security-relevant check.
 
-The [website](website/README.md) uses Astro and Node.js 24 in CI. Its
-Chinese guides live under `website/src/pages/guide/`. The
+The [website](website/README.md) uses Astro Starlight and Node.js 24 in CI.
+Keep `website/src/content/docs/guide/` and the corresponding English pages
+under `website/src/content/docs/en/guide/` in sync. The
 [engineering references](docs/README.md) live in `docs/`.
 
 ## Before opening a pull request

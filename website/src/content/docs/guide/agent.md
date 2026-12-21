@@ -1,12 +1,9 @@
 ---
-layout: ../../layouts/Guide.astro
 title: Agent 接入
 description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式命令、后台任务与交互式终端。
 ---
 
-# Agent 接入
-
-以下操作需要 Runbox 0.3.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`。接入时使用[相同的身份头](/guide/identity)，将 Runner 密钥保存在服务端。
+以下操作需要 Runbox 0.3.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `client`。接入时使用[相同的身份头](/guide/identity)，将 Runner 密钥保存在服务端。
 
 ## 选择执行方式
 
@@ -24,22 +21,22 @@ Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 
 用 `exec` 运行原生命令。例如按名称找 Python 文件，用 `rg --files -g '*.py'`。用 `rg -n` 定位代码，或用 `rg --json` 取得结构化结果。ripgrep 的退出码 1 表示没有匹配。
 
 ```python
-client.write_text("src/main.py", "print('hello')\n")
-print(client.exec("rg -n -F -- hello src/main.py")["stdout"])
-print(client.read_text("src/main.py", start_line=1, end_line=1))
-client.edit_text("src/main.py", [
+client.write_text("hello.py", "print('hello')\n")
+print(client.exec("rg -n -F -- hello hello.py")["stdout"])
+print(client.read_text("hello.py", start_line=1, end_line=1))
+client.edit_text("hello.py", [
     {"old_text": "hello", "new_text": "Runbox", "start_line": 1}
 ])
 ```
 
-`PUT /v1/text?path=src/main.py` 接受完整的 UTF-8 文本。`PATCH /v1/text` 接受精确替换，出现重复匹配时可指定起始行。写入不需要版本号，多个调用方要自行协调写入顺序。多文件修改使用 `POST /v1/patch` 提交 Git 统一差异补丁。传入 `check: true` 只做检查。
+`PUT /v1/text?path=hello.py` 接受完整的 UTF-8 文本。`PATCH /v1/text` 接受精确替换，出现重复匹配时可指定起始行。写入不需要版本号，多个调用方要自行协调写入顺序。多文件修改使用 `POST /v1/patch` 提交 Git 统一差异补丁。传入 `check: true` 只做检查。
 
 ## 流式执行
 
 `POST /v1/exec/stream` 逐行返回 NDJSON。代理需要关闭响应缓冲。标准输出和错误输出分开返回，每条记录可能只包含一行的一部分。
 
 ```python
-for event in client.exec_stream("python3 -u src/main.py"):
+for event in client.exec_stream("python3 -u hello.py"):
     if event["type"] in ("stdout", "stderr"):
         print(event["data"], end="")
     elif event["type"] == "exit":
@@ -92,13 +89,13 @@ with client.terminal() as term:
 | 文本与补丁 | `read_file`、`write_file`、`edit_file`、`apply_patch` |
 | 后台任务 | `start_job`、`list_jobs`、`get_job`、`job_output`、`stop_job` |
 
-从仓库根目录运行 `python -m pip install './sdk/python[mcp]'` 安装含 MCP 的 Python 客户端。
+运行 `python -m pip install 'runbox-sdk[mcp]'` 安装含 MCP 的 Python 客户端。
 
 ```python
 async def inspect(client):
     async with client.mcp() as session:
         return await session.call_tool(
-            "execute_command", {"command": "rg --files src"}
+            "execute_command", {"command": "rg --files"}
         )
 ```
 
