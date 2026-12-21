@@ -10,7 +10,7 @@ export default defineConfig({
       title: 'Runbox',
       routeMiddleware: './src/routes.ts',
       titleDelimiter: '·',
-      favicon: '/assets/logo.svg',
+      favicon: '/assets/logo.svg?v=star',
       locales: {
         root: { label: '简体中文', lang: 'zh-CN' },
         en: { label: 'English', lang: 'en' },

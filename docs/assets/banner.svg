@@ -20,9 +20,9 @@
   <rect x="54%" width="46%" height="100%" fill="url(#dots)" opacity=".48"/>
   <g transform="translate(0 0)">
     <g transform="translate(71 67) scale(1.24)">
-    <path fill="#378AFF" d="M44 3q4-2 8 0l39 19q5 3 0 6L52 47q-4 2-8 0L5 28q-5-3 0-6Z"/>
-    <path fill="#1C50F6" d="M8 38 44 56q4 2 8 0l36-18v32q0 4-4 6L52 92q-4 2-8 0L12 76q-4-2-4-6Z"/>
-    <path fill="#1034B1" d="M88 38 52 56q-2 1-4 1v36q2 0 4-1l32-16q4-2 4-6Z"/>
+    <path fill="#183EA9" d="M6 29 20 22V37L48 51 76 37V22L90 29V65Q90 72 82 76L48 93 14 76Q6 72 6 65Z"/>
+    <path fill="#295CEF" d="M6 29 20 22V37L48 51V93L14 76Q6 72 6 65Z"/>
+    <path fill="#3377F8" d="M48 1Q53 18 70 23 53 28 48 45 43 28 26 23 43 18 48 1Z"/>
     </g>
     <g font-family="Segoe UI,Helvetica,Arial,sans-serif" fill="#0b1c42">
       <text x="214" y="163" font-weight="700" font-size="108" letter-spacing="-5">Runbox</text>
