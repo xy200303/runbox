@@ -8,6 +8,7 @@ version = "0.2.5"
 description = "Python client for Runbox, a lightweight sandbox for agent commands and files"
 readme = "README.md"
 requires-python = ">=3.9"
+dependencies = ["urllib3>=2.2,<3", "websockets>=13.1,<17"]
 license = { text = "MIT" }
 authors = [{ name = "Runbox contributors" }]
 keywords = ["runbox", "sandbox", "agent", "code-execution"]
@@ -16,6 +17,9 @@ classifiers = [
   "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
 ]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.26,<3"]
 
 [project.urls]
 Homepage = "https://runbox.xyun.dev"

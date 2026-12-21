@@ -1,0 +1,137 @@
+{
+  "environment": {
+    "base": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "image": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "binary": "002e9eff6e61ef4d74ac6d3da5f42f11421db1d1f320c5876b8e04fc652b247a",
+    "source": "8f1d5aec60a3f6807735afe63854e27d62af85af5d08e6a4106ae228cc3e10cb",
+    "head": "828c5b7c0f00a50f97ef67e4aade4ba31c71299f",
+    "dirty": true,
+    "measured": "2026-12-21T18:22:36+08:00",
+    "host": "Windows-10-10.0.26300-SP0",
+    "go": "go version go1.26.0 windows/amd64",
+    "node": "v24.15.0",
+    "python": "3.11.0",
+    "docker": "29.7.2 6.6.87.2-microsoft-standard-WSL2 16 24815796224"
+  },
+  "linux_runner": {
+    "exit": 1,
+    "seconds": 1.261,
+    "finished": "2026-12-21T18:24:11+08:00",
+    "tests": [
+      [
+        "FAIL",
+        "TestExecOutputs"
+      ],
+      [
+        "FAIL",
+        "TestExecInputs"
+      ],
+      [
+        "FAIL",
+        "TestExecExitCodeAndStderr"
+      ],
+      [
+        "FAIL",
+        "TestExecTimeout"
+      ],
+      [
+        "PASS",
+        "TestExecBusy"
+      ],
+      [
+        "PASS",
+        "TestExecQuota"
+      ],
+      [
+        "FAIL",
+        "TestNestedOutput"
+      ],
+      [
+        "FAIL",
+        "TestOutputFileCap"
+      ],
+      [
+        "FAIL",
+        "TestConcurrentIdentities"
+      ],
+      [
+        "PASS",
+        "TestExecLimitBoundaries"
+      ],
+      [
+        "PASS",
+        "TestExecRejectsNULByte"
+      ],
+      [
+        "FAIL",
+        "TestConsecutiveCommandsOnlyReturnChangedOutputs"
+      ],
+      [
+        "PASS",
+        "TestSaveFileIsolation"
+      ],
+      [
+        "PASS",
+        "TestUploadLimit"
+      ],
+      [
+        "PASS",
+        "TestOpenPathRejectsEscapes"
+      ],
+      [
+        "PASS",
+        "TestOpenPathRejectsSymlinkEscape"
+      ],
+      [
+        "PASS",
+        "TestUploadOverwrite"
+      ],
+      [
+        "PASS",
+        "TestWorkspaceReplacesSymlinkedSubdir"
+      ],
+      [
+        "FAIL",
+        "TestOpenPathRejectsFIFOWithoutBlocking"
+      ],
+      [
+        "PASS",
+        "TestJobLogWrapAndExpiry"
+      ],
+      [
+        "PASS",
+        "TestJobOutputWaitsForCompleteUTF8"
+      ],
+      [
+        "PASS",
+        "TestActiveWorkspaceSurvivesSweep"
+      ],
+      [
+        "PASS",
+        "TestReady"
+      ],
+      [
+        "PASS",
+        "TestIdentityMetadata"
+      ],
+      [
+        "PASS",
+        "TestUIDMappingPersistsAcrossRestart"
+      ],
+      [
+        "PASS",
+        "TestWorkspaceRootsAreNotListable"
+      ],
+      [
+        "PASS",
+        "TestSweep"
+      ],
+      [
+        "FAIL",
+        "TestDeleteWorkspaceReleasesUID"
+      ]
+    ],
+    "failed": true
+  },
+  "diagnostic_excerpt": "start command: fork/exec /bin/sh: permission denied"
+}

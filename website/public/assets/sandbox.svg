@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 530" fill="none">
+  <defs>
+    <linearGradient id="metal" x2=".75" y2="1">
+      <stop stop-color="#c5d8fc"/><stop offset=".37" stop-color="#fff"/><stop offset="1" stop-color="#e5efff"/>
+    </linearGradient>
+    <linearGradient id="edge">
+      <stop stop-color="#c0d1f2"/><stop offset=".04" stop-color="#fafcff"/><stop offset=".45" stop-color="#e3ecfd"/>
+      <stop offset=".49" stop-color="#f8fbff"/><stop offset=".54" stop-color="#a9c0e5"/><stop offset=".88" stop-color="#cfdef7"/><stop offset="1" stop-color="#96b4e6"/>
+    </linearGradient>
+    <linearGradient id="base">
+      <stop stop-color="#244096"/><stop offset=".08" stop-color="#7a98df"/><stop offset=".475" stop-color="#3a68c9"/><stop offset=".53" stop-color="#193d93"/><stop offset=".92" stop-color="#3366b9"/><stop offset="1" stop-color="#2953a3"/>
+    </linearGradient>
+    <linearGradient id="cap" x1=".15" y1=".25" x2=".9" y2=".64">
+      <stop stop-color="#62cfff"/><stop offset=".36" stop-color="#278cff"/><stop offset="1" stop-color="#305dfc"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".25" y1="0" x2=".65" y2=".95">
+      <stop stop-color="#348bff"/><stop offset=".47" stop-color="#1462fd"/><stop offset=".9" stop-color="#0645ed"/><stop offset="1" stop-color="#316bfa"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="0" y1=".5" x2="1" y2=".65">
+      <stop stop-color="#0d30c8"/><stop offset=".65" stop-color="#174bfc"/><stop offset="1" stop-color="#1c62fa"/>
+    </linearGradient>
+    <linearGradient id="glint" x2="0" y2="1">
+      <stop stop-color="#caffff" stop-opacity=".9"/><stop offset="1" stop-color="#358aff" stop-opacity=".2"/>
+    </linearGradient>
+    <radialGradient id="aura"><stop stop-color="#489bff" stop-opacity=".4"/><stop offset="1" stop-color="#a8caff" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="-60%" y="-80%" width="230%" height="270%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="glow" x="-50%" y="-80%" width="200%" height="260%"><feGaussianBlur stdDeviation="5"/></filter>
+    <pattern id="mesh" patternUnits="userSpaceOnUse" width="44" height="24">
+      <path d="m0 0 44 24M0 24 44 0" stroke="#eefcff" opacity=".32" stroke-width=".8"/>
+    </pattern>
+    <pattern id="dots" patternUnits="userSpaceOnUse" width="8" height="8"><circle cx="3" cy="3" r="1.1" fill="#9cd3ff"/></pattern>
+    <path id="face" d="M-187 -9 -18 -99Q0 -109 18 -99L187 -9Q204 0 187 9L18 99Q0 109 -18 99L-187 9Q-204 0 -187 -9Z"/>
+    <path id="rim" d="M-195.5 0V25Q-195.5 30 -187 35L-18 125Q0 135 18 125L187 35Q195.5 30 195.5 25V0Z"/>
+    <g id="slab">
+      <use href="#rim" fill="url(#edge)" stroke="#9cb7ed"/>
+      <use href="#face" fill="url(#metal)" stroke="#b5cdf7"/>
+      <use href="#face" transform="scale(.946)" stroke="#fff" stroke-width="2"/>
+    </g>
+    <g id="led">
+      <circle r="5" fill="#1b60ef"/><circle r="2.4" fill="#9afffe"/>
+    </g>
+    <g id="tile">
+      <use href="#face" transform="translate(0 12) scale(.2)" fill="#4b7cd3" opacity=".34" filter="url(#shadow)"/>
+      <use href="#slab" transform="scale(.2)"/>
+      <path fill="url(#blue)" d="M-21-25 0-14V10L-21-1Z"/>
+      <path fill="url(#dark)" d="M21-25 0-14V10L21-1Z"/>
+      <path fill="url(#cap)" d="m-21-25 21-11 21 11L0-14Z"/>
+      <path d="m-21-25 21 11 21-11M0-14v23" stroke="#86d6ff" stroke-width=".8"/>
+    </g>
+  </defs>
+  <ellipse cx="324" cy="303" rx="321" ry="221" fill="url(#aura)"/>
+  <g stroke="#82aaf4" stroke-width="1.4" stroke-linejoin="round">
+    <path d="m59 267 129 68M136 168l190 100 169-90v-43l45-24M352 333l145-77 78 41-65 35M240 383l-98 52-53-28"/>
+    <path d="M49 345 198 266V160l88-47M148 392l166 89 175-94 53 28M435 185l50 27 106-56" stroke-dasharray="4 6"/>
+    <path d="m10 318 142-76M423 378l115 62 80-43M286 424l-123 66" opacity=".55"/>
+    <path d="M78 126v59l55 30v39l69 37m261 58 99 53" stroke="#4c87f7" stroke-width="2"/>
+    <g fill="white" stroke="#5e91ec" stroke-width="2">
+      <circle cx="59" cy="267" r="4"/><circle cx="575" cy="297" r="4"/><circle cx="89" cy="407" r="4"/>
+      <circle cx="540" cy="111" r="4"/><circle cx="591" cy="156" r="3"/>
+      <circle cx="314" cy="481" r="4"/><circle cx="78" cy="126" r="4"/>
+    </g>
+  </g>
+  <use href="#tile" transform="translate(135 169) scale(.87)"/>
+  <use href="#tile" transform="translate(537 184) scale(1.19)"/>
+  <use href="#tile" transform="translate(113 396) scale(1.11)"/>
+  <use href="#tile" transform="translate(565 406) scale(.73)"/>
+  <g transform="translate(321 315)">
+    <use href="#face" transform="translate(7 55)" fill="#204eaf" opacity=".3" filter="url(#shadow)"/>
+    <use href="#rim" transform="translate(0 15) scale(.93)" fill="url(#base)"/>
+    <use href="#slab"/>
+    <g transform="matrix(1 .53 0 1 -174 29)">
+      <rect x="0" y="-4" width="70" height="10" rx="3" fill="#9eafe3"/>
+      <rect x="1" y="-4" width="68" height="8" rx="3" fill="#213e78"/>
+      <path d="M6 0h30" stroke="#40f5fc" stroke-width="3" stroke-linecap="round"/>
+      <use href="#led" x="117"/><use href="#led" x="134"/><use href="#led" x="151"/>
+    </g>
+    <path d="M53 85v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12m9-17v12" stroke="#617fbd" stroke-width="4" stroke-linecap="round"/>
+    <use href="#face" transform="translate(0 -5) scale(.85)" fill="#346aef" filter="url(#glow)" opacity=".65"/>
+    <use href="#rim" transform="translate(0 -34) scale(.84)" fill="url(#base)"/>
+    <use href="#face" transform="translate(0 -17) scale(.847)" stroke="#74ecff" stroke-width="4"/>
+    <use href="#slab" transform="translate(0 -49) scale(.93)"/>
+    <use href="#face" transform="translate(0 -49) scale(.81)" fill="#88baff" stroke="white" stroke-width="2"/>
+    <use href="#face" transform="translate(0 -46) scale(.74)" fill="#2f71fa" filter="url(#glow)"/>
+    <use href="#face" transform="translate(0 -51) scale(.70)" stroke="#98fbff" stroke-width="4"/>
+    <path d="M-136 -179V-51L0 20 136-51v-128" stroke="#f0ffff" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <path d="M-131 -101v51L0 18l131-68v-51" fill="url(#glint)" filter="url(#glow)"/>
+  </g>
+  <g transform="translate(321 121)">
+    <path d="M-130 0v132q0 10 10 16l108 58q12 6 24 0l108-58q10-6 10-16V0Z" fill="url(#blue)"/>
+    <path d="M0 209q6 0 12-3l108-58q10-6 10-16V0H0Z" fill="url(#dark)"/>
+    <path d="m-130 0 130 63L130 0V101L0 186-130 150Z" fill="url(#glint)" opacity=".16"/>
+    <path d="m-130 0 130 71 130-71" stroke="#8ecfff" stroke-width="2"/>
+    <path d="m0 70v138" stroke="url(#glint)" stroke-width="2"/>
+    <use href="#face" transform="scale(.665)" fill="url(#cap)" stroke="#72bcff" stroke-width="2"/>
+    <use href="#face" transform="scale(.65)" fill="url(#mesh)"/>
+    <use href="#face" transform="scale(.595)" stroke="#cffaff" opacity=".45" stroke-width="1.5"/>
+    <path d="M-129 8v121q0 12 11 18l104 56q14 8 28 0l104-56q11-6 11-18V8" stroke="url(#glint)" stroke-width="2"/>
+    <g transform="matrix(1 .535 0 1 -106 65)" stroke="white" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m7 4 25 25L7 54m38 0h32"/>
+    </g>
+    <g transform="matrix(1 -.535 0 1 26 74)">
+      <rect width="80" height="84" rx="6" fill="url(#dots)" opacity=".55"/>
+      <path d="M-8 104h47m10 0h7m10 0h7" stroke="#6ebaff" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </g>
+  <g stroke="#669aff" stroke-width="1.6">
+    <path d="M182 71h14m-7-7v14M444 449h12m-6-6v12M578 244h11m-5-5v10M63 361h10m-5-5v10M463 55h10m-5-5v10"/>
+  </g>
+</svg>

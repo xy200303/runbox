@@ -2,6 +2,9 @@
 
 ## Image variants
 
+The table describes the v0.2.5 release. For builds from this branch see
+[Linux toolchain](toolchain.md) for the additional packages in each target.
+
 | Target | Contents | Rough size | Use |
 |---|---|---|---|
 | `full` (default) | Debian 12 slim, agent CLI, Python/Node, poppler, `build-essential`, LibreOffice, CJK fonts, data libraries | ~600 MB download | Document work and native builds |
@@ -35,10 +38,28 @@ have no shell or apt, which is the opposite of an agent sandbox. The image size
 is dominated by the tools, not the base: `minimal` downloads ~170 MB and
 `full` ~600 MB.
 
+### Build from source
+
+Run one of these commands from the repository root with BuildKit enabled.
+Each Dockerfile builds the runner and its toolchain from source in one
+invocation. Compose uses `deploy/Dockerfile.full` by default.
+
 ```bash
-docker build -t runbox:latest .
-docker build --target minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
+docker build -f deploy/Dockerfile.full -t runbox:latest .
 ```
+
+The corresponding Make targets are `docker-minimal`, `docker-toolbox` and
+`docker-full`. `make docker` still builds `full`. Make tags the images with
+the version and `latest`, appending `-minimal` or `-toolbox` as appropriate.
+
+All variants use [the common package installer](../deploy/install/minimal.sh).
+The two development images also run [the toolbox installer](../deploy/install/toolbox.sh).
+BuildKit mounts these files only during installation. The
+[full Dockerfile](../deploy/Dockerfile.full) adds office, data and TeX packages.
+Each variant copies the runner binary last so a code change can reuse the
+package layers.
 
 Prebuilt multi-arch images are published by the `docker` workflow:
 
@@ -79,7 +100,7 @@ files. To change the image default instead, rebuild with
 All build stages accept mirrors:
 
 ```bash
-docker build \
+docker build -f deploy/Dockerfile.full \
   --build-arg GOPROXY=https://goproxy.cn,direct \
   --build-arg APT_MIRROR=mirrors.aliyun.com \
   --build-arg PIP_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple \
@@ -292,9 +313,9 @@ does not impose filesystem quotas; both belong to the layer that owns the host.
 2. Recreate the container (`docker compose up -d --force-recreate`). On
    shutdown, Runbox waits for in-flight requests up to
    `RUNBOX_SHUTDOWN_TIMEOUT`, then cancels them and kills their process groups.
-3. Workspaces stay on the volume. UID assignments are re-derived from the
-   identity key; files keep their numeric owner, so ownership remains
-   consistent for existing identities.
+3. Workspaces and the SQLite identity registry stay on the volume. The runner
+   restores the saved UID assignments on startup. Keep the configured UID
+   range large enough to include every persisted UID.
 4. Recreating the container also clears runtime state installed outside the
    workspace (for example `/tmp` and `/usr`). Doing this daily is a cheap way
    to shed leftovers from compromised or messy commands.

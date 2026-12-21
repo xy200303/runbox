@@ -33,23 +33,28 @@
 
 **Runbox** is a lightweight agent sandbox built for a single server. It gives each caller a persistent Linux workspace: upload inputs, run Python, Node or shell commands, and collect the results. Identities share one long-running container, but keep separate UIDs, private workspaces, quotas and path-safe file access.
 
-It is small on purpose: one Go binary, one container, one volume, and a single HTTP API. No scheduler, no control plane, no external database. The name is literal: **run in a box**.
+It is small on purpose: one Go binary, one container, one volume, and one port serving HTTP, WebSocket and MCP. No scheduler, no control plane, no external database. The name is literal: **run in a box**.
 
 ## Project layout
 
 | Path | Contents |
 |---|---|
 | `cmd/runboxd/` | Runner entrypoint: configuration, signals, graceful shutdown. |
+| [`deploy/`](deploy) | Dockerfiles for each image and shared installation scripts. |
 | `internal/server/` | Gin HTTP layer: auth, identity, streaming uploads, Range/HEAD downloads. |
-| `internal/runner/` | Workspace isolation, UID credentials, command execution, quotas, cleanup. |
+| `internal/runner/` | Orchestration, per-identity locks, execution slots and cleanup. |
+| `internal/identity/` | Persistent UID allocation and recycling. |
+| `internal/workspace/` | Private directories, file operations, quotas, archives and outputs. |
+| `internal/executor/` | Process credentials, environment, output buffers and timeouts. |
 | `internal/store/` | SQLite (GORM) identities, UID assignments and metadata. |
 | `internal/config/` | `RUNBOX_*` configuration and advertised limits. |
-| `sdk/go/` | Go SDK (package `sandbox`), stdlib-only. |
-| `sdk/python/` | Python SDK, stdlib-only, `pip install runbox-sdk`. |
+| `sdk/go/` | Go SDK (package `sandbox`) with HTTP, WebSocket and MCP clients. |
+| `sdk/python/` | Python SDK with connection pooling and optional MCP support. |
 | `sdk/node/` | TypeScript/Node SDK, `npm install runbox-sdk`. |
-| `website/` | Product site for [runbox.xyun.dev](https://runbox.xyun.dev). |
-| `docs/` | API, architecture, security, deployment, production and migration notes. |
+| [`website/`](website/README.md) | Astro site, Chinese guides and validation report for [runbox.xyun.dev](https://runbox.xyun.dev). |
+| [`docs/`](docs/README.md) | Engineering documentation, protocols, operations and migration notes. |
 | `examples/` | Runnable Go, Python and curl walkthroughs. |
+| `tests/integration/` | Linux container and cross-language SDK integration tests. |
 | `validation/` | Adversarial and performance harnesses behind the [validation report](docs/validation.md). |
 | `.github/workflows/` | CI, container publishing, SDK releases and GitHub Pages. |
 
@@ -75,7 +80,7 @@ Choose Runbox when you want one container next to your application, semi-trusted
 | | What you get |
 |---|---|
 | **Single-machine first** | Designed for one server: no scheduler, no control plane, no external database. SQLite and the workspaces live on the same volume. |
-| **One container, many identities** | The HTTP runner and the execution environment share one long-lived container. Each identity runs under its own UID; calls for one identity are serialized, different identities run concurrently. |
+| **One container, many identities** | The HTTP runner and the execution environment share one long-lived container. Each identity has a UID. Foreground commands run serially for that identity. Jobs and terminals can run alongside them. |
 | **Per-identity file isolation** | A private workspace, a workspace quota and symlink-safe path resolution. Files are downloaded by workspace-relative path; persistence is the caller's job. |
 | **Persistent workspaces** | Installed packages and intermediate files survive across calls. `HOME`, XDG directories and pip/npm prefixes all point inside the workspace and count toward the quota. |
 | **Caller-managed persistence** | Files produced under `out/` are returned with their paths and downloadable directly. Runbox does not keep a second long-term copy; download what you need and store it yourself. |
@@ -86,9 +91,13 @@ Choose Runbox when you want one container next to your application, semi-trusted
 | **Fail-closed hardening** | Read-only root filesystem, dropped capabilities, `no-new-privileges`, tini as PID 1. Startup refuses to run as root without the capabilities it needs. |
 | **Observable by default** | `/ready` readiness, Prometheus metrics at `/metrics`, structured text or JSON request logs. |
 | **Agent-friendly toolchain** | `git`, `curl`/`wget`, `jq`, `ripgrep`, `fd`, `bat`, `tree`, `file`, `sqlite3`, `less`, `nano`, `lsof` and standard GNU tools are preinstalled. |
-| **Small enough to audit** | Gin on the HTTP edge, a stdlib-only SDK, and a small operational footprint. |
+| **Shared runner** | Gin, WebSocket and MCP call the same in-process runner. |
 
 ## Docker images
+
+Build from source for the new [Linux tools and LaTeX workflow](docs/toolchain.md).
+Run `command -v rg` to locate ripgrep in the workspace. The published
+image sizes below refer to v0.2.5, before the new tools.
 
 Three variants share the same API and run as root inside the container so they
 can assign per-identity UIDs:
@@ -139,10 +148,13 @@ curl -fsS http://localhost:8099/health
 {"status":"healthy","version":"dev","uptime_seconds":2}
 ```
 
-The default image includes LibreOffice, Python and Node. For text/code workloads that do not need Office conversion, build the smaller image:
+Compose builds `full` by default. To build a single variant, run one of
+these commands from the repository root. Each uses the current source tree.
 
 ```bash
-docker build --target minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
+docker build -f deploy/Dockerfile.full -t runbox:latest .
 ```
 
 ### 2. Run a command
@@ -243,7 +255,7 @@ identity is passed per call, or `Run` with a client bound to one identity.
 
 ## Python and Node SDKs
 
-Python is stdlib-only:
+Install the Python SDK with its runtime dependencies.
 
 ```bash
 pip install runbox-sdk
@@ -451,6 +463,13 @@ Authentication is `Authorization: Bearer <RUNBOX_API_KEY>`. `/health` and `/read
 | GET | `/metrics` | Prometheus metrics (auth required) |
 | GET | `/v1/capabilities` | Limits and detected tooling |
 | POST | `/v1/exec` | Run a command (JSON or multipart) |
+| POST | `/v1/exec/stream` | Receive stdout, stderr and exit as NDJSON |
+| POST / GET / DELETE | `/v1/jobs` and `/v1/jobs/{id}` | Start, list, inspect and stop background work |
+| GET | `/v1/jobs/{id}/output` | Read new log bytes by offset |
+| POST | `/v1/patch` | Check or apply Git diffs |
+| WS | `/v1/terminal` | Interactive Linux terminal |
+| MCP | `/mcp` | Streamable HTTP tools |
+| GET / PUT / PATCH | `/v1/text?path=src/main.py` | [Read lines, write UTF-8 text or edit multiple matches](docs/api.md#text-files) in source builds |
 | POST | `/v1/files` | Upload one file; returns its path |
 | POST | `/v1/files/batch` | Upload several files; returns their paths |
 | GET | `/v1/path?path=out/x` | Download by workspace path |
@@ -458,7 +477,8 @@ Authentication is `Authorization: Bearer <RUNBOX_API_KEY>`. `/health` and `/read
 | GET | `/v1/archive?path=out&path=tmp` | Download files or directories as a tar archive |
 | DELETE | `/v1/workspace` | Remove the workspace |
 
-Full request and response reference: [docs/api.md](docs/api.md).
+Run `rg -n`, `rg --json` or `find` with `/v1/exec` or the MCP `execute_command` tool.
+See the [HTTP API](docs/api.md) and the [agent protocols and SDK guide](docs/agent-api.md). Build from the current checkout for the new endpoints.
 
 ## Batch download
 
@@ -519,27 +539,16 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 ## Validation
 
-140 adversarial checks, no bypasses. The harnesses ship in
-[`validation/`](validation/) and can be re-run against any instance.
+The [performance and security report](https://runbox.xyun.dev/validation)
+covers the 2026-12-21 working tree. Across Windows and Linux, 96 distinct Go
+tests passed. The disposable Linux container passed 29 security and recovery
+checks. On loopback with two CPUs and 2 GiB of memory, the median latency
+was 0.58 ms for a 4 KiB text read and 3.99 ms for a short shell command.
 
-| Suite | Checks | Covers |
-|---|---|---|
-| Security | 78 | auth, identity headers, cross-tenant reads, traversal and encoding, container escapes, limits |
-| Deep attacks | 36 | hardlinks, FIFOs, symlink races, `/proc`, kernel escapes, request smuggling, UID recycling |
-| Obfuscation and nesting | 26 | base64/hex/eval, three-level scripts, path splicing, dynamic `unshare`/`chroot` |
-
-Isolation is decided at `fork/exec`, not by inspecting command text, so encoding
-or nesting a payload does not change the outcome.
-
-| Metric | Result |
-|---|---|
-| `exec true` | p50 8.5 ms, p95 30.9 ms |
-| 16 identities in parallel | 667 exec/s |
-| Download 32 MB | 66 MiB/s |
-
-Full tables, the known boundaries and the reproduction steps:
-[docs/validation.md](docs/validation.md) and
-[runbox.xyun.dev/validation](https://runbox.xyun.dev/validation).
+[PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) ·
+[LaTeX and raw data](https://runbox.xyun.dev/reports/runbox_benchmark_sources.zip) ·
+[Reproduction steps](docs/benchmarks/README.md) ·
+[Historical validation](docs/validation.md)
 
 ## Operations
 
@@ -588,9 +597,16 @@ Durations accept `30s`, `15m`, `7d` or bare seconds; sizes accept `20MiB`, `20MB
 
 ## Image contents
 
+These capabilities describe builds from the current source tree. Query
+`GET /v1/capabilities` to check a running image.
+
 | Capability | Full | Minimal | Toolbox |
 |---|---|---|---|
 | Agent CLI (git, curl/wget, jq, ripgrep, fd, bat, tree, file, sqlite3, less, nano, lsof) | yes | yes | yes |
+| `cat`, `nl`, `sed`, `awk`, `tee`, `ctags`, `diff`, `patch` | yes | yes | yes |
+| TypeScript, Prettier, pytest, Black, Pyflakes, ShellCheck, shfmt, Git LFS | yes | no | yes |
+| XeLaTeX, pdfLaTeX, Chinese CTeX, latexmk, Pandoc | yes | no | no |
+| Matplotlib, SciPy, SymPy | yes | no | no |
 | Python 3, Node, npm, unzip/zip | yes | yes | yes |
 | `pdftotext` | yes | yes | yes |
 | LibreOffice (Writer/Calc/Impress) | yes | no | no |
@@ -599,10 +615,8 @@ Durations accept `30s`, `15m`, `7d` or bare seconds; sizes accept `20MiB`, `20MB
 | Node `xlsx`, `csv-parse`, `dayjs` | yes | no | no |
 | `build-essential` and development headers | yes | no | yes |
 
-Sizes above are the amd64 download size; unpacking takes roughly three to four
-times that on disk (`docker images` reports about 700 MB for `minimal`). `full`
-now includes everything in `toolbox`, so pick `minimal` for code/text workloads
-and `toolbox` only when you want the compiler without the Office layer.
+Use `minimal` for search and text processing, `toolbox` for code checks and
+native builds, and `full` for scientific computing, Office and LaTeX.
 
 Commands default to the Tsinghua PyPI mirror and npmmirror for npm: those
 settings are baked into `/etc/pip.conf` and `/etc/npmrc`, because the command

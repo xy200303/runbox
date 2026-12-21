@@ -6,12 +6,13 @@ bin
 coverage.out
 *.md
 docs
+output
 examples
 sdk/python
 sdk/node
 website
 node_modules
 docker-compose.yml
-Dockerfile
+deploy/Dockerfile.*
 __pycache__
 *.pyc

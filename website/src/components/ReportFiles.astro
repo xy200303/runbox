@@ -1,0 +1,19 @@
+---
+import Icon from './Icon.astro'
+---
+<div class="report-files">
+  <a class="read-report" href="/reports/runbox_benchmark_report.pdf">
+    阅读 PDF · 13 页 <Icon name="arrow" size={17} />
+  </a>
+  <a href="/reports/runbox_benchmark_sources.zip" download>
+    <Icon name="download" size={17} /> LaTeX 源码与原始数据 · ZIP
+  </a>
+</div>
+<style>
+  .report-files { display:flex; flex-wrap:wrap; gap:12px; margin:24px 0 }
+  .report-files a { display:inline-flex; align-items:center; justify-content:center; gap:9px; padding:11px 18px; border-radius:9px; border:1px solid var(--line); font-size:15px; font-weight:600; color:var(--ink); background:white }
+  .report-files a:hover { border-color:var(--blue); text-decoration:none; color:var(--blue) }
+  .report-files a.read-report { color:white; background:var(--blue); border-color:var(--blue) }
+  .report-files a.read-report:hover { background:#1048c8 }
+  @media(max-width:560px) { .report-files a { width:100% } }
+</style>

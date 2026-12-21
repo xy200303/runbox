@@ -33,23 +33,29 @@
 
 **Runbox** 是专为单机服务器打造的轻量 Agent 沙箱。它为每个调用方提供可持久化的 Linux 工作区：上传输入、执行 Python / Node / Shell、取回结果。多个身份共享一个长期运行的容器，同时各自拥有独立 UID、私有工作区、配额和路径安全的文件访问。
 
-部署保持简单：一台服务器、一个 Go 二进制、一个容器、一个卷，对外只有一套 HTTP 接口。不需要调度器、控制面或外部数据库。名字就是字面意思：**run in a box**。
+部署保持简单：一台服务器、一个 Go 二进制、一个容器、一个卷，通过同一端口提供 HTTP、WebSocket 和 MCP 接口。不需要调度器、控制面或外部数据库。名字就是字面意思：**run in a box**。
 
 ## 目录结构
 
 | 路径 | 内容 |
 |---|---|
 | `cmd/runboxd/` | Runner 入口：配置、信号、优雅退出。 |
+| [`deploy/`](deploy) | 三个版本的 Dockerfile 与共用安装脚本。 |
 | `internal/server/` | Gin HTTP 层：鉴权、身份、流式上传、Range/HEAD 下载。 |
-| `internal/runner/` | 工作区隔离、UID 凭据、命令执行、配额与清理。 |
+| `internal/runner/` | 流程编排、身份锁、执行并发控制和定期清理。 |
+| `internal/identity/` | 身份与 UID 的持久化分配、恢复和回收。 |
+| `internal/workspace/` | 私有目录、文件操作、配额、归档和产物收集。 |
+| `internal/executor/` | 进程凭据、环境变量、输出缓冲和超时处理。 |
 | `internal/store/` | SQLite（GORM）身份、UID 分配和元数据。 |
 | `internal/config/` | `RUNBOX_*` 配置与对外限额。 |
-| `sdk/go/` | Go SDK（包名 `sandbox`），仅标准库。 |
-| `sdk/python/` | Python SDK，仅标准库，`pip install runbox-sdk`。 |
+| `sdk/go/` | Go SDK（包名 `sandbox`），支持 HTTP、WebSocket 和 MCP。 |
+| `sdk/python/` | Python SDK，内置连接池，可选安装 MCP 依赖。 |
 | `sdk/node/` | TypeScript/Node SDK，`npm install runbox-sdk`。 |
-| `website/` | [runbox.xyun.dev](https://runbox.xyun.dev) 产品官网。 |
-| `docs/` | API、架构、安全、部署、生产与迁移文档。 |
+| [`website/`](website/README.md) | 基于 Astro 的[官网](https://runbox.xyun.dev)、中文指南和验证报告。 |
+| [`docs/`](docs/README.md) | 工程文档、协议参考、架构、部署与迁移。 |
 | `examples/` | 可运行的 Go、Python、curl 示例。 |
+| `tests/integration/` | Linux 容器及跨语言 SDK 集成测试。 |
+| [`validation/`](validation/README.md) | 可单独运行的隔离验证和性能测量脚本。 |
 | `.github/workflows/` | CI、镜像发布、SDK 发布和 GitHub Pages。 |
 
 ## 为什么是 Runbox？
@@ -74,7 +80,7 @@ Runbox 采用 **dify-sandbox 的形态**：一个长期运行的容器，承载�
 | | 说明 |
 |---|---|
 | **单机优先** | 为单台服务器设计：不需要调度器、控制面或外部数据库。SQLite 和工作区都在同一个数据卷里。 |
-| **单容器、多身份** | HTTP runner 与执行环境共处一个长期运行的容器。每个身份用自己的 UID；同一身份的调用串行，不同身份可并发。 |
+| **单容器、多身份** | HTTP runner 与执行环境共处一个长期运行的容器。每个身份有自己的 UID。同一身份的前台命令串行执行，后台任务和终端可以并行运行。 |
 | **按身份隔离文件** | 私有工作区、工作区配额、符号链接安全的路径解析。文件按工作区相对路径下载，持久化由调用方负责。 |
 | **工作区可持久化** | 安装过的包和中间文件跨调用保留。`HOME`、XDG 目录、pip/npm 前缀都在工作区内，并计入配额。 |
 | **持久化由调用方负责** | 执行期间写入 `out/` 的文件带工作区路径返回，可直接下载。Runbox 不保留第二份长期副本；需要就下载后自行存储。 |
@@ -85,9 +91,11 @@ Runbox 采用 **dify-sandbox 的形态**：一个长期运行的容器，承载�
 | **默认 fail-closed** | 只读根文件系统、丢弃能力、`no-new-privileges`、tini 作为 PID 1。以 root 启动却缺少所需能力时拒绝启动。 |
 | **自带可观测性** | `/ready` 就绪检查、`/metrics` Prometheus 指标、文本或 JSON 结构化日志。 |
 | **Agent 常用工具链** | 预装 `git`、`curl`/`wget`、`jq`、`ripgrep`、`fd`、`bat`、`tree`、`file`、`sqlite3`、`less`、`nano`、`lsof` 和标准 GNU 工具。 |
-| **小到可以通读** | HTTP 层使用 Gin，SDK 保持仅标准库，运维面很小。 |
+| **共用执行层** | HTTP、WebSocket 和 MCP 都直接调用同一进程内的 Go Runner。 |
 
 ## 镜像
+
+当前源码构建的镜像提供 [Linux 命令行工具和 LaTeX 编译环境](docs/toolchain.md)。在工作区用 `command -v rg` 检查 ripgrep 的安装路径。下表体积来自已发布的 v0.2.5，新增工具需要从源码构建。
 
 三个变体共用同一套 API；容器内以 root 启动，才能为每个身份分配独立 UID：
 
@@ -135,10 +143,12 @@ curl -fsS http://localhost:8099/health
 {"status":"healthy","version":"dev","uptime_seconds":2}
 ```
 
-默认镜像包含 LibreOffice、Python 和 Node。只做文本/代码任务、不需要 Office 转换时，构建精简镜像：
+Compose 默认构建 `full`。也可以在仓库根目录按需选用下面任一命令，直接从当前源码构建对应镜像。
 
 ```bash
-docker build --target minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.minimal -t runbox:minimal .
+docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
+docker build -f deploy/Dockerfile.full -t runbox:latest .
 ```
 
 ### 2. 执行命令
@@ -237,7 +247,7 @@ result, err := client.Run(ctx, sandbox.ExecRequest{
 
 ## Python 与 Node SDK
 
-Python 仅依赖标准库：
+安装 Python SDK 及运行依赖。
 
 ```bash
 pip install runbox-sdk
@@ -381,6 +391,13 @@ file.pipe(res)
 | GET | `/metrics` | Prometheus 指标（需鉴权） |
 | GET | `/v1/capabilities` | 限额与检测到的工具 |
 | POST | `/v1/exec` | 执行命令（JSON 或 multipart） |
+| POST | `/v1/exec/stream` | 逐条接收标准输出、错误输出和退出结果 |
+| POST / GET / DELETE | `/v1/jobs`、`/v1/jobs/{id}` | 启动、列出、查询和终止后台任务 |
+| GET | `/v1/jobs/{id}/output` | 按字节偏移读取新增日志 |
+| POST | `/v1/patch` | 检查或应用 Git 补丁 |
+| WS | `/v1/terminal` | Linux 交互终端 |
+| MCP | `/mcp` | Streamable HTTP 工具调用 |
+| GET / PUT / PATCH | `/v1/text?path=src/main.py` | 按行续读、写入、批量精确替换（源码构建） |
 | POST | `/v1/files` | 上传单个文件，返回路径 |
 | POST | `/v1/files/batch` | 一次上传多个文件，返回路径 |
 | GET | `/v1/path?path=out/x` | 按工作区路径下载 |
@@ -388,7 +405,9 @@ file.pipe(res)
 | GET | `/v1/archive?path=out&path=tmp` | 按 tar 归档批量下载文件或目录 |
 | DELETE | `/v1/workspace` | 删除工作区 |
 
-完整请求/响应说明见 [docs/api.md](docs/api.md)。
+搜索时直接用 `/v1/exec` 或 MCP `execute_command` 运行 `rg -n`、`rg --json` 或 `find`。
+
+新增接口请从源码构建。[HTTP API](docs/api.md) 和[协议与 SDK 对照表](docs/agent-api.md)列出调用方式。[Agent 接入示例](docs/agent-file-operations.zh-CN.md)说明怎样处理重复匹配、长行和后台任务。
 
 ## 批量下载
 
@@ -446,6 +465,12 @@ RUNBOX_ROOT/
 
 > Runbox 本身不是强多租户边界。它依赖容器 namespace/cgroup 与按 UID 的文件权限。面对互相敌对的租户，请用 gVisor 或 microVM 运行。详见 [docs/security.md](docs/security.md)。
 
+## 性能与安全测试
+
+[2026 年 12 月 21 日的测试报告](https://runbox.xyun.dev/validation)覆盖 Windows 和 Linux 上的 96 个 Go 用例，以及容器内的 29 项安全与恢复检查。在 2 CPU、2 GiB 内存的容器中，使用回环连接读取 4 KiB 文本的中位耗时为 0.58 ms，执行短命令为 3.99 ms。
+
+[阅读 PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) · [下载 LaTeX 源码与原始数据](https://runbox.xyun.dev/reports/runbox_benchmark_sources.zip) · [复现步骤](docs/benchmarks/README.md) · [历史记录](docs/validation.md)
+
 ## 运维
 
 - `/ready` 检查数据目录存在、state 目录可写。
@@ -491,19 +516,24 @@ RUNBOX_ROOT/
 
 ## 镜像内容
 
+以下能力对应当前源码的构建目标。调用方也可以通过 `GET /v1/capabilities` 查询运行中镜像的能力。
+
 | 能力 | 完整镜像 | 精简镜像 | Toolbox |
 |---|---|---|---|
 | Agent 常用 CLI（git、curl/wget、jq、ripgrep、fd、bat、tree、file、sqlite3、less、nano、lsof） | 有 | 有 | 有 |
+| `cat`、`nl`、`sed`、`awk`、`tee`、`ctags`、`diff`、`patch` | 有 | 有 | 有 |
+| TypeScript、Prettier、pytest、Black、Pyflakes、ShellCheck、shfmt、Git LFS | 有 | 无 | 有 |
+| XeLaTeX、pdfLaTeX、中文 CTeX、latexmk、Pandoc | 有 | 无 | 无 |
+| Matplotlib、SciPy、SymPy | 有 | 无 | 无 |
 | Python 3、Node、npm、unzip/zip | 有 | 有 | 有 |
 | `pdftotext` | 有 | 有 | 有 |
 | LibreOffice（Writer/Calc/Impress） | 有 | 无 | 无 |
 | 中文字体 | 有 | 无 | 无 |
 | Python 文档/数据类库 | 有 | 无 | 无 |
 | Node `xlsx`、`csv-parse`、`dayjs` | 有 | 无 | 无 |
-| `build-essential` 与开发头文件 | 无 | 无 | 有 |
+| `build-essential` 与开发头文件 | 有 | 无 | 有 |
 
-`minimal` 镜像解包后约 585MB；`full` 额外包含 LibreOffice 和数据类库，解包后约 1.4GB。
-代码/文本任务用 `minimal`，需要编译原生扩展时用 `toolbox`。
+代码搜索和文本任务用 `minimal`，代码检查与原生扩展编译用 `toolbox`，需要科学计算、Office 或 LaTeX 时用 `full`。
 
 受限网络可用构建参数：`GOPROXY`、`APT_MIRROR`、`PIP_INDEX`、`NPM_REGISTRY`，见 [docs/deployment.md](docs/deployment.md)。
 

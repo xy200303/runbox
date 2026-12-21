@@ -1,8 +1,8 @@
 # Contributing
 
-Thanks for taking a look. This project is intentionally small. The public SDK
-is stdlib-only; the HTTP server uses Gin. Keep new dependencies out of
-`sdk/go/` unless there is a strong reason.
+The HTTP server uses Gin. The Go SDK shares the official MCP SDK and
+coder/websocket with the server. Keep the public SDK independent of
+`internal/` and use the same wire types on both sides.
 
 ## Development
 
@@ -15,12 +15,21 @@ On Windows and macOS the runner cannot switch UIDs. It still runs commands as
 the current user for development and tests; use the Docker image for any
 security-relevant check.
 
+The [website](website/README.md) uses Astro and Node.js 24 in CI. Its
+Chinese guides live under `website/src/pages/guide/`. The
+[engineering references](docs/README.md) live in `docs/`.
+
 ## Before opening a pull request
 
 ```bash
 make check
+python -m pip install './sdk/python[mcp]'
+npm --prefix sdk/node ci
 make sdk-test
 make website-build
+docker build -f deploy/Dockerfile.minimal -t runbox:ci .
+make test-integration
+make test-sdk-integration
 ```
 
 `make check` runs a gofmt check, `go vet ./...` and `go test -race ./...`.
@@ -29,15 +38,20 @@ make website-build
 Security-sensitive paths have tests; please add one when you change:
 
 - `sdk/go/paths.go` — path normalization and file-name sanitization;
-- `internal/runner/paths.go` — symlink and traversal handling;
-- `internal/runner/exec.go` — environment, output caps, timeouts;
+- `internal/workspace/paths.go` — symlink and traversal handling;
+- `internal/executor/` — process credentials, environment, output caps and timeouts;
+- `internal/identity/` — allocation, persistence and recycling of UIDs;
+- `internal/runner/` — cross-package lifecycle, locking and concurrency;
 - `internal/server/` — authentication, identity and body limits.
 
 ## Design constraints
 
 - The public SDK (`sdk/go/`) must not import `internal/`.
-- The runner must not depend on an application framework; HTTP is the only
-  integration surface.
+- Keep HTTP parsing in `internal/server`. The runner coordinates identity,
+  workspace and executor operations. These three packages should remain
+  independent of each other.
+- Define execution settings in `config.Runner` and their defaults in
+  `config.Defaults()`. Use the same configuration in production and tests.
 - Never let a symlink escape the workspace when serving, archiving or
   collecting files.
 - Commands run with a minimal environment. Never pass the server's environment
@@ -64,4 +78,3 @@ body explaining the why when the change is not obvious.
 4. The website deploys from `main` through `pages.yml`.
 5. To publish the Python/npm packages independently, add `PYPI_API_TOKEN` and
    `NPM_TOKEN` repository secrets and run the `sdk-publish` workflow.
-

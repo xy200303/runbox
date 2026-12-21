@@ -1,7 +1,8 @@
 # Runbox Python SDK
 
 Python client for [Runbox](https://runbox.xyun.dev), the lightweight sandbox for
-agent commands and files. Standard library only — no `requests`, no build step.
+agent commands and files. Reuse a client for pooled HTTP requests. Use
+`with Client(...) as client:` or call `client.close()` when finished.
 
 ```bash
 pip install runbox-sdk
@@ -56,7 +57,38 @@ with open("input.csv", "rb") as handle:
 
 Attachments land in `files/<name>` inside the workspace; the command refers to
 them by that path. `exec` returns the parsed JSON response, including
-`exit_code`, `stdout`, `stderr`, `files` and `duration_ms`.
+`exit_code`, `stdout`, `files` and `duration_ms`. Synchronous execution combines stdout and stderr.
+
+## Agent operations
+
+From the repository root, run `python -m pip install './sdk/python[mcp]'`
+to include the optional MCP client. The standard install includes urllib3
+and websockets. Use the client from the quick start.
+
+```python
+import asyncio
+
+client.write_text("hello.py", "print(42)\n")
+job = client.start_job("python3 hello.py")
+offset = 0
+while True:
+    page = client.job_output(job["id"], offset=offset, wait_ms=10000)
+    print(page["output"], end="")
+    if page["done"]:
+        break
+    offset = page["next_offset"]
+
+async def inspect_file():
+    async with client.mcp() as session:
+        result = await session.call_tool("read_file", {"path": "hello.py"})
+        print(result.content[0].text)
+
+asyncio.run(inspect_file())
+```
+
+Use `client.exec("rg -n -- print hello.py")` to search. See
+[protocols and methods](../../docs/agent-api.md) and the
+[Python streaming and terminal examples](../../tests/integration/test_sdks.py).
 
 ## Files
 
@@ -79,7 +111,7 @@ client.download_archive_to(["out"], sink)
 
 ## Streaming and forwarding
 
-`open_path` returns the raw `http.client.HTTPResponse`, so nothing is buffered.
+`open_path` returns a streaming `urllib3.HTTPResponse`. Close it after reading.
 `iter_path` yields chunks, which is what a framework response wants:
 
 ```python

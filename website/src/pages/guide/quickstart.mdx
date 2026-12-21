@@ -1,0 +1,121 @@
+---
+layout: ../../layouts/Guide.astro
+title: 快速开始
+description: 五分钟内起一个 Runbox，跑通第一条命令并按路径取回产物。
+---
+
+import CodeTabs from "../../components/CodeTabs.astro"
+
+# 快速开始
+
+Runbox 是一个 HTTP 服务：一个容器、一个进程、一个数据卷。下面用 Docker 起一个实例，再用 cURL 或 SDK 调用它。
+
+## 1. 起一个 runner
+
+```bash
+export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+
+docker run -d --name runbox \
+  --read-only \
+  --tmpfs /tmp:rw,exec,nosuid,size=512m \
+  --cap-drop ALL \
+  --cap-add CHOWN --cap-add FOWNER --cap-add SETUID \
+  --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8099:8099 \
+  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
+  -v runbox-data:/workspace \
+  xy200303/runbox:latest
+```
+
+```bash
+curl -fsS http://localhost:8099/health
+# {"status":"healthy","version":"0.2.5","uptime_seconds":2}
+```
+
+以下体积来自 v0.2.5 的 amd64 发布记录。当前源码版的工具清单见[部署与加固](/guide/deploy)。
+
+| Tag | 下载体积 | 适合 |
+| --- | --- | --- |
+| `latest-minimal` | 约 170 MB 下载 | 代码、文本、PDF 抽取 |
+| `latest` | 约 600 MB 下载 | Office 文档、表格、pandas/numpy、原生扩展编译 |
+| `latest-toolbox` | 约 285 MB 下载 | 只编译，不需要 Office |
+
+## 2. 跑一条命令
+
+身份只有两种写法，二选一，不能同时给：
+
+```bash
+curl -fsS http://localhost:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"echo hello from runbox"}'
+```
+
+```json
+{"exit_code":0,"stdout":"hello from runbox\n","files":[],"duration_ms":3}
+```
+
+需要租户 + 用户两层结构时，换成 `X-Runbox-Namespace` 与 `X-Runbox-Principal` 这一对，规则见[身份模型](/guide/identity)。
+
+## 3. 产出文件并按路径取回
+
+```bash
+curl -fsS http://localhost:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p out && echo hello > out/report.txt"}'
+```
+
+响应里的 `files` 会带上工作区相对路径 `out/report.txt`，直接按路径下载：
+
+```bash
+curl -fsS "http://localhost:8099/v1/path?path=out/report.txt" \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice"
+```
+
+目录或一批文件打成一个 tar：
+
+```bash
+curl -fsS "http://localhost:8099/v1/archive?path=out" \
+  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "X-Runbox-Identity: alice" \
+  -o artifacts.tar
+```
+
+没有 `file_id` 这一层。上传返回路径，产物按路径取，中间文件同样按路径取。
+
+## 4. 用 SDK
+
+```bash
+pip install runbox-sdk                     # Python
+npm install runbox-sdk                     # Node.js
+go get github.com/xy200303/runbox/sdk/go    # Go
+```
+
+<CodeTabs sdkOnly />
+
+## 5. 从源码跑
+
+使用 Docker Compose 从源码构建，Go 编译在构建容器中完成。UID 隔离需要 Linux。
+
+```bash
+git clone https://github.com/xy200303/runbox.git
+cd runbox
+cp .env.example .env
+# 用 openssl rand -hex 32 生成密钥，把结果填入 .env 的 RUNBOX_API_KEY
+docker compose up -d --build
+```
+
+构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用当前源码版服务端和 SDK。
+
+## 下一步
+
+- [Agent 接入](/guide/agent) · 流式执行、后台任务、终端、补丁与 MCP。
+
+- [身份模型](/guide/identity)：两种身份写法、规范化、UID 分配与隔离边界。
+- [HTTP 接口](/guide/api)：执行、上传、下载、列表与配额。
+- [部署与加固](/guide/deploy)：卷、能力集、egress 与硬配额怎么做。

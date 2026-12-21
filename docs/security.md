@@ -53,7 +53,7 @@ minimum that works. Do not "harden" it to `0700` on the host.
 | Child reaping | tini as PID 1 | Killed command trees are reparented to PID 1; an app that does not reap accumulates zombies. |
 | Bounded output | Head+tail buffer per stream | A `yes` loop cannot exhaust RAM. |
 | Output caps | Count and total bytes | Bounds response size and disk reads. |
-| Path validation | `NormalizeRel` + `secureJoin` + symlink resolution | Blocks `..`, absolute paths, drive letters and symlink escapes. |
+| Path validation | `NormalizeRel`, `resolvedPath` and `os.Root` | Blocks `..`, absolute paths, drive letters and symlink escapes. |
 | Constant-time key check | `subtle.ConstantTimeCompare` | Avoids trivial timing oracles. |
 | Strict identity validation | Token: 1-256 visible ASCII; scoped parts: `[A-Za-z0-9._-]{1,128}` | Sanitizing would merge distinct identities. Supplying both modes is rejected. |
 | Upload size enforcement | Limit reader, not `Content-Length` | A lying header cannot fill the disk. |
@@ -135,6 +135,10 @@ exhaust concurrency. Use a gateway with per-caller auth and quotas, or run one
 runner per trust domain.
 
 ### Lingering processes and root-side races
+
+Managed jobs and PTYs retain their UID while allowing concurrent file
+operations. Protect the runner key on a trusted backend. All protocols
+share the same identity and trust model.
 
 A command can leave a background process running (`nohup … &`). It keeps
 running as the identity's UID after the call returns. Runbox serializes its own

@@ -2,7 +2,7 @@
 
 TypeScript client for [Runbox](https://runbox.xyun.dev), the lightweight sandbox
 for agent commands and files. ESM only, typed, and built on `fetch` + Node
-streams: uploads and downloads never pass through memory unless you ask them to.
+streams. Use the streaming methods to transfer files in bounded chunks.
 
 ```bash
 npm install runbox-sdk
@@ -51,6 +51,35 @@ Each `FileUpload` has exactly one source: `data` (bytes or string), `path`
 (streamed from disk) or `stream` (an `AsyncIterable<Uint8Array>`, a web
 `ReadableStream`, or a Node stream — for example `request` from an incoming
 Express handler). Attachments land in `files/<name>` inside the workspace.
+
+## Agent operations
+
+Build from the current checkout to try these methods. Use the same
+client as in the quick start.
+
+```ts
+await client.writeText('hello.py', 'print(42)\n')
+const job = await client.startJob('python3 hello.py')
+let offset = 0
+for (;;) {
+  const page = await client.jobOutput(job.id, { offset, wait_ms: 10000 })
+  process.stdout.write(page.output)
+  if (page.done) break
+  offset = page.next_offset
+}
+const session = await client.connectMCP()
+try {
+  const result = await session.callTool({
+    name: 'execute_command', arguments: { command: 'rg -n -- print hello.py' },
+  })
+  console.log(result.structuredContent)
+} finally {
+  await session.close()
+}
+```
+
+See [protocols and methods](../../docs/agent-api.md) and the
+[Node streaming and terminal examples](../../tests/integration/node_sdk.mjs).
 
 ## Files
 
@@ -141,8 +170,8 @@ request too large.
 ## Requirements
 
 Node 18 or newer (Node 20+ recommended: `fs.openAsBlob` is used for
-file-backed uploads when available). Ships ESM with TypeScript types; no
-runtime dependencies.
+file-backed uploads when available). Ships ESM with TypeScript types. Terminals use
+`ws` and MCP uses `@modelcontextprotocol/sdk`.
 
 ## Links
 

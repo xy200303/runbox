@@ -1,0 +1,91 @@
+---
+import '@fontsource-variable/space-grotesk/index.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '../styles/global.css'
+import Icon from '../components/Icon.astro'
+import Search from '../components/Search.astro'
+import { nav, repo, description } from '../site'
+
+interface Props { title?: string; description?: string; noindex?: boolean }
+const { title, description: summary = description, noindex = false } = Astro.props
+const name = title ? `${title} · Runbox` : 'Runbox — 为 AI Agent 打造的轻量执行沙箱'
+const path = Astro.url.pathname.replace(/\.html$|\/$/g, '') || '/'
+const canonical = new URL(path, Astro.site)
+const preview = new URL('/assets/og-image.png', Astro.site)
+const current = path.startsWith('/guide/') && !nav.some(link => link.href === path) ? '/guide/quickstart' : path
+const meta = { name: 'Runbox', url: Astro.site, description, inLanguage: 'zh-CN' }
+const schema = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    { '@type': 'WebSite', ...meta },
+    { '@type': 'SoftwareApplication', ...meta, applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Linux', license: 'https://opensource.org/licenses/MIT', isAccessibleForFree: true,
+      downloadUrl: repo + '/releases/latest', offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' } },
+  ],
+}
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{name}</title>
+    <meta name="description" content={summary} />
+    <meta name="generator" content={Astro.generator} />
+    <meta name="author" content="xy200303" />
+    <meta name="robots" content={noindex ? 'noindex' : 'index, follow, max-image-preview:large'} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/assets/box.svg" type="image/svg+xml" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Runbox" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content={name} />
+    <meta property="og:description" content={summary} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={preview} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={name} />
+    <meta name="twitter:description" content={summary} />
+    <meta name="twitter:image" content={preview} />
+    {path === '/' && <script type="application/ld+json" set:html={JSON.stringify(schema)} />}
+  </head>
+  <body>
+    <a class="skip" href="#main">跳到正文</a>
+    <header class="mast">
+      <div class="container head-row">
+        <a class="brand" href="/"><img src="/assets/box.svg" width="32" height="36" alt="" />Runbox</a>
+        <nav class="primary" aria-label="主导航" id="nav">
+          {nav.map(link => <a href={link.href} aria-current={current === link.href ? 'page' : undefined}>{link.nav}</a>)}
+        </nav>
+        <div class="head-actions">
+          <Search />
+          <a href={repo} class="github" aria-label="Runbox GitHub 仓库"><Icon name="github" size={23}/></a>
+          <button id="menu" aria-controls="nav" aria-expanded="false" aria-label="切换导航"><Icon name="menu" size={23}/><Icon name="close" size={23}/></button>
+        </div>
+      </div>
+    </header>
+    <main id="main"><slot /></main>
+    <footer class="foot">
+      <div class="container">
+        <a class="brand" href="/"><img src="/assets/box.svg" width="25" height="28" alt="" />Runbox</a>
+        <span>© {new Date().getFullYear()} Runbox contributors</span>
+        <nav aria-label="页脚">
+          <a href={repo + '/blob/main/LICENSE'}>MIT 许可</a>
+          <a href={repo + '/issues'}>反馈问题</a>
+          <a href={repo}>GitHub <Icon name="external" size={14} /></a>
+        </nav>
+      </div>
+    </footer>
+    <template id="copy-template">
+      <button type="button" class="copy" aria-label="复制代码" title="复制代码">
+        <Icon name="copy" size={18}/><Icon name="check" size={18}/><span role="status"></span>
+      </button>
+    </template>
+    <script>
+      import '../scripts/interface'
+    </script>
+  </body>
+</html>

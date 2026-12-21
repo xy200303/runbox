@@ -1,0 +1,137 @@
+{
+  "environment": {
+    "base": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "image": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "binary": "002e9eff6e61ef4d74ac6d3da5f42f11421db1d1f320c5876b8e04fc652b247a",
+    "source": "7e45d6cfd58bd146582a65e5a118642d2d6d0a26c0548ceeb0cad721bfcb5029",
+    "head": "828c5b7c0f00a50f97ef67e4aade4ba31c71299f",
+    "dirty": true,
+    "measured": "2026-12-21T18:25:46+08:00",
+    "host": "Windows-10-10.0.26300-SP0",
+    "go": "go version go1.26.0 windows/amd64",
+    "node": "v24.15.0",
+    "python": "3.11.0",
+    "docker": "29.7.2 6.6.87.2-microsoft-standard-WSL2 16 24815796224"
+  },
+  "linux_runner": {
+    "exit": 1,
+    "seconds": 7.256,
+    "finished": "2026-12-21T18:27:40+08:00",
+    "tests": [
+      [
+        "PASS",
+        "TestExecOutputs"
+      ],
+      [
+        "PASS",
+        "TestExecInputs"
+      ],
+      [
+        "PASS",
+        "TestExecExitCodeAndStderr"
+      ],
+      [
+        "PASS",
+        "TestExecTimeout"
+      ],
+      [
+        "PASS",
+        "TestExecBusy"
+      ],
+      [
+        "PASS",
+        "TestExecQuota"
+      ],
+      [
+        "PASS",
+        "TestNestedOutput"
+      ],
+      [
+        "PASS",
+        "TestOutputFileCap"
+      ],
+      [
+        "PASS",
+        "TestConcurrentIdentities"
+      ],
+      [
+        "PASS",
+        "TestExecLimitBoundaries"
+      ],
+      [
+        "PASS",
+        "TestExecRejectsNULByte"
+      ],
+      [
+        "PASS",
+        "TestConsecutiveCommandsOnlyReturnChangedOutputs"
+      ],
+      [
+        "PASS",
+        "TestSaveFileIsolation"
+      ],
+      [
+        "PASS",
+        "TestUploadLimit"
+      ],
+      [
+        "PASS",
+        "TestOpenPathRejectsEscapes"
+      ],
+      [
+        "PASS",
+        "TestOpenPathRejectsSymlinkEscape"
+      ],
+      [
+        "PASS",
+        "TestUploadOverwrite"
+      ],
+      [
+        "PASS",
+        "TestWorkspaceReplacesSymlinkedSubdir"
+      ],
+      [
+        "PASS",
+        "TestOpenPathRejectsFIFOWithoutBlocking"
+      ],
+      [
+        "PASS",
+        "TestJobLogWrapAndExpiry"
+      ],
+      [
+        "PASS",
+        "TestJobOutputWaitsForCompleteUTF8"
+      ],
+      [
+        "PASS",
+        "TestActiveWorkspaceSurvivesSweep"
+      ],
+      [
+        "PASS",
+        "TestReady"
+      ],
+      [
+        "PASS",
+        "TestIdentityMetadata"
+      ],
+      [
+        "PASS",
+        "TestUIDMappingPersistsAcrossRestart"
+      ],
+      [
+        "PASS",
+        "TestWorkspaceRootsAreNotListable"
+      ],
+      [
+        "PASS",
+        "TestSweep"
+      ],
+      [
+        "FAIL",
+        "TestDeleteWorkspaceReleasesUID"
+      ]
+    ],
+    "failed": true
+  },
+  "diagnostic_excerpt": "sweep_test.go:81: identity row must be removed so the UID can be reused"
+}

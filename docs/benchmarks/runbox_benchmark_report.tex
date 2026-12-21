@@ -1,0 +1,532 @@
+\PassOptionsToPackage{AutoFakeBold}{xeCJK}
+\documentclass[11pt,a4paper]{ctexart}
+
+\usepackage[margin=2.45cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage{setspace}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\setstretch{1.40}
+\raggedbottom
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.78}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{5}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
+\pagestyle{fancy}
+\fancyhf{}
+
+\IfFileExists{report-style.tex}{%
+  \input{report-style.tex}%
+}{%
+  \input{docs/benchmarks/report-style.tex}%
+}
+
+\graphicspath{{docs/benchmarks/figures/}{figures/}}
+
+\newtcolorbox{reportcode}[1]{
+  enhanced jigsaw,
+  breakable,
+  colback=codebg,
+  colframe=mainblue!35,
+  colbacktitle=mainblue!10,
+  coltitle=mainblue,
+  title={#1},
+  fonttitle=\small\heiti,
+  arc=1.5pt,
+  boxrule=0.4pt,
+  left=3.8mm,
+  right=2.6mm,
+  top=0.8mm,
+  bottom=0.8mm,
+  before skip=0.8em,
+  after skip=0.8em
+}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize\color{reportink},
+  commentstyle=\color{codegray},
+  keywordstyle=\bfseries\color{mainblue},
+  stringstyle=\color{codeteal},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=2pt,
+  belowskip=2pt
+}
+
+\renewcommand{\abstractname}{\heiti\large 摘\quad 要}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\secref}[1]{\S\ref{#1}}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks=true,linkcolor=mainblue,urlcolor=mainblue,citecolor=mainblue,
+  bookmarksnumbered=true,
+  pdftitle={Runbox 智能体沙箱性能与安全测试报告},
+  pdfauthor={Runbox},
+  pdfsubject={工作区快照 828c5b7，功能回归、隔离检查与性能基线}
+}
+\title{\vspace{-2.3cm}\bfseries\LARGE Runbox 智能体沙箱性能与安全测试报告\\[3pt]
+\large ——命令执行、工作区隔离、并发容量与文件传输实测}
+\author{\small 开源仓库\quad\url{https://github.com/xy200303/runbox}\qquad 在线文档\quad\url{https://runbox.xyun.dev}\\[1pt]
+\small Go 服务端\quad $\cdot$\quad Linux 沙箱\quad $\cdot$\quad HTTP / WebSocket / MCP\quad $\cdot$\quad Go / Python / Node.js SDK}
+\date{\vspace{-0.4em}\small 2026 年 12 月 21 日}
+
+\setlength{\emergencystretch}{2.2em}
+\clubpenalty=10000
+\widowpenalty=10000
+\setcounter{tocdepth}{2}
+\newcommand{\term}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[1]{\par\medskip{\footnotesize\color{codegray}\noindent 数据来源\quad #1\par}}
+\newcommand{\key}[1]{\textcolor{mainblue}{\textbf{#1}}}
+\newenvironment{reporttable}[1]{\begin{table}[H]\centering\small\caption{#1}\renewcommand{\arraystretch}{1.24}}{\end{table}}
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\vspace{-1.3em}
+\phantomsection\addcontentsline{toc}{section}{摘要}
+{\small\setstretch{1.15}
+\begin{abstract}
+\raggedright
+\setlength{\parindent}{2em}
+
+智能体在沙箱内反复执行短命令、读写文件以及启动耗时任务。每次调用的开销、多个工作区争用执行槽位时的行为，以及一个任务结束后能否安全回收资源，都会影响一次完整开发任务的耗时。本报告对 Runbox 当前工作区进行功能、安全和性能三组测试，分别记录成功、跳过、拒绝和失败复测结果。测量容器限定 2 个 CPU 与 2 GiB 内存，客户端和服务通过 Linux 回环地址通信。
+
+\par\smallskip
+\textbf{一、功能与隔离。} Windows 与 Linux 按包名和测试名去重后，\textbf{96 个 Go 顶层用例}全部在至少一个平台通过。Python 17 项、Node.js 9 项和镜像集成 7 项全部通过，两个客户端完成真实服务联调。Linux 初测中 10 个用例失败，调整测试临时目录后剩余 1 项。恢复镜像自带的 tini 入口后，runner 包 28 项全部通过。服务二进制在各轮保持一致。
+
+使用两个工作区身份和一个额外的容量测试身份，\textbf{29 项安全与恢复检查}均符合预期。任务占用期间删除工作区被拒绝，取消任务和超时后可恢复执行。命令能在一次执行中生成超过工作区配额的文件，后续执行才受到限制。实际部署仍需独立约束存储空间。
+
+\par\smallskip
+\textbf{二、交互延迟与并发。} 4 KiB 文本读取和覆盖写入的中位耗时分别为 \textbf{0.58 ms} 和 \textbf{1.00 ms}，新建 Shell 进程执行短命令为 \textbf{3.99 ms}。含 100 ms 等待的流式命令在 2.88 ms 收到首条输出，105.88 ms 收到完整结果。中文单页 XeLaTeX 编译并检查页数的中位耗时为 1.01 s。
+
+在 8 个独立身份并发时，默认 2 个执行槽位的成功吞吐中位数为 273.43 次/秒，62.66\% 的请求被拒绝。改为 8 个槽位后，640 次请求全部成功，达到 \textbf{527.96 次/秒}。16 个并发客户端下，8 槽位仍拒绝 45.16\% 的请求。容量选择需同时考虑延迟和拒绝率。
+
+\par\smallskip
+\textbf{三、文件规模与传输。} 工作区增加 10,000 个空文件后，同一短命令的中位耗时升至 \textbf{75.51 ms}，约为基线的 \textbf{18.9 倍}，定点读取同一文件仍为 0.63 ms。独立微基准也观察到目录扫描时间随文件数增加。建议先量化命令前的配额扫描成本。16 MiB 文件上传和下载的中位有效速率为 229.12 与 638.05 MiB/s，30 次完整往返和 30 次尾段读取均通过内容校验。
+
+\par\smallskip
+结果来自共享宿主机上的本地镜像和临时内存文件系统，适合用作本项目回归基线。跨主机转发、长期运行、内核隔离与外部依赖漏洞均未在本次测试中评估。
+\par\smallskip
+\noindent\textbf{关键词}\quad 智能体沙箱，身份隔离，进程回收，流式执行，配额扫描，文件传输
+\end{abstract}}
+\clearpage
+\phantomsection\addcontentsline{toc}{section}{Abstract}
+\begin{center}
+{\LARGE\bfseries Runbox Technical Report\\[3pt]
+\Large Performance and Security Testing of an Agent Sandbox}\\[0.75em]
+{\large\bfseries Abstract}
+\end{center}
+\vspace{.2em}
+\begin{quotation}
+\small\raggedright\setlength{\parindent}{2em}
+This report evaluates a local working tree of Runbox, a service that executes commands and manages files for multiple agent identities. We verified that the Linux executable in the existing test image had the same SHA-256 digest as a fresh build. The measurements cover the current executable and that image's installed tools. They do not establish the reproducibility of the three deployment recipes.
+
+\par\smallskip
+\textbf{Functional verification.} The Windows run passed 90 top-level Go tests with race detection enabled. All six platform-specific skips passed on Linux. Across the two platforms, 96 distinct tests passed. We also ran 17 Python tests, nine Node.js tests, seven in-image integration tests and two live SDK scenarios. The live clients exercised file operations, jobs, streaming, WebSocket terminals and MCP. The first Linux runner test pass had ten failures. Moving temporary workspaces out of an inaccessible parent directory resolved command startup errors. Restoring tini as PID 1 resolved the remaining UID recycling failure. Production permissions and the executable were unchanged.
+
+\par\smallskip
+\textbf{Security controls.} All 29 checks matched their expected outcomes. The checks covered authentication, scoped file access, edit integrity, private job logs, timeouts, cancellation, quota recovery and cleanup. One command wrote 128 KiB under a 64 KiB workspace quota. The next execution was rejected until the file was removed. This timing matters when sizing the storage available to running workloads.
+
+\par\smallskip
+\textbf{Latency and capacity.} The client and server shared a Linux container limited to two CPUs and 2 GiB of memory. A 4 KiB text read took 0.58 ms at the median. A short shell command took 3.99 ms. For a command with a deliberate 100 ms pause, the median time to first output was 2.88 ms, compared with 105.88 ms to completion. With eight clients using distinct identities, two execution slots yielded 273.43 successful commands per second and rejected 62.66\% of requests. With eight slots, all 640 commands succeeded at a median rate of 527.96 per second. At 16 clients, even eight slots rejected 45.16\% of requests.
+
+\par\smallskip
+\textbf{Workspace size and transfers.} Adding 10,000 empty files increased median command latency to 75.51 ms, while a direct read of the same text file took 0.63 ms. A separate Go benchmark measured the cost of scanning unchanged output trees. All 30 file round trips passed SHA-256 verification and all 30 range responses matched the requested suffix. Median throughput for a 16 MiB payload was 229.12 MiB/s upstream and 638.05 MiB/s downstream over loopback with tmpfs storage.
+
+\par\smallskip
+These figures describe a single host and a short test window. They do not establish network throughput through a remote gateway, long-term reliability or resistance to arbitrary hostile workloads.
+\par\smallskip
+\noindent\textbf{Keywords}\quad agent sandbox, workspace isolation, process lifecycle, streaming, admission control, file transfer
+\end{quotation}
+
+
+\clearpage
+{\ctexset{section/format+=\centering}\setstretch{1.12}\tableofcontents}
+\clearpage
+\section{测试对象、运行环境与统计方法}
+\subsection{可追溯的工作区快照}
+评测对象是 2026 年 12 月 21 日的本地工作区，基准提交为 \term{828c5b7}，有未提交修改。我们用当前源码构建 Linux/amd64 服务，其 SHA-256 摘要与现有 \term{runbox:agent-dev} 镜像中的可执行文件一致。测试使用镜像 ID 固定对象。三个部署配方的全新构建、依赖版本一致性和发布标签均未纳入本次验收。
+
+\begin{reporttable}{宿主机、虚拟化环境与容器约束}
+\begin{tabularx}{\linewidth}{@{}L{3.1cm}Y@{}}
+\toprule
+项目 & 本次配置 \\
+\midrule
+宿主机 & AMD Ryzen 7 H 255，8 核 16 线程，系统可见内存约 47.3 GiB，Windows 11 构建 26300 \\
+开发工具链 & Go 1.26.0，Python 3.11.0，Node.js 24.15.0，Windows/amd64 \\
+Docker 引擎 & 29.7.2，WSL2 Linux 6.6.87.2，虚拟机可见 16 个 CPU、23.1 GiB 内存 \\
+测量容器 & 2 CPU 配额，2 GiB 内存，256 个 PID，根文件系统只读，\term{/tmp} 为 768 MiB 的 tmpfs \\
+镜像内工具 & Python 3.11.2，Node.js 18.20.4，ripgrep 13.0.0，TeX Live 2022 \\
+运行参数 & 并发槽位 2 或 8，常规性能组单文件上限 20 MiB，工作区配额 1 GiB，命令默认超时 60 秒 \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\node[flowbox,text width=3.5cm] (client) {Python 测量端\\单调时钟计时};
+\node[flowteal,right=1.1cm of client,text width=4.0cm] (server) {本机回环上的 runboxd\\鉴权、身份锁与容量检查};
+\node[flowviolet,right=1.1cm of server,text width=3.6cm] (work) {受限 UID 子进程\\工作区与临时文件};
+\draw[flowarrow] (client) -- (server);
+\draw[flowarrow] (server) -- (work);
+\draw[flowarrow] (work.south) -- ++(0,-.55) -| (client.south);
+\end{tikzpicture}
+\caption{性能组的请求路径。客户端和服务共享容器资源，计时包含收发与进程调度。}
+\end{figure}
+\subsection{观察窗口与统计口径}
+延迟从发起 HTTP 请求前计至读完响应体，JSON 解码和文件摘要比对在计时外完成。流式首条时间以读完第一条记录为止，任务完成时间包括客户端轮询。每个工作线程复用连接，压测不经过公网、反向代理或 TLS。宿主机存在其他负载，未独占处理器。
+
+P50 取样本中位数，P95 取升序排列的第 $\lceil0.95n\rceil$ 项。并发组单独计算每轮成功数除以整轮墙钟时间，再取五轮中位数。失败与限流单列，不把快速返回的错误计作成功。本文只描述本次观测，未给出跨机器或生产负载的性能承诺。
+\src{\term{data/suite.json}、\term{data/probe.json}，以及 \term{validation/report_suite.py} 的容器参数。}
+
+
+\clearpage
+\section{功能回归、代码检查与失败复盘}
+\subsection{跨平台测试结果}
+以包名和顶层测试名去重。Windows 通过 90 项、跳过 6 项，Linux 在 7 个核心包中通过 71 项。两个平台合计覆盖 \key{96 个不同的 Go 顶层用例}，包括 Windows 跳过的终端、文本链接与配额、两项符号链接、FIFO 及目录权限测试。Linux 采用交叉编译的测试二进制，未启用竞态检测。
+
+\begin{reporttable}{Go 测试矩阵。覆盖率为 Windows 逐包语句覆盖率}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+包 & Windows 通过 & Windows 跳过 & Linux 通过 & 覆盖率 \\
+\midrule
+\term{cmd/runboxd} & 1 & 0 & --- & 22.5\% \\
+\term{internal/config} & 7 & 0 & 7 & 72.7\% \\
+\term{internal/executor} & 4 & 0 & 4 & 51.4\% \\
+\term{internal/identity} & 1 & 0 & 1 & 75.4\% \\
+\term{internal/runner} & 24 & 4 & 28 & 59.7\% \\
+\term{internal/server} & 24 & 1 & 25 & 70.7\% \\
+\term{internal/store} & 2 & 0 & 2 & 64.7\% \\
+\term{internal/workspace} & 3 & 1 & 4 & 38.4\% \\
+\term{sdk/go} & 24 & 0 & --- & 47.1\% \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\textbf{SDK 与镜像。} Python 单测 17 项、Node.js 单测 9 项、镜像集成 7 项全部通过。Python 和 Node.js 还分别连接真实服务，验证文件操作、流式执行、任务、交互式终端与 MCP。镜像测试实际编译中文 PDF，并校验归档限制、重启后的身份和优雅停机。Go 竞态检测未报告冲突，\term{go vet}、\term{go mod verify} 与格式检查均通过。模块缓存校验不提供依赖漏洞扫描结论。
+
+\subsection{Linux 测试环境的两次修正}
+\begin{reporttable}{同一服务二进制下的 runner 包复测，三轮结果分开保存}
+\begin{tabularx}{\linewidth}{@{}L{2.45cm}rrY@{}}
+\toprule
+测试条件 & 通过 & 失败 & 现象及处理 \\
+\midrule
+嵌套临时目录 & 18 & 10 & 子进程降权后无法穿过私有父目录，命令启动报权限错误 \\
+独立临时目录 & 27 & 1 & 命令可运行。覆盖镜像入口后，删除工作区的 UID 回收断言仍失败 \\
+恢复 tini 入口 & 28 & 0 & 保留独立测试目录，用镜像自带的 tini 作为 PID 1，UID 回收通过 \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+仅修改测试夹具和启动脚本。最终复测保留原有断言，未更改生产权限和回收逻辑。未单独采集内核进程状态，无法仅凭这三轮断言确定残留进程的具体类型。
+\src{\term{data/before_fixture.json}、\term{data/before_init.json}、\term{data/suite.json}。}
+
+
+\clearpage
+\section{身份、文件与任务的安全回归}
+\subsection{访问边界与文件一致性}
+本次用两个新建的测试身份访问同一个服务。服务持有随机生成的 API 密钥，调用方指定身份。持有此密钥的一方能选择身份，因此应用层要从已认证会话派生身份，避免最终用户直接控制转发的身份头。这里验证的是服务收到指定身份后的行为。
+
+\begin{reporttable}{身份和文件检查。编号对应原始数组中从 1 开始的顺序}
+\begin{tabularx}{\linewidth}{@{}L{1.25cm}L{4.4cm}Y@{}}
+\toprule
+编号 & 输入或动作 & 预期与实测一致的结果 \\
+\midrule
+01--03 & 缺少认证的执行、MCP 和终端请求 & 三个入口都返回 HTTP 401，终端检查发生在协议升级前 \\
+04--06 & 缺身份、只传命名空间、混用两种身份 & 三种请求均返回 HTTP 400 \\
+07--08 & 运行 \term{id -u}，检查系统目录 & 获得 20000、20001 两个不同的非零 UID，工作进程对 \term{/usr/local/bin} 无写权限 \\
+09--11 & 甲创建文件，乙先读取再创建同名文件 & 甲收到 201，乙首次读取为 404。再次读取，两边各自获得原内容 \\
+12--14 & 写入含 NUL 的文本，发起有歧义的替换 & 写入返回 415，替换返回 409。复读内容与原文件完全一致 \\
+15--16 & 限定替换第二行，读取越界字节范围 & 只更新第二行。超出文件末尾的 Range 请求返回 416 \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{reportcode}{精确修改的复核样例\quad \term{PATCH /v1/text?path=sample.txt}}
+\begin{lstlisting}
+{"edits":[{"old_text":"one","new_text":"x"}]}
+{"edits":[{"start_line":2,"old_text":"one","new_text":"x"}]}
+\end{lstlisting}
+\end{reportcode}
+原文件两行内容均为 \term{one}。上框中的两行分别是两个独立请求。第一个请求无法唯一定位，返回 409。第二个请求指定第 2 行，复读得到第一行 \term{one} 和第二行 \term{x}，两个换行符都保留。这里的 409 表达匹配歧义，不能据此推断存在文件版本检查。
+
+\subsection{检查结果的适用范围}
+上述同名文件检查针对 HTTP 身份路由。Linux 测试还覆盖符号链接、FIFO、目录权限和工作区持久化。容器内使用只读根文件系统和禁止提权配置，因而系统目录检查体现了部署约束与 UID 降权的共同效果。它不能单独证明其中任一机制足以隔离所有程序。
+\src{\term{data/probe.json} 的 \term{controls[0:16]} 和 \term{uids}，\term{data/suite.json} 的 Linux 各包记录。}
+\clearpage
+\section{资源上限、后台任务与故障恢复}
+\subsection{先触发限制，再验证可恢复性}
+安全检查使用独立的进程和临时目录，设置两个执行槽位、1,024 字节标准输出保留预算、64 KiB 工作区配额。探针启动两个分属不同身份的后台任务，随后从第三个身份提交前台命令。每次检查都记录期望值与实测值，恢复操作也单独验证。
+
+\begin{reporttable}{任务可见性、资源控制与清理检查}
+\begin{tabularx}{\linewidth}{@{}L{1.3cm}L{4.1cm}Y@{}}
+\toprule
+编号 & 检查 & 实际响应或输出 \\
+\midrule
+17--19 & 乙访问甲的任务详情、日志和停止接口 & 三次均为 HTTP 404。甲仍能停止自己的任务 \\
+20--21 & 活跃期间删除工作区，两个槽位占满时再执行 & 删除返回 409，额外执行返回 409 和 \term{busy} \\
+22 & 按所属身份终止两个任务 & 两个任务都转为 \term{canceled} \\
+23--24 & 对 3 秒命令设置 1 秒超时，随后执行短命令 & 首次返回 409 和 \term{timeout}，后续命令输出 \term{ok} \\
+25 & 命令产生 4,096 个 ASCII 字符 & 结果含截断提示，共 1,048 个 Unicode 字符，低于断言阈值 1,200 \\
+26--27 & 命令生成 128 KiB 文件，随后删除文件 & 下一条命令返回 409 和 \term{quota_exceeded}。删除文件后再次执行成功 \\
+28--29 & 删除甲的工作区，复查双方同名文件 & 甲读取得到 404，乙仍能读出 \term{two} \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\node[flowbox,text width=2.7cm] (a) {写入 128 KiB\\命令成功};
+\node[flowaccent,right=.65cm of a,text width=2.9cm] (b) {后续执行\\配额拒绝};
+\node[flowviolet,right=.65cm of b,text width=2.7cm] (c) {文件接口\\删除超额文件};
+\node[flowteal,right=.65cm of c,text width=2.6cm] (d) {重新执行\\返回 ok};
+\draw[flowarrow] (a)--(b);\draw[flowarrow] (b)--(c);\draw[flowarrow] (c)--(d);
+\end{tikzpicture}
+\caption{64 KiB 工作区配额的触发时机与恢复路径。每个阶段都在同一身份下进行。}
+\end{figure}
+\subsection{两项容易误读的限制}
+\textbf{工作区配额在请求边界生效。} 本次单个运行中的命令已能写出超过配额的文件，下一次执行才被拒绝。部署时仍应限制实际可用的存储空间，清理通道要在执行被拒绝时可用。
+
+\textbf{截断提示会增加响应长度。} 1,024 字节约束的是保留的输出片段。提示文本和 JSON 封装另占空间。探针使用字符数做宽松断言，没有验证整个 HTTP 响应的字节上限。
+\src{\term{data/probe.json} 的 \term{controls[16:29]}，以及 \term{internal/executor/buffer.go}。}
+
+
+\clearpage
+\section{命令执行与交互延迟}
+\subsection{进程启动与文件操作的成本}
+基础请求各预热 5 次。写入覆盖同一文件，读取校验完整内容。\term{rg} 在文件内查找末行并校验行号。解释器每次均新建进程并打印 42。中文文档使用 Fandol 字体，预热 1 次后执行 10 次单轮 XeLaTeX 编译，每次通过 \term{pdfinfo} 验证输出为一页。该项不包含本论文的编译时间。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{latency.pdf}
+\caption{基础请求和命令的 P50、P95。两个子图纵轴独立，单位均为毫秒。}
+\end{figure}
+\begin{reporttable}{客户端观察到的延迟，单位为 ms。小样本组的 P95 对单次抖动敏感}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+观测点 & 样本数 & P50 & P95 & 最大值 \\
+\midrule
+就绪检查 & 60 & 0.471 & 0.622 & 0.873 \\
+读取 4 KiB & 60 & 0.584 & 0.982 & 1.606 \\
+覆盖写入 4 KiB & 60 & 0.996 & 1.647 & 2.679 \\
+\midrule
+Shell 短命令 & 60 & 3.994 & 4.852 & 5.584 \\
+rg 精确匹配行 & 60 & 9.875 & 11.184 & 11.780 \\
+Python 打印整数 & 40 & 23.474 & 32.674 & 37.659 \\
+Node.js 打印整数 & 40 & 175.993 & 209.624 & 224.061 \\
+XeLaTeX 与页数校验 & 10 & 1006.269 & 1147.735 & 1147.735 \\
+\midrule
+流式命令首条输出 & 20 & 2.877 & 5.759 & 6.596 \\
+流式命令完整响应 & 20 & 105.885 & 109.204 & 109.844 \\
+后台任务提交 & 20 & 1.628 & 2.145 & 2.394 \\
+后台任务完成并取回日志 & 20 & 4.414 & 5.266 & 5.418 \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\subsection{首次反馈与真正完成}
+流式命令先输出 A，等待约 100 ms 再输出 B。首条记录的中位等待为 2.88 ms，完整响应为 105.88 ms。每次都校验输出拼接结果和最终退出码。后台任务执行 \term{printf ok}，提交响应只确认获得任务 ID，完成指标还要求日志为 \term{ok} 且状态成功。两组命令的工作量不同，不能用它们比较协议优劣。
+\src{\term{data/probe.json} 的 \term{latency_ms}。各次预热均从统计中剔除。}
+\clearpage
+\section{并发容量、拒绝率与身份锁}
+\subsection{独立工作区的负载曲线}
+每个客户端持有独立连接，在每组开始前执行一次短命令，再由同步屏障同时放行。每个线程连续发 16 个请求，收到结果后立即发下一个，不重试。每组 5 轮，另设 8 个连接共享同一身份的对照组。共发出 5,600 个计量请求，3,594 次成功，2,006 次为 \term{409 busy}。各组负载不同，整体比例不能代表线上拒绝率。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{concurrency.pdf}
+\caption{左图为每轮成功吞吐的中位数及最小到最大范围，右图为五轮合计拒绝率。}
+\end{figure}
+\begin{reporttable}{每组累计请求结果，吞吐单位为次/秒，P95 仅统计成功请求，单位为 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rcrrrrr@{}}
+\toprule
+槽位 & 并发 & 成功 & 拒绝 & 拒绝率 & 成功吞吐 & P95 \\
+\midrule
+2 & 1 & 80 & 0 & 0.00\% & 277.64 & 4.59 \\
+2 & 2 & 160 & 0 & 0.00\% & 547.34 & 4.62 \\
+2 & 4 & 122 & 198 & 61.88\% & 381.66 & 22.27 \\
+2 & 8 & 239 & 401 & 62.66\% & 273.43 & 49.22 \\
+2 & 16 & 451 & 829 & 64.77\% & 279.80 & 62.01 \\
+\midrule
+8 & 1 & 80 & 0 & 0.00\% & 278.49 & 4.85 \\
+8 & 2 & 160 & 0 & 0.00\% & 515.85 & 4.75 \\
+8 & 4 & 320 & 0 & 0.00\% & 493.55 & 38.92 \\
+8 & 8 & 640 & 0 & 0.00\% & 527.96 & 48.59 \\
+8 & 16 & 702 & 578 & 45.16\% & 364.49 & 74.32 \\
+\midrule
+8 & 8（同身份） & 640 & 0 & 0.00\% & 378.45 & 25.47 \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\subsection{共享身份与独立身份的差异}
+8 槽、8 客户端下，共享身份的吞吐比独立身份低 28.3\%，中位延迟从 10.03 ms 升至 20.38 ms，但 P95 反而降低。前台命令持有身份锁，等待的请求与其他身份抢占槽位的方式不同。增加执行槽位对同一工作区的收益有限。2 槽、2 客户端已达到 547.34 次/秒，扩大并发没有带来稳定的同比增长。
+\src{\term{data/probe.json} 的 \term{concurrency}。锁与容量检查顺序见 \term{internal/runner/exec.go}。}
+
+
+\clearpage
+\section{工作区规模与目录扫描}
+\subsection{同一工作区逐级增加源文件}
+保留同一份 4 KiB 的 \term{sample.txt}，在 \term{src/} 内依次准备 100、1,000 和 10,000 个空文件。计时前核对实际数量。每组分别运行不读文件的 \term{printf ok} 与定点读取文本请求，预热 5 次。零增量组使用基础请求样本。文件数按固定顺序增长，因此不能完全排除时段差异。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{workspace.pdf}
+\caption{增加文件数对短命令与定点读取的影响。横轴按四个试验组等距排列，纵轴量程不同。}
+\end{figure}
+\begin{reporttable}{请求路径对照。两类操作的每组样本数相同，延迟单位为 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrr@{}}
+\toprule
+额外文件数 & 各自样本数 & 命令 P50 & 命令 P95 & 读取 P50 & 读取 P95 \\
+\midrule
+0 & 60 & 3.994 & 4.852 & 0.584 & 0.982 \\
+100 & 30 & 4.003 & 5.057 & 0.587 & 0.812 \\
+1,000 & 30 & 10.761 & 13.753 & 0.733 & 1.086 \\
+10,000 & 30 & 75.510 & 96.309 & 0.627 & 0.787 \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\subsection{拆开测量配额扫描与输出收集}
+\term{BenchmarkWorkspaceScans} 将每个 4 字节文件放入 \term{out/}。每次操作先扫描配额并记录快照，再收集变更，断言没有错误地返回未变化文件。每轮 3 次，独立运行 5 轮，表中各列取五个单轮均值的中位数。
+
+\begin{reporttable}{Go 微基准。分配字节表示每次操作的累计分配量，不表示峰值内存}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrr@{}}
+\toprule
+输出文件数 & 时间（ms/op） & 分配字节（B/op） & 分配次数（次/op） \\
+\midrule
+100 & 1.190 & 128,040 & 1,304 \\
+10,000 & 133.445 & 11,913,298 & 120,124 \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+文件数量扩大 100 倍，扫描与收集的用时约增至 112.2 倍。HTTP 试验的文件在 \term{src/}，微基准的文件在 \term{out/}，后者会被输出收集再次访问。两个绝对时间不可直接相减。结合命令前调用 \term{workspace.Scan}、定点读取直接打开目标文件的实现，下一步值得对扫描阶段单独计时。
+\src{\term{data/scans.json}、\term{internal/workspace/benchmark_test.go} 和 \term{data/probe.json}。}
+\clearpage
+\section{文件上传、下载与区间读取}
+\subsection{有效吞吐与逐字节校验}
+选取 1、8、16 MiB 三个载荷。每档先进行两轮预热，再做 10 次完整往返。每轮依据大小和序号生成不同内容，使用相同文件名覆盖上传。客户端检查服务返回的大小，再完整下载并比较 SHA-256，随后请求最后 1 MiB，要求状态码为 206 且内容逐字节匹配。计量组共上传 250 MiB，完整下载 250 MiB，另读取 30 MiB 尾段。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{transfers.pdf}
+\caption{完整文件的有效传输速率与三种操作的中位耗时。区间读取的有效载荷固定为 1 MiB。}
+\end{figure}
+
+\begin{reporttable}{传输观测。速率先按单次有效载荷除以耗时计算，再取中位数}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+源文件 & 操作 & P50（ms） & P95（ms） & 速率（MiB/s） & 校验 \\
+\midrule
+1 MiB & 完整上传 & 5.26 & 6.00 & 190.49 & 10/10 \\
+1 MiB & 完整下载 & 1.73 & 2.08 & 577.10 & 10/10 \\
+1 MiB & 尾段 1 MiB & 2.23 & 2.52 & 450.43 & 10/10 \\
+\midrule
+8 MiB & 完整上传 & 35.23 & 42.63 & 227.07 & 10/10 \\
+8 MiB & 完整下载 & 12.16 & 13.85 & 658.29 & 10/10 \\
+8 MiB & 尾段 1 MiB & 1.98 & 2.60 & 506.02 & 10/10 \\
+\midrule
+16 MiB & 完整上传 & 69.87 & 100.54 & 229.12 & 10/10 \\
+16 MiB & 完整下载 & 25.09 & 39.85 & 638.05 & 10/10 \\
+16 MiB & 尾段 1 MiB & 2.53 & 3.46 & 394.86 & 10/10 \\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\subsection{这组测量能回答什么}
+16 MiB 文件只取尾段时，中位耗时从全量下载的 25.09 ms 降至 2.53 ms。对于恰好 1 MiB 的文件，尾段请求传回全部内容，本次反而更慢。每组只有 10 个计量样本，按本报告口径 P95 即最大值，不宜据此设定长期超时阈值。
+
+客户端预先在内存组装 multipart 请求并完整接收响应，服务使用 tmpfs。这里验证了接口往返和内容一致性，未测量外部 HTTP 网关的流式转发、背压、临时文件使用或峰值内存。
+\src{\term{data/probe.json} 的 \term{transfers} 数组，每轮保存载荷摘要、匹配结果与三项耗时。}
+
+
+\clearpage
+\section{结论、工程建议与覆盖边界}
+\subsection{按调用场景选择操作}
+本次结果支持优先优化两个实际环节。第一，减少智能体为读取已知文件而启动的进程。第二，在放大执行并发前先观察拒绝率、成功请求尾延迟和目录规模。以下建议仅依据当前配置与测量范围。
+
+\begin{reporttable}{从测量结果到客户端与服务端的改进顺序}
+\begin{tabularx}{\linewidth}{@{}L{2.7cm}L{5.1cm}Y@{}}
+\toprule
+场景 & 观察依据 & 可执行建议 \\
+\midrule
+定位和修改代码 & 定点读取中位 0.58 ms，短命令为 3.99 ms，重复文本可用行号消歧 & 已知路径直接调用文本接口。需要搜索时执行 \term{rg}，并发写入仍由调用方协调 \\
+大型工作区 & 增加一万个源文件后，短命令中位耗时增加约 71.52 ms & 先分别量化配额扫描和输出收集。若引入缓存，复测外部写入、删除和异常退出后的配额准确性 \\
+多身份并发 & 8 槽位能处理本次 8 客户端短命令负载，16 客户端出现 45.16\% 拒绝 & 调用端限制同时在途的执行数。按错误码区分 busy、超时、配额和编辑冲突，避免一律重试 \\
+交互与长任务 & 流式输出先于命令结束到达。提交任务与获取最终结果有独立时间点 & 需要即时反馈时读取流式事件。后台任务保留任务 ID，按日志偏移继续读取，防止重复提交 \\
+回收与存储 & 临时目录可遍历性、PID 1 行为和请求边界上的配额检查都会影响结果 & 保留 tini 与受限 UID。为工作负载设定实际存储上限，并验证超额后的文件清理通道 \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{现阶段无法推断的结论}
+\begin{enumerate}[leftmargin=2em,itemsep=5pt]
+\item \textbf{跨协议性能。} HTTP 是本次定量对象。MCP 与 WebSocket 通过真实客户端功能联调，未对比同一工作负载的连接建立、重连或传输耗时，现有数据不足以给协议排序。
+\item \textbf{部署与长稳表现。} 未重建 minimal、toolbox、full 三个镜像，未在公网、网关或持久化卷上重复试验。缺少长期内存、磁盘、进程数及高负载持续运行数据。
+\item \textbf{安全保证。} 本次采用受控输入验证身份、权限和资源限制。未执行历史对抗性脚本、第三方依赖漏洞扫描或内核隔离评估。29 项检查通过仅适用于列出的配置和输入。
+\end{enumerate}
+\par\medskip
+\noindent\key{建议的下一轮基线}\quad 固定镜像与资源参数，交替测量 100 和 10,000 文件的工作区并记录分阶段耗时。再引入实际网关与持久化卷，对同一载荷采集两端内存峰值与并发拒绝率。保留本轮摘要和逐次样本作为对照。
+\clearpage
+\appendix
+\section{复现步骤与证据索引}
+\subsection{运行测试与重新排版}
+在包含本次源码的仓库根目录操作。需要 Docker、支持竞态检测的 Go 工具链、Python、Node.js 和已安装依赖的 SDK。测试使用本地完整工具镜像，默认标签为 \term{runbox:agent-dev}。可用 \term{--base} 指定其他本地镜像，改变镜像后应重新记录环境。复测会覆盖工作副本中的数据文件，先另存原始快照。
+
+\begin{reportcode}{阶段一\quad 在仓库根目录顺序执行，避免并行负载}
+\begin{lstlisting}
+python -X utf8 validation/report_suite.py suite
+python -X utf8 validation/report_suite.py measure
+python -X utf8 docs/benchmarks/render.py
+\end{lstlisting}
+\end{reportcode}
+阶段一先编译服务并核对镜像中的可执行文件。若摘要不同，脚本基于指定本地镜像构建仅替换服务的临时镜像。SDK 联调仅向宿主机回环地址发布随机端口。其余容器使用独立网络命名空间并关闭外部联网。绘图使用 Matplotlib 3.10.8。
+
+\begin{reportcode}{阶段二\quad 使用留存图表和数据即可单独编译本报告}
+\begin{lstlisting}
+cd docs/benchmarks
+xelatex -interaction=nonstopmode -halt-on-error runbox_benchmark_report.tex
+xelatex -interaction=nonstopmode -halt-on-error runbox_benchmark_report.tex
+\end{lstlisting}
+\end{reportcode}
+本报告采用 XeLaTeX、ctexart 和 Windows 字体。重排原报告无需重新测试。复测后 \term{render.py} 更新统计摘要和图形，正文与表格保留本次测量的快照，发布新版本前需同步修订。
+
+\subsection{文件清单与校验值}
+\begin{reporttable}{相对 \term{docs/benchmarks/data/} 的文件名与复核用途}
+\begin{tabularx}{\linewidth}{@{}L{4.45cm}Y@{}}
+\toprule
+证据文件 & 内容 \\
+\midrule
+\term{suite.json} & 最终测试名、逐包结果、覆盖率、退出码、耗时和 SDK 输出 \\
+\term{before_fixture.json} & 初次 Linux runner 失败清单及启动错误摘录 \\
+\term{before_init.json} & 临时目录修正后的单项 UID 回收失败记录 \\
+\term{probe.json} & 控制项、每次请求耗时、分轮成功与拒绝、文件 SHA-256 \\
+\term{scans.json} & Linux Go 工作区微基准的十条原始测量记录 \\
+\term{summary.json} & 由上述最终记录派生的分位数、速率与计数 \\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+{\footnotesize\noindent 服务 SHA-256\quad\term{002e9eff6e61ef4d74ac6d3da5f42f11421db1d1f320c5876b8e04fc652b247a}\par
+\noindent 镜像 SHA-256\quad\term{5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4}\par
+\noindent 源码 SHA-256\quad\term{7e45d6cfd58bd146582a65e5a118642d2d6d0a26c0548ceeb0cad721bfcb5029}\par}
+\end{document}

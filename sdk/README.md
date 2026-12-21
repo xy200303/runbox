@@ -1,5 +1,9 @@
 # Runbox SDKs
 
+The [agent protocol guide](../docs/agent-api.md) maps all three SDKs to the
+same text, patch, job, stream, terminal and MCP operations. Build SDKs
+and server from this checkout to use the new methods before a release.
+
 | Language | Install | Source |
 |---|---|---|
 | Go | `go get github.com/xy200303/runbox/sdk/go` | [`sdk/go`](go) |

@@ -1,0 +1,33 @@
+{
+  "environment": {
+    "base": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "image": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "binary": "002e9eff6e61ef4d74ac6d3da5f42f11421db1d1f320c5876b8e04fc652b247a",
+    "source": "7e45d6cfd58bd146582a65e5a118642d2d6d0a26c0548ceeb0cad721bfcb5029",
+    "head": "828c5b7c0f00a50f97ef67e4aade4ba31c71299f",
+    "dirty": true,
+    "measured": "2026-12-21T18:31:50+08:00",
+    "host": "Windows-10-10.0.26300-SP0",
+    "go": "go version go1.26.0 windows/amd64",
+    "node": "v24.15.0",
+    "python": "3.11.0",
+    "docker": "29.7.2 6.6.87.2-microsoft-standard-WSL2 16 24815796224"
+  },
+  "log": [
+    "goos: linux",
+    "goarch: amd64",
+    "pkg: github.com/xy200303/runbox/internal/workspace",
+    "cpu: AMD Ryzen 7 H 255 w/ Radeon 780M",
+    "BenchmarkWorkspaceScans/100_files/quota_and_unchanged_outputs-2         \t       3\t   1189804 ns/op\t  128045 B/op\t    1305 allocs/op",
+    "BenchmarkWorkspaceScans/100_files/quota_and_unchanged_outputs-2         \t       3\t   1221961 ns/op\t  128040 B/op\t    1304 allocs/op",
+    "BenchmarkWorkspaceScans/100_files/quota_and_unchanged_outputs-2         \t       3\t   1126679 ns/op\t  130778 B/op\t    1305 allocs/op",
+    "BenchmarkWorkspaceScans/100_files/quota_and_unchanged_outputs-2         \t       3\t   1298832 ns/op\t  128040 B/op\t    1304 allocs/op",
+    "BenchmarkWorkspaceScans/100_files/quota_and_unchanged_outputs-2         \t       3\t   1130878 ns/op\t  128040 B/op\t    1304 allocs/op",
+    "BenchmarkWorkspaceScans/10000_files/quota_and_unchanged_outputs-2       \t       3\t 133445248 ns/op\t13215938 B/op\t  120201 allocs/op",
+    "BenchmarkWorkspaceScans/10000_files/quota_and_unchanged_outputs-2       \t       3\t 135610615 ns/op\t12614730 B/op\t  120171 allocs/op",
+    "BenchmarkWorkspaceScans/10000_files/quota_and_unchanged_outputs-2       \t       3\t 117126185 ns/op\t11910749 B/op\t  120124 allocs/op",
+    "BenchmarkWorkspaceScans/10000_files/quota_and_unchanged_outputs-2       \t       3\t 165143906 ns/op\t11905346 B/op\t  120124 allocs/op",
+    "BenchmarkWorkspaceScans/10000_files/quota_and_unchanged_outputs-2       \t       3\t 122441667 ns/op\t11913298 B/op\t  120124 allocs/op",
+    "PASS"
+  ]
+}

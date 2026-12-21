@@ -1,0 +1,16 @@
+---
+interface Props { items: { label:string; display:string; value:number }[]; max?: number }
+const { items, max = Math.max(...Astro.props.items.map(i=>i.value)) } = Astro.props
+---
+<figure>
+  {items.map(item => <div><span>{item.label}</span><meter min="0" max={max} value={item.value} aria-label={item.label}/><b>{item.display}</b></div>)}
+</figure>
+<style>
+  figure { display:grid; gap:13px; padding:18px 0 }
+  figure div { display:grid; grid-template-columns:min(30%,155px) 1fr min(29%,110px); align-items:center; gap:10px; font-size:14px }
+  b { text-align:right; font-size:13px; font-weight:500 }
+  meter { width:100%; height:10px; appearance:none; border:none; background:#e9effc; border-radius:4px }
+  meter::-webkit-meter-bar { background:#e9effc; border:0; height:10px }
+  meter::-webkit-meter-optimum-value { background:var(--blue); border-radius:4px }
+  meter::-moz-meter-bar { background:var(--blue); border-radius:4px }
+</style>

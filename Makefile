@@ -1,9 +1,10 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO ?= go
+TEST_IMAGE ?= runbox:ci
 BINARY := bin/runboxd$(shell $(GO) env GOEXE)
 
-.PHONY: build test test-race fuzz vet fmt fmt-check check run \
-	docker docker-minimal docker-toolbox sdk-test sdk-python-test sdk-node-test website-build clean
+.PHONY: build test test-race test-integration test-sdk-integration fuzz vet fmt fmt-check check run \
+	docker docker-full docker-minimal docker-toolbox sdk-test sdk-python-test sdk-node-test website-build clean
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/runboxd
@@ -14,8 +15,18 @@ test:
 test-race:
 	$(GO) test -race ./...
 
+test-integration:
+	docker run --rm -i --network none --read-only --tmpfs /tmp:rw,exec,nosuid,size=128m \
+		--cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
+		--cap-add DAC_OVERRIDE --cap-add KILL --security-opt no-new-privileges:true \
+		--entrypoint python3 $(TEST_IMAGE) - < tests/integration/test_runbox.py
+
+test-sdk-integration:
+	npm --prefix sdk/node run build
+	PYTHONPATH=sdk/python/src TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_sdks.py
+
 fuzz:
-	for name in FuzzDecodeFile FuzzNormalizeRel FuzzSanitizeFileName FuzzValidIdentity; do \
+	for name in FuzzNormalizeRel FuzzSanitizeFileName FuzzValidIdentity; do \
 		$(GO) test ./sdk/go -run=^$$ -fuzz=$$name -fuzztime=30s || exit 1; \
 	done
 
@@ -34,14 +45,16 @@ check: fmt-check vet test-race
 run: build
 	RUNBOX_ROOT=./.runbox RUNBOX_ALLOW_ANONYMOUS=1 ./$(BINARY)
 
-docker:
-	docker build --build-arg VERSION=$(VERSION) -t runbox:$(VERSION) -t runbox:latest .
+docker: docker-full
+
+docker-full:
+	docker build -f deploy/Dockerfile.full --build-arg VERSION=$(VERSION) -t runbox:$(VERSION) -t runbox:latest .
 
 docker-minimal:
-	docker build --target minimal --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-minimal -t runbox:latest-minimal .
+	docker build -f deploy/Dockerfile.minimal --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-minimal -t runbox:latest-minimal .
 
 docker-toolbox:
-	docker build --target toolbox --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-toolbox -t runbox:latest-toolbox .
+	docker build -f deploy/Dockerfile.toolbox --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-toolbox -t runbox:latest-toolbox .
 
 sdk-python-test:
 	cd sdk/python && PYTHONPATH=src python -m unittest discover -s tests -v
@@ -55,4 +68,4 @@ website-build:
 	cd website && npm ci && npm run build
 
 clean:
-	rm -rf bin .runbox website/.vitepress/dist website/.vitepress/cache sdk/node/dist
+	rm -rf bin .runbox website/dist website/.astro sdk/node/dist

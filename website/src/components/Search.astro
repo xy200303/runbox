@@ -1,0 +1,99 @@
+---
+import Icon from './Icon.astro'
+---
+<button class="search-button" aria-label="搜索文档" aria-haspopup="dialog">
+  <Icon name="search" size={18} /><span>搜索文档</span><kbd>Ctrl K</kbd>
+</button>
+<dialog aria-label="搜索文档">
+  <div class="query">
+    <Icon name="search" size={23} />
+    <input type="text" inputmode="search" placeholder="查找命令、接口或配置…" aria-label="搜索内容" autofocus autocomplete="off" />
+    <button aria-label="关闭搜索"><Icon name="close" /></button>
+  </div>
+  <p role="status"></p>
+  <div id="results"></div>
+</dialog>
+<script>
+  const open = document.querySelector<HTMLButtonElement>('.search-button')!
+  const dialog = document.querySelector<HTMLDialogElement>('dialog')!
+  const input = dialog.querySelector('input')!
+  const results = dialog.querySelector('#results')!
+  const status = dialog.querySelector('p')!
+  if (/Mac/.test(navigator.platform)) open.querySelector('kbd')!.textContent = '⌘ K'
+  type Entry = { title: string, href: string, text: string }
+  let entries: Entry[] = []
+  function render() {
+    const term = input.value.toLowerCase().trim()
+    const matched = term ? entries.filter(entry => (entry.title + ' ' + entry.text).toLowerCase().includes(term))
+      .sort((a,b) => Number(b.title.toLowerCase().includes(term)) - Number(a.title.toLowerCase().includes(term)))
+      : entries.filter(entry => !entry.href.includes('#'))
+    status.textContent = term ? matched.length ? `找到 ${matched.length} 个结果` : '没有找到相关内容，试试其他关键词。' : '浏览文档'
+    results.replaceChildren(...matched.map(entry => {
+      const item = document.createElement('a')
+      item.href = entry.href
+      const preview = document.createElement('small')
+      const match = entry.text.toLowerCase().indexOf(term)
+      const start = match > 40 ? match - 22 : 0
+      preview.textContent = (start ? '…' : '') + entry.text.slice(start, start + 110)
+      item.append(entry.title, preview)
+      return item
+    }))
+    results.scrollTop = 0
+  }
+  async function show() {
+    if (dialog.open) return
+    input.value = ''
+    dialog.showModal()
+    input.focus()
+    if (!entries.length) {
+      status.textContent = '正在加载文档…'
+      try {
+        const res = await fetch('/search.json')
+        if (!res.ok) throw new Error()
+        entries = await res.json()
+      } catch {
+        status.textContent = '文档索引加载失败，请关掉搜索后重试。'
+        return
+      }
+    }
+    render()
+  }
+  open.addEventListener('click', show)
+  dialog.querySelector('button')!.addEventListener('click', () => dialog.close())
+  dialog.addEventListener('click', e => {
+    if (e.target === dialog || (e.target as Element).closest('a')) dialog.close()
+  })
+  input.addEventListener('input', render)
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      show()
+    }
+    if (!dialog.open || e.isComposing) return
+    const options = [...results.querySelectorAll('a')]
+    if (e.key === 'Enter' && e.target === input) options[0]?.click()
+    if (['ArrowDown','ArrowUp'].includes(e.key)) {
+      e.preventDefault()
+      const next = options.indexOf(document.activeElement as HTMLAnchorElement) + (e.key === 'ArrowDown' ? 1 : -1)
+      ;(options[next] || input).focus()
+    }
+  })
+</script>
+<style>
+  .search-button, .query { display:flex; align-items:center; gap:9px; }
+  .search-button { color:var(--muted); font-size:14px; }
+  kbd { font:12px var(--mono); border:1px solid var(--line); border-radius:5px; padding:2px 5px; background:#f8fafc }
+  .search-button:hover { color:var(--blue) }
+  dialog { color:var(--ink); width:min(580px,92vw); margin:12vh auto 0; border:0; padding:0; border-radius:16px; box-shadow:0 30px 100px #06153b38 }
+  dialog::backdrop { background:#0f21476b; backdrop-filter:blur(4px) }
+  .query { padding:16px 20px; border-bottom:1px solid var(--line); color:var(--muted) }
+  input { flex:1; width:0; color:var(--ink); font:inherit; border:0; outline:none }
+  input:focus-visible { outline:none }
+  .query button { display:grid; padding:6px }
+  p { margin:0; padding:14px 22px; font-size:13px; color:var(--muted) }
+  #results { max-height:54dvh; overflow:auto; padding:0 10px 10px }
+  #results :global(a) { display:block; padding:12px; border-radius:8px; color:var(--ink); font-weight:600; font-size:15px }
+  #results :global(a:is(:hover,:focus)) { background:#edf4ff; color:var(--blue) }
+  #results :global(small) { display:block; font-weight:400; margin-top:4px; color:var(--muted); overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  @media(max-width:950px) { .search-button span, kbd { display:none } .search-button { padding:8px; color:var(--ink) } }
+</style>

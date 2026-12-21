@@ -62,7 +62,8 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          target: ${{ matrix.target }}
+          file: deploy/Dockerfile.${{ matrix.target }}
+          build-args: VERSION=${{ github.ref_name }}
           platforms: linux/amd64,linux/arm64
           push: true
           provenance: true

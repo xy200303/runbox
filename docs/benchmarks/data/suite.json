@@ -1,0 +1,1175 @@
+{
+  "environment": {
+    "base": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "image": "sha256:5bd3897d860deae94374e770e1cb6cb553837edd374c60daf92bacf8074259c4",
+    "binary": "002e9eff6e61ef4d74ac6d3da5f42f11421db1d1f320c5876b8e04fc652b247a",
+    "source": "7e45d6cfd58bd146582a65e5a118642d2d6d0a26c0548ceeb0cad721bfcb5029",
+    "head": "828c5b7c0f00a50f97ef67e4aade4ba31c71299f",
+    "dirty": true,
+    "measured": "2026-12-21T18:29:54+08:00",
+    "host": "Windows-10-10.0.26300-SP0",
+    "go": "go version go1.26.0 windows/amd64",
+    "node": "v24.15.0",
+    "python": "3.11.0",
+    "docker": "29.7.2 6.6.87.2-microsoft-standard-WSL2 16 24815796224"
+  },
+  "checks": {
+    "race": {
+      "exit": 0,
+      "seconds": 45.313,
+      "finished": "2026-12-21T18:30:41+08:00",
+      "tests": [
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestCappedBuffer",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/all_present",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/none_present",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/missing_kill",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/missing_setuid",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/no_cap_line",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/unparseable",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities/extra_bits",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestParseMissingCapabilities",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestCommandEnvDoesNotLeakServerSecrets",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": "TestCommandEnvInjectsConfiguredMirrors",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestDefaults",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestAPIKeyRequired",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestForeignEnvIsIgnored",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestOverrides",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestInvalidCombinations",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestParseBytes",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": "TestParseDuration",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/cmd/runboxd",
+          "test": "TestServeShutdown/drain",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/cmd/runboxd",
+          "test": "TestServeShutdown/cancel",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/cmd/runboxd",
+          "test": "TestServeShutdown",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/identity",
+          "test": "TestUIDLifecycle",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecOutputs",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecInputs",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecExitCodeAndStderr",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/examples/go",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/executor",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/config",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/cmd/runboxd",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/identity",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestIsReadyStates",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestWaitReadyPolls",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/workspace",
+          "test": "TestSnapshotSkipsUnchangedFilesBeforeApplyingLimits",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/workspace",
+          "test": "TestTextPageContinuation",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/workspace",
+          "test": "TestTextBatchMatchesOriginal",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/workspace",
+          "test": "TestTextLinksAndQuota",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestWaitReadyTimesOut",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestMetricsReturnsText",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestReadPathAndDownloadToFile",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestUploadBytes",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestOpenArchiveStreams",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestRunStreamsAttachmentFromReader",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestNewClientValidation",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestClientRequiresIdentity",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestClientErrorMapping",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestClientSendsBearerToken",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestClientDecodesRFC5987Filename",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestWithIdentityCopiesClient",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestOpenPathWithOptionsForwardsRange",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestOpenPathKeepsWholeFileMode",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestIdentityCanonicalKey",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestNormalizeRel",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestSanitizeFileName",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestValidIdentity",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "TestTruncateTail",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/store",
+          "test": "TestIdentityLifecycle",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#0",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#1",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#2",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#3",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#4",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#5",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel/seed#6",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzNormalizeRel",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzSanitizeFileName/seed#0",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzSanitizeFileName/seed#1",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzSanitizeFileName/seed#2",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzSanitizeFileName/seed#3",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzSanitizeFileName",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#0",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#1",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#2",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#3",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#4",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity/seed#5",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": "FuzzValidIdentity",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/store",
+          "test": "TestUniqueUID",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecTimeout",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAuthentication",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/workspace",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecBusy",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/sdk/go",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecQuota",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/store",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestNestedOutput",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestOutputFileCap",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestConcurrentIdentities",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecLimitBoundaries",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestIdentityHeaders",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestExecRejectsNULByte",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestConsecutiveCommandsOnlyReturnChangedOutputs",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestSaveFileIsolation",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestUploadLimit",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestOpenPathRejectsEscapes",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestOpenPathRejectsSymlinkEscape",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestUploadOverwrite",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestWorkspaceReplacesSymlinkedSubdir",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestOpenPathRejectsFIFOWithoutBlocking",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestJobLogWrapAndExpiry",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAnonymousMode",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestJobOutputWaitsForCompleteUTF8",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestActiveWorkspaceSurvivesSweep",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestReady",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestIdentityMetadata",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestUIDMappingPersistsAcrossRestart",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestWorkspaceRootsAreNotListable",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestHTTPFileRelay",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestSweep",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": "TestDeleteWorkspaceReleasesUID",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestBatchUploadAndArchive",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/runner",
+          "test": null,
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestArchiveRejectsTooManyPaths",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestArchiveHonorsAdvertisedLimits",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestExecRoundTrip",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestUploadExec",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestUnsupportedContentType",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestRequestTooLarge",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestExecRejectsDuplicateCommandField",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestSingleUploadRejectsBatchField",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestCrossWorkspaceAccess",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestTraversal",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestLargeUploadRangeAndHead",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestDeletePathRemovesFileAndFreesQuota",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestHealthAndCapabilities",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestReadyAndMetrics",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestTextAPI",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAgentTools",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAgentJobs",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAgentStream",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAgentMCP",
+          "outcome": "pass"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": "TestAgentTerminal",
+          "outcome": "skip"
+        },
+        {
+          "package": "github.com/xy200303/runbox/internal/server",
+          "test": null,
+          "outcome": "pass"
+        }
+      ],
+      "coverage": [
+        "coverage: 51.4% of statements",
+        "coverage: 72.7% of statements",
+        "coverage: 22.5% of statements",
+        "coverage: 75.4% of statements",
+        "github.com/xy200303/runbox/examples/go\t\tcoverage: 0.0% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/executor\t1.214s\tcoverage: 51.4% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/config\t1.270s\tcoverage: 72.7% of statements",
+        "ok  \tgithub.com/xy200303/runbox/cmd/runboxd\t1.414s\tcoverage: 22.5% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/identity\t1.455s\tcoverage: 75.4% of statements",
+        "coverage: 38.4% of statements",
+        "coverage: 47.1% of statements",
+        "coverage: 64.7% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/workspace\t1.273s\tcoverage: 38.4% of statements",
+        "ok  \tgithub.com/xy200303/runbox/sdk/go\t1.398s\tcoverage: 47.1% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/store\t1.599s\tcoverage: 64.7% of statements",
+        "coverage: 59.7% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/runner\t6.460s\tcoverage: 59.7% of statements",
+        "coverage: 70.7% of statements",
+        "ok  \tgithub.com/xy200303/runbox/internal/server\t26.421s\tcoverage: 70.7% of statements"
+      ]
+    },
+    "vet": {
+      "exit": 0,
+      "seconds": 9.174,
+      "finished": "2026-12-21T18:30:50+08:00",
+      "log": []
+    },
+    "modules": {
+      "exit": 0,
+      "seconds": 5.123,
+      "finished": "2026-12-21T18:30:55+08:00",
+      "log": [
+        "all modules verified"
+      ]
+    },
+    "format": {
+      "exit": 0,
+      "seconds": 0.093,
+      "finished": "2026-12-21T18:30:55+08:00",
+      "log": []
+    },
+    "python": {
+      "exit": 0,
+      "seconds": 1.191,
+      "finished": "2026-12-21T18:30:56+08:00",
+      "log": [
+        "test_batch_upload_streams_files (test_client.ClientTest.test_batch_upload_streams_files) ... ok",
+        "test_download_into_open_stream (test_client.ClientTest.test_download_into_open_stream) ... ok",
+        "test_download_path_and_archive (test_client.ClientTest.test_download_path_and_archive) ... ok",
+        "test_exec_forwards_attachment_stream (test_client.ClientTest.test_exec_forwards_attachment_stream) ... ok",
+        "test_exec_sends_auth_and_identity (test_client.ClientTest.test_exec_sends_auth_and_identity) ... ok",
+        "test_iter_archive_yields_chunks (test_client.ClientTest.test_iter_archive_yields_chunks) ... ok",
+        "test_iter_path_yields_chunks_and_forwards_range (test_client.ClientTest.test_iter_path_yields_chunks_and_forwards_range) ... ok",
+        "test_metrics_and_wait_ready (test_client.ClientTest.test_metrics_and_wait_ready) ... ok",
+        "test_open_path_streams_body (test_client.ClientTest.test_open_path_streams_body) ... ok",
+        "test_server_error_is_typed (test_client.ClientTest.test_server_error_is_typed) ... ok",
+        "test_upload_stream_with_size_sends_content_length (test_client.ClientTest.test_upload_stream_with_size_sends_content_length) ... ok",
+        "test_upload_stream_without_length_is_chunked (test_client.ClientTest.test_upload_stream_without_length_is_chunked) ... ok",
+        "test_ambiguous_is_rejected (test_identity.IdentityTest.test_ambiguous_is_rejected) ... ok",
+        "test_invalid_characters_are_rejected (test_identity.IdentityTest.test_invalid_characters_are_rejected) ... ok",
+        "test_partial_scoped_is_rejected (test_identity.IdentityTest.test_partial_scoped_is_rejected) ... ok",
+        "test_scoped_headers (test_identity.IdentityTest.test_scoped_headers) ... ok",
+        "test_token_headers (test_identity.IdentityTest.test_token_headers) ... ok",
+        "",
+        "----------------------------------------------------------------------",
+        "Ran 17 tests in 0.579s",
+        "",
+        "OK"
+      ]
+    },
+    "node": {
+      "exit": 0,
+      "seconds": 4.884,
+      "finished": "2026-12-21T18:31:01+08:00",
+      "log": [
+        "> runbox-sdk@0.2.5 test",
+        "> npm run build && node --test test/*.test.mjs",
+        "",
+        "",
+        "> runbox-sdk@0.2.5 build",
+        "> tsc -p tsconfig.json",
+        "",
+        "✔ identity headers (2.9087ms)",
+        "✔ exec sends auth and identity (102.4962ms)",
+        "✔ batch upload sends file content (31.9526ms)",
+        "✔ uploadStream forwards a request body without buffering it (14.0234ms)",
+        "✔ exec forwards an attachment stream (11.6572ms)",
+        "✔ download path and archive (25.1611ms)",
+        "✔ downloadPathTo pipes into an open writable (10.0677ms)",
+        "✔ openArchive streams and metrics works (15.1967ms)",
+        "✔ openPathStream forwards the range and returns metadata (10.697ms)",
+        "ℹ tests 9",
+        "ℹ suites 0",
+        "ℹ pass 9",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0",
+        "ℹ duration_ms 495.5585"
+      ]
+    },
+    "linux_server": {
+      "exit": 0,
+      "seconds": 2.702,
+      "finished": "2026-12-21T18:31:08+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestAuthentication"
+        ],
+        [
+          "PASS",
+          "TestIdentityHeaders"
+        ],
+        [
+          "PASS",
+          "TestAnonymousMode"
+        ],
+        [
+          "PASS",
+          "TestHTTPFileRelay"
+        ],
+        [
+          "PASS",
+          "TestBatchUploadAndArchive"
+        ],
+        [
+          "PASS",
+          "TestArchiveRejectsTooManyPaths"
+        ],
+        [
+          "PASS",
+          "TestArchiveHonorsAdvertisedLimits"
+        ],
+        [
+          "PASS",
+          "TestExecRoundTrip"
+        ],
+        [
+          "PASS",
+          "TestUploadExec"
+        ],
+        [
+          "PASS",
+          "TestUnsupportedContentType"
+        ],
+        [
+          "PASS",
+          "TestRequestTooLarge"
+        ],
+        [
+          "PASS",
+          "TestExecRejectsDuplicateCommandField"
+        ],
+        [
+          "PASS",
+          "TestSingleUploadRejectsBatchField"
+        ],
+        [
+          "PASS",
+          "TestCrossWorkspaceAccess"
+        ],
+        [
+          "PASS",
+          "TestTraversal"
+        ],
+        [
+          "PASS",
+          "TestLargeUploadRangeAndHead"
+        ],
+        [
+          "PASS",
+          "TestDeletePathRemovesFileAndFreesQuota"
+        ],
+        [
+          "PASS",
+          "TestHealthAndCapabilities"
+        ],
+        [
+          "PASS",
+          "TestReadyAndMetrics"
+        ],
+        [
+          "PASS",
+          "TestTextAPI"
+        ],
+        [
+          "PASS",
+          "TestAgentTools"
+        ],
+        [
+          "PASS",
+          "TestAgentJobs"
+        ],
+        [
+          "PASS",
+          "TestAgentStream"
+        ],
+        [
+          "PASS",
+          "TestAgentMCP"
+        ],
+        [
+          "PASS",
+          "TestAgentTerminal"
+        ]
+      ]
+    },
+    "linux_workspace": {
+      "exit": 0,
+      "seconds": 0.907,
+      "finished": "2026-12-21T18:31:11+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestSnapshotSkipsUnchangedFilesBeforeApplyingLimits"
+        ],
+        [
+          "PASS",
+          "TestTextPageContinuation"
+        ],
+        [
+          "PASS",
+          "TestTextBatchMatchesOriginal"
+        ],
+        [
+          "PASS",
+          "TestTextLinksAndQuota"
+        ]
+      ]
+    },
+    "linux_runner": {
+      "exit": 0,
+      "seconds": 1.394,
+      "finished": "2026-12-21T18:31:16+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestExecOutputs"
+        ],
+        [
+          "PASS",
+          "TestExecInputs"
+        ],
+        [
+          "PASS",
+          "TestExecExitCodeAndStderr"
+        ],
+        [
+          "PASS",
+          "TestExecTimeout"
+        ],
+        [
+          "PASS",
+          "TestExecBusy"
+        ],
+        [
+          "PASS",
+          "TestExecQuota"
+        ],
+        [
+          "PASS",
+          "TestNestedOutput"
+        ],
+        [
+          "PASS",
+          "TestOutputFileCap"
+        ],
+        [
+          "PASS",
+          "TestConcurrentIdentities"
+        ],
+        [
+          "PASS",
+          "TestExecLimitBoundaries"
+        ],
+        [
+          "PASS",
+          "TestExecRejectsNULByte"
+        ],
+        [
+          "PASS",
+          "TestConsecutiveCommandsOnlyReturnChangedOutputs"
+        ],
+        [
+          "PASS",
+          "TestSaveFileIsolation"
+        ],
+        [
+          "PASS",
+          "TestUploadLimit"
+        ],
+        [
+          "PASS",
+          "TestOpenPathRejectsEscapes"
+        ],
+        [
+          "PASS",
+          "TestOpenPathRejectsSymlinkEscape"
+        ],
+        [
+          "PASS",
+          "TestUploadOverwrite"
+        ],
+        [
+          "PASS",
+          "TestWorkspaceReplacesSymlinkedSubdir"
+        ],
+        [
+          "PASS",
+          "TestOpenPathRejectsFIFOWithoutBlocking"
+        ],
+        [
+          "PASS",
+          "TestJobLogWrapAndExpiry"
+        ],
+        [
+          "PASS",
+          "TestJobOutputWaitsForCompleteUTF8"
+        ],
+        [
+          "PASS",
+          "TestActiveWorkspaceSurvivesSweep"
+        ],
+        [
+          "PASS",
+          "TestReady"
+        ],
+        [
+          "PASS",
+          "TestIdentityMetadata"
+        ],
+        [
+          "PASS",
+          "TestUIDMappingPersistsAcrossRestart"
+        ],
+        [
+          "PASS",
+          "TestWorkspaceRootsAreNotListable"
+        ],
+        [
+          "PASS",
+          "TestSweep"
+        ],
+        [
+          "PASS",
+          "TestDeleteWorkspaceReleasesUID"
+        ]
+      ]
+    },
+    "linux_executor": {
+      "exit": 0,
+      "seconds": 0.758,
+      "finished": "2026-12-21T18:31:18+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestCappedBuffer"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/all_present"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/none_present"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/missing_kill"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/missing_setuid"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/no_cap_line"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/unparseable"
+        ],
+        [
+          "PASS",
+          "TestParseMissingCapabilities/extra_bits"
+        ],
+        [
+          "PASS",
+          "TestCommandEnvDoesNotLeakServerSecrets"
+        ],
+        [
+          "PASS",
+          "TestCommandEnvInjectsConfiguredMirrors"
+        ]
+      ]
+    },
+    "linux_identity": {
+      "exit": 0,
+      "seconds": 0.921,
+      "finished": "2026-12-21T18:31:21+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestUIDLifecycle"
+        ]
+      ]
+    },
+    "linux_store": {
+      "exit": 0,
+      "seconds": 0.875,
+      "finished": "2026-12-21T18:31:24+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestIdentityLifecycle"
+        ],
+        [
+          "PASS",
+          "TestUniqueUID"
+        ]
+      ]
+    },
+    "linux_config": {
+      "exit": 0,
+      "seconds": 0.842,
+      "finished": "2026-12-21T18:31:27+08:00",
+      "tests": [
+        [
+          "PASS",
+          "TestDefaults"
+        ],
+        [
+          "PASS",
+          "TestAPIKeyRequired"
+        ],
+        [
+          "PASS",
+          "TestForeignEnvIsIgnored"
+        ],
+        [
+          "PASS",
+          "TestOverrides"
+        ],
+        [
+          "PASS",
+          "TestInvalidCombinations"
+        ],
+        [
+          "PASS",
+          "TestParseBytes"
+        ],
+        [
+          "PASS",
+          "TestParseDuration"
+        ]
+      ]
+    },
+    "integration": {
+      "exit": 0,
+      "seconds": 9.359,
+      "finished": "2026-12-21T18:31:37+08:00",
+      "tests": [
+        "test_archive_limits",
+        "test_detached_jobs_and_stream_cancellation",
+        "test_full_image",
+        "test_identities_survive_restart",
+        "test_shutdown_drains_execution",
+        "test_standard_file_tools",
+        "test_text_api"
+      ],
+      "summary": [
+        "Ran 7 tests in 8.448s",
+        "",
+        "OK"
+      ]
+    },
+    "sdk_integration": {
+      "exit": 0,
+      "seconds": 6.043,
+      "finished": "2026-12-21T18:31:43+08:00",
+      "log": [
+        "Python SDK passed",
+        "Node SDK passed"
+      ]
+    }
+  }
+}

@@ -2,6 +2,9 @@
 
 Base URL: `http://host:8099` by default.
 
+See [agent protocols and SDKs](agent-api.md) for streaming execution, jobs,
+multi-file patches, WebSocket terminals and MCP.
+
 ## Authentication and identity
 
 Every endpoint except `GET /health` and `GET /ready` requires the runner API key:
@@ -43,7 +46,9 @@ appears in the runner log.
 
 ## Errors
 
-All errors are JSON:
+HTTP endpoints report errors with a JSON body. Once streaming begins,
+NDJSON and WebSocket sessions use an `error` event. MCP uses its own
+tool error format. A typical HTTP error looks like this.
 
 ```json
 {"code": "busy", "message": "runner is at capacity, try again shortly"}
@@ -56,10 +61,12 @@ All errors are JSON:
 | 403 | `forbidden` | The file belongs to another workspace. |
 | 404 | `not_found` | File, directory or workspace entry does not exist. |
 | 408 | `canceled` | The client canceled the request. |
-| 409 | `busy` | The runner is at its concurrency limit. |
+| 409 | `busy` | All slots are occupied, or a job or terminal is keeping a workspace alive during a delete request. |
+| 409 | `patch_failed` | Git could not apply the unified diff. |
 | 409 | `timeout` | The command exceeded its timeout and was killed. |
 | 409 | `quota_exceeded` | Workspace quota exceeded; free space with `DELETE /v1/path?path=...` or `DELETE /v1/workspace`. |
 | 409 | `uid_exhausted` | No free UID in the configured range; the pool spans `RUNBOX_UID_MIN`..`RUNBOX_UID_MAX` and a UID returns when its workspace is deleted or expires. |
+| 409 | `no_match`, `ambiguous_match`, `overlapping_edits` | No changes applied. Read the affected lines and provide unique, disjoint matches. |
 | 413 | `too_large` | Upload or request body exceeds the limit. |
 | 415 | `unsupported_media_type` | Unsupported request content type. |
 | 500 | `internal` | Unexpected failure. |
@@ -141,8 +148,76 @@ and paths never become labels.
 }
 ```
 
-`features` reports what was found at startup with `exec.LookPath`; a missing
-entry means `false`.
+`features.text_api`, `jobs`, `exec_stream`, `apply_patch`, `terminal`
+and `mcp` describe server capabilities. Other entries report binaries found at
+startup with `exec.LookPath`. A missing entry means `false`.
+
+Source builds also probe `rg`, `fd`, `grep`, `cat`, `nl`, `sed`, `awk`, `tee`,
+`diff`, `patch`, `ctags`, `typescript` (the `tsc` executable), `pytest`, `pandoc`,
+`xelatex`, `pdflatex` and `latexmk`. See [command examples](toolchain.md)
+for using the installed tools through `POST /v1/exec`.
+
+## Text files
+
+Source builds with `features.text_api` support the following operations. All
+requests use the usual bearer token and identity headers. Paths are relative
+to that identity's workspace. Only regular UTF-8 files without NUL bytes
+are accepted. Symlinks are rejected, including in parent directories.
+The file size limit is the smaller of 2 MiB and `RUNBOX_MAX_UPLOAD_BYTES`.
+For large or binary files use `GET /v1/path` with a byte range.
+
+### GET /v1/text?path=src/main.py
+
+`start_line` and `end_line` are one-based and inclusive. Omit them to read
+from the beginning through EOF. `max_bytes` limits the raw text in each
+page, with a minimum of 4 and a default and maximum of `RUNBOX_MAX_STDOUT_BYTES`.
+Each request reads the current file independently.
+
+```http
+GET /v1/text?path=src/main.py&start_line=1&max_bytes=8
+```
+
+For a file containing `x = 1\nx = 1\n` the response body is
+
+```json
+{"content":"x = 1\n","start_line":1,"end_line":1,"total_lines":2,"next_byte":6}
+```
+
+If `next_byte` is present, send it as the absolute, zero-based `offset` in
+place of `start_line`. Keep the same `end_line` if supplied. Coordinate
+concurrent writes in the caller if multiple pages must reflect the same content.
+Pages prefer whole lines and split long lines at UTF-8 character
+boundaries. Concatenate the returned content without adding line breaks.
+
+### PUT /v1/text?path=src/main.py
+
+Send the complete file as `Content-Type: text/plain`. A single PUT creates
+the file and missing parent directories (201) or replaces an existing regular
+file (200). No prior read is needed. An empty body writes an empty file.
+
+### PATCH /v1/text?path=src/main.py
+
+Send `Content-Type: application/json`. Edits apply to the file as it exists
+when the request executes. To edit only the second occurrence in the previous example, send
+
+```json
+{"edits":[{"start_line":2,"old_text":"x = 1","new_text":"x = 2"}]}
+```
+
+Supply 1–64 replacements. Each nonempty `old_text` must match exactly
+once in the original content. Optional `start_line` restricts the start of
+the match to that line. Matches can span multiple lines. Empty `new_text`
+deletes the match. Order is immaterial and overlapping edits fail the
+entire batch. The JSON body is limited to 4 MiB and `RUNBOX_MAX_REQUEST_BYTES`.
+
+Both write methods return `{"path":"src/main.py"}`. Concurrent PUT requests
+can all succeed. The last write applied wins. Callers manage ordering and
+conflict resolution. Runbox serializes mutations for the same identity,
+checks net growth against the soft quota and publishes the completed
+file in one filesystem operation on Linux. This is a single-file guarantee.
+An independent process writing directly to the workspace does not participate
+in the HTTP lock. Unchanged bytes, including existing CRLFs, are preserved
+by PATCH. Replacement strings are written as supplied.
 
 ## POST /v1/exec
 
@@ -324,7 +399,8 @@ batch download path for intermediate files; no extra identifiers are required.
 
 ## DELETE /v1/workspace
 
-Remove the caller's mutable workspace and release its UID. Any process the
+Stop active jobs and terminals first. Deletion returns `409 busy` while they run.
+A successful call removes the workspace and job history and releases the UID. Any process the
 identity left behind is killed first, so the recycled UID cannot inherit it.
 The identity is recreated with a fresh UID on the next call.
 
@@ -334,7 +410,9 @@ The identity is recreated with a fresh UID on the next call.
 
 ## Limits and concurrency
 
-- One command per identity at a time; the runner serializes them.
+- Foreground executions are serialized for each identity. [Background jobs and
+  terminals](agent-api.md) can run alongside them. The caller coordinates
+  overlapping writes.
 - At most `RUNBOX_MAX_CONCURRENCY` commands in total. There is no queue:
   excess requests fail fast with `busy`.
 - `RUNBOX_MAX_REQUEST_BYTES` covers the whole body, uploads included.

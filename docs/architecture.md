@@ -40,30 +40,54 @@ contract.
 ## Components
 
 ```
-┌────────────┐    HTTP     ┌──────────────────────────────┐
-│ SDK/client │ ──────────► │ cmd/runboxd                  │
-└────────────┘             │  internal/server (HTTP)      │
-                           │  internal/config (env)       │
-                           │  internal/runner (executor)  │
-                           └──────────────┬───────────────┘
-                                          │ fork/exec, setuid
-                                          ▼
-                                   /bin/sh -c "…"
+SDKs / HTTP / WebSocket / MCP clients
+         |
+         v
+   internal/server
+         |
+         v
+   internal/runner
+         |
+         +--- internal/identity ---- internal/store ---- SQLite
+         +--- internal/workspace --- filesystem
+         +--- internal/executor ---- child processes
 ```
 
 | Package | Role |
 |---|---|
-| `sdk/go/` | Public Go SDK: wire types, path/identity validation, HTTP client. No `internal/` imports. |
-| `internal/config/` | Environment parsing and validation. |
-| `internal/runner/` | Workspaces, UID allocation, execution, output collection, janitor. |
-| `internal/store/` | SQLite identities, UID assignments and metadata (GORM). |
-| `internal/server/` | Gin routing, auth, identity, body limits, streaming. |
-| `cmd/runboxd/` | Wiring, logging, signals, graceful shutdown. |
+| `cmd/runboxd/` | Creates the service, starts the sweeper and drains requests on shutdown. |
+| `internal/config/` | Owns defaults, environment parsing and validation. Only the embedded `config.Runner` settings reach the runner. |
+| `internal/server/` | Routes requests, authenticates callers, parses multipart uploads and streams downloads. |
+| `internal/runner/` | Coordinates identity locks, execution slots, workspace preparation and cleanup. |
+| `internal/identity/` | Validates callers, allocates UIDs and restores assignments across restarts. |
+| `internal/store/` | Stores identity records and timestamps in SQLite using GORM. |
+| `internal/workspace/` | Manages directories, permissions, path checks, files, archives, quota and output collection. |
+| `internal/executor/` | Starts and stops processes, sets credentials and environment, and bounds stdout and stderr. |
+| `sdk/go/` | Public wire types, validation and HTTP client. It has no `internal/` imports. |
 | `sdk/python/`, `sdk/node/` | Python and Node clients. |
 | `website/` | Static product site deployed to GitHub Pages. |
 
-The server depends on a concrete `*runner.Runner`; a compile-time assertion
-keeps it satisfying `sandbox.Backend`. The SDK does not depend on the server.
+The HTTP server uses a concrete `*runner.Runner`. A compile-time check keeps
+the runner compatible with `sandbox.Backend`. The three packages coordinated
+by the runner are independent of each other. During workspace deletion the
+runner supplies the executor's process cleanup function to the registry so
+that a UID can return to the pool only after cleanup succeeds.
+
+## Protocols
+
+HTTP, WebSocket and MCP handlers call the same runner in process. Each
+uses the caller identity from authenticated request headers. Stream
+foreground command output as NDJSON, use a WebSocket for a Linux PTY,
+or use MCP Streamable HTTP for tool calls. Agents run standard commands
+such as `rg`, `grep` and `find` through the command executor. See the
+[protocol and SDK guide](agent-api.md).
+
+Large transfers use HTTP. A gateway can pass its inbound request body
+to an SDK and stream a download to its response writer. The gateway
+needs no staging file. At the destination Runbox writes an upload to a
+temporary name, sets permissions and renames the complete file. File
+handlers use Go's `os.Root` to constrain path operations to a workspace
+even while background processes change files.
 
 ## Filesystem layout
 
@@ -116,30 +140,31 @@ keeps it satisfying `sandbox.Backend`. The SDK does not depend on the server.
 
 ## Concurrency
 
-Two independent mechanisms:
+Foreground commands, patches, text operations, uploads and removals acquire
+a per-identity lock. `OpenPath` and `List` can run while a command executes.
+Jobs and terminals release the lock after setup and keep the UID assigned
+until the process ends. Callers coordinate simultaneous file changes.
+The sweeper skips locked or active workspaces. Explicit deletion returns
+`409 busy` while the identity has active jobs or terminals.
 
-1. **Per-identity mutex.** Serializes all calls for one identity (`SaveFile`,
-   `Exec`, `DeleteWorkspace`). This prevents concurrent `chown`, upload and
-   workspace deletion races.
-2. **Global semaphore.** At most `RUNBOX_MAX_CONCURRENCY` commands at once.
-   Acquisition is non-blocking; when full, the request returns `409 busy`
-   immediately. A bounded queue was rejected on purpose: queued requests hide
-   overload and consume file descriptors.
+All commands, jobs, patches and terminals share the
+`RUNBOX_MAX_CONCURRENCY` slots. An attempt to acquire a slot while all
+are occupied returns `409 busy`. A job keeps running across disconnects.
+Each log retains up to 1 MiB in a byte ring, subject to the configured
+stdout limit. The registry expires completed jobs after 30 minutes and
+evicts old completions under pressure. State lives in memory. Shutdown
+cancels running jobs and terminals.
 
-Reads (`OpenPath`, `List`) do not take the lock and can run while a
-command is executing.
+## Synchronous execution lifecycle
 
-The janitor uses `TryLock`; a workspace with an execution in flight is skipped.
-
-## Execution lifecycle
-
-1. Validate identity and command, decode every input ID and confirm ownership.
+1. Validate the caller and command. Multipart attachments stream into the
+   workspace before the command runs.
 2. Acquire the identity lock and a concurrency slot.
 3. Create or repair the workspace and its XDG/home directories.
 4. Measure the workspace; refuse when above `RUNBOX_QUOTA_BYTES`.
 5. If privileges allow, check the owner of the workspace, `files/` and `out/`;
    a mismatch triggers a one-off recursive chown to the identity's UID.
-6. Clamp the timeout and start `/bin/sh -c <command>` with:
+6. Snapshot recent output metadata, clamp the timeout and start `/bin/sh -c <command>` with:
    - `Dir` = workspace;
    - a minimal environment built from scratch (`HOME`, `PATH`, `TMPDIR`,
      `XDG_*`, pip/npm prefixes, `LANG`);
@@ -163,24 +188,23 @@ All paths go through `sandbox.NormalizeRel`:
 - absolute paths, drive letters, control characters, empty segments and `..`
   are rejected.
 
-`internal/runner.secureJoin` then:
-
-1. joins lexically and checks containment;
-2. resolves symlinks for both the root and the target;
-3. checks containment again.
-
-That second check is the important one: a command can create
-`out/link -> /etc/shadow`, and the runner runs as root. Reading through the
-link would leak a file the identity cannot read by itself.
+`internal/workspace.resolvedPath` resolves symlinks and returns a
+workspace-relative name for existing download targets. File operations
+use `os.Root` to keep the final lookup within the workspace even if a
+process changes a symlink. Downloads check that the opened file is the
+same regular file inspected before opening.
 
 ## Output collection
 
-- Recursively walks `out/`.
+- Before execution, record the file identity, modification time and size of
+  recent regular files in `out/`. Walk the directory again after execution
+  and skip unchanged entries before applying output limits. A rewrite that
+  preserves all three metadata values is indistinguishable from an unchanged file.
 - Skips directories, symlinks, zero-byte files and files older than
   `startedAt - 1s` (filesystem timestamp granularity).
 - Returns workspace-relative paths with `/` separators.
-- Stops collecting after `RUNBOX_MAX_OUTPUT_FILES` or when the cumulative size
-  would exceed `RUNBOX_MAX_OUTPUT_BYTES`.
+- Stops at `RUNBOX_MAX_OUTPUT_FILES` and skips files that would push the
+  total above `RUNBOX_MAX_OUTPUT_BYTES`.
 
 Ordering is deterministic (sorted by name).
 
@@ -189,8 +213,8 @@ Ordering is deterministic (sorted by name).
 A background sweep runs every `RUNBOX_SWEEP_INTERVAL`. For each workspace it:
 
 - computes the newest modification time in the tree;
-- if older than `RUNBOX_RETENTION` and no execution holds the identity lock,
-  removes the workspace directory.
+- if older than `RUNBOX_RETENTION` with no identity lock, active job or terminal,
+  removes the workspace directory and releases its UID after process cleanup.
 
 The next call recreates the workspace and its conventional directories.
 
@@ -198,7 +222,7 @@ The next call recreates the workspace and its conventional directories.
 
 | Failure | Behavior |
 |---|---|
-| Runner restarts | Workspaces and UID mappings are on disk and survive. If a mapping is lost or the UID range changes, the next command recursively `chown`s the workspace to the new UID. |
+| Runner restarts | Workspaces and UID mappings survive on disk. Startup fails if a stored UID lies outside the configured range. |
 | Command killed by signal | `exit_code` is `-1` on Unix; stdout/stderr are still returned. |
 | Output pipe held by a grandchild | After a kill, the runner waits at most 5 seconds, then returns instead of leaking the request goroutine. |
 | Disk full | Upload/exec returns an internal error; the workspace remains. |
@@ -212,9 +236,12 @@ one of:
 - a shared volume with a single writer per identity (not provided);
 - accepting that an identity may land on a fresh workspace.
 
-## Extension points
+## Testing changes
 
-- Swap the executor by implementing `sandbox.Backend`.
-- Add authentication (JWT, mTLS) in `internal/server` before the identity
-  middleware.
-- Add a metrics endpoint without changing the runner.
+Package tests live beside their implementations. Run `go test -race ./...`
+to exercise them. Build the minimal image with
+`docker build -f deploy/Dockerfile.minimal -t runbox:ci .`, then run
+`make test-integration` to check UID isolation, persistence, configured
+archive limits and graceful shutdown with a real Linux process.
+Use `make test-sdk-integration` for the Python and Node end-to-end checks
+after installing the [test dependencies](../CONTRIBUTING.md).

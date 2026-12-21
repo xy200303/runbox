@@ -1,0 +1,65 @@
+---
+import Base from './Base.astro'
+import Icon from '../components/Icon.astro'
+import { guides } from '../site'
+import '../styles/doc.css'
+
+interface Props {
+  frontmatter: { title: string; description: string }
+  headings: { slug: string; depth: number; text: string }[]
+}
+const { frontmatter, headings } = Astro.props
+const toc = headings.filter(h => h.depth === 2 || h.depth === 3)
+const index = guides.findIndex(g => g.href === Astro.url.pathname.replace(/\.html$|\/$/g, ''))
+const adjacent = [guides[index-1], guides[index+1]]
+---
+<Base title={frontmatter.title} description={frontmatter.description}>
+  <div class="container reader">
+    <aside class="doc-nav">
+      <div class="doc-label">使用指南</div>
+      <nav aria-label="文档导航">
+        {guides.map((item,i) => <a href={item.href} aria-current={index===i ? 'page' : undefined}><Icon name={item.icon} size={18}/>{item.title}</a>)}
+      </nav>
+    </aside>
+    <div class="reading">
+      <details class="mini-toc">
+        <summary>本文目录 <Icon name="down" size={16}/></summary>
+        {toc.map(h => <a href={'#'+h.slug}>{h.text}</a>)}
+      </details>
+      <article class="prose"><slot /></article>
+      <nav class="adjacent" aria-label="相邻页面">
+        {adjacent.map((item,i) => item && <a href={item.href} class={i ? 'forward' : 'back'}>
+          <small>{i ? '下一篇' : '上一篇'}</small>
+          <span>{item.title}<Icon name="arrow" size={16}/></span>
+        </a>)}
+      </nav>
+    </div>
+    <aside class="outline">
+      <div class="doc-label">本文目录</div>
+      <nav aria-label="本文目录">
+        {toc.map(h => <a class:list={[{sub:h.depth===3}]} href={'#'+h.slug}>{h.text}</a>)}
+      </nav>
+    </aside>
+  </div>
+  <script>
+    const links = [...document.querySelectorAll<HTMLAnchorElement>('.outline a')]
+    const headings = links.map(a=> document.getElementById(decodeURIComponent(a.hash.slice(1))))
+    const mark = () => {
+      let active = 0
+      headings.forEach((heading, i) => {
+        if (heading && heading.getBoundingClientRect().top < 130) active = i
+      })
+      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) active = links.length - 1
+      links.forEach((a, i) => a.classList.toggle('active', i === active))
+    }
+    mark()
+    window.addEventListener('scroll',mark,{passive:true})
+    const details = document.querySelector<HTMLDetailsElement>('.mini-toc')!
+    details.addEventListener('click', e => { if ((e.target as Element).closest('a')) details.open = false })
+    const sidebar = document.querySelector<HTMLElement>('.doc-nav')!
+    const current = sidebar.querySelector<HTMLElement>('[aria-current]')
+    if (current && sidebar.scrollWidth > sidebar.clientWidth) {
+      sidebar.scrollLeft = current.getBoundingClientRect().left - sidebar.getBoundingClientRect().left - 30
+    }
+  </script>
+</Base>

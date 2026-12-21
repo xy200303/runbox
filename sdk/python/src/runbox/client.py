@@ -1,18 +1,19 @@
-"""Stdlib-only client for the Runbox HTTP API."""
+"""Pooled client for the Runbox HTTP API."""
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
 import secrets
 import shutil
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
+from contextlib import asynccontextmanager, contextmanager
+
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, Union
+
+import urllib3
 
 from .errors import RunboxError
 from .identity import Identity
@@ -83,11 +84,16 @@ class Client:
         self.api_key = api_key
         self.identity = identity
         self.timeout = timeout
-        parts = urllib.parse.urlsplit(self.base_url)
-        self._scheme = parts.scheme
-        self._host = parts.hostname or ""
-        self._port = parts.port
-        self._prefix = parts.path.rstrip("/")
+        self._pool = urllib3.PoolManager(maxsize=10, retries=False)
+
+    def close(self) -> None:
+        self._pool.clear()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self.close()
 
     def _resolve_identity(self, identity: Optional[Identity]) -> Optional[Identity]:
         return identity or self.identity
@@ -107,16 +113,18 @@ class Client:
             headers.update(extra)
         return headers
 
-    def _url(self, path: str, query: Optional[Dict[str, str]] = None) -> str:
-        url = self.base_url + path
-        if query:
-            url += "?" + urllib.parse.urlencode(query, doseq=True)
-        return url
-
-    def _connection(self) -> http.client.HTTPConnection:
-        if self._scheme == "https":
-            return http.client.HTTPSConnection(self._host, self._port, timeout=self.timeout)
-        return http.client.HTTPConnection(self._host, self._port, timeout=self.timeout)
+    def _request(self, method, path, *, headers, body=None, timeout=None, stream=False):
+        response = self._pool.request(
+            method, self.base_url + path, headers=headers, body=body,
+            timeout=timeout or self.timeout, redirect=False, retries=False,
+            preload_content=not stream,
+        )
+        if not 200 <= response.status < 300:
+            try:
+                raise _error(response.status, response.data)
+            finally:
+                response.close()
+        return response
 
     def _json(
         self,
@@ -128,37 +136,13 @@ class Client:
     ) -> Any:
         body = json.dumps(payload).encode() if payload is not None else None
         extra = {"Content-Type": "application/json"} if body is not None else None
-        request = urllib.request.Request(
-            self._url(path),
-            data=body,
-            method=method,
-            headers=self._headers(identity, extra),
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
-                data = response.read()
-        except urllib.error.HTTPError as error:
-            raise _error(error.code, error.read()) from None
-        if not data:
-            return None
-        return json.loads(data)
+        response = self._request(method, path, headers=self._headers(identity, extra),
+                                 body=body, timeout=timeout)
+        return json.loads(response.data) if response.data else None
 
-    def _text(
-        self,
-        method: str,
-        path: str,
-        identity: Optional[Identity] = None,
-    ) -> str:
-        request = urllib.request.Request(
-            self._url(path),
-            method=method,
-            headers=self._headers(identity),
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                return response.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as error:
-            raise _error(error.code, error.read()) from None
+    def _text(self, method: str, path: str, identity: Optional[Identity] = None) -> str:
+        response = self._request(method, path, headers=self._headers(identity))
+        return response.data.decode("utf-8", "replace")
 
     def health(self) -> Dict[str, Any]:
         return self._json("GET", "/health")
@@ -189,7 +173,7 @@ class Client:
                 last = error
                 if error.status != 503:
                     raise
-            except OSError as error:  # connection refused while the runner boots
+            except (OSError, urllib3.exceptions.HTTPError) as error:  # connection refused while the runner boots
                 last = error
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"runner did not become ready in {timeout}s") from last
@@ -254,6 +238,91 @@ class Client:
         data = self._json("GET", self._url_path("/v1/list", query), identity=identity)
         return list(data.get("entries", []))
 
+    def read_text(self, path: str, *, start_line=None, end_line=None, offset=None,
+                  max_bytes=None, identity=None) -> Dict[str, Any]:
+        params = dict(path=path, start_line=start_line, end_line=end_line, offset=offset,
+                      max_bytes=max_bytes)
+        url = self._url_path("/v1/text", {k: v for k, v in params.items() if v is not None})
+        return self._json("GET", url, identity=identity)
+
+    def write_text(self, path: str, content: str, identity=None) -> None:
+        self._request("PUT", self._url_path("/v1/text", {"path": path}),
+                      body=content.encode("utf-8"),
+                      headers=self._headers(identity, {"Content-Type": "text/plain; charset=utf-8"}))
+
+    def edit_text(self, path: str, edits: List[Dict[str, Any]], identity=None) -> None:
+        self._json("PATCH", self._url_path("/v1/text", {"path": path}), {"edits": edits}, identity)
+
+    def apply_patch(self, diff: str, *, check=False, identity=None) -> Dict[str, Any]:
+        return self._json("POST", "/v1/patch", {"diff": diff, "check": check}, identity)
+
+    def start_job(self, command: str, timeout=0, identity=None) -> Dict[str, Any]:
+        return self._json("POST", "/v1/jobs", {"command": command, "timeout_seconds": timeout}, identity)
+
+    def jobs(self, identity=None) -> List[Dict[str, Any]]:
+        return self._json("GET", "/v1/jobs", identity=identity)["jobs"]
+
+    def job(self, job_id: str, identity=None) -> Dict[str, Any]:
+        return self._json("GET", "/v1/jobs/" + urllib.parse.quote(job_id, safe=""), identity=identity)
+
+    def stop_job(self, job_id: str, identity=None) -> Dict[str, Any]:
+        return self._json("DELETE", "/v1/jobs/" + urllib.parse.quote(job_id, safe=""), identity=identity)
+
+    def job_output(self, job_id: str, offset=0, limit=0, wait_ms=0, identity=None) -> Dict[str, Any]:
+        path = "/v1/jobs/" + urllib.parse.quote(job_id, safe="") + "/output"
+        query = {"offset": offset, "limit": limit, "wait_ms": wait_ms}
+        return self._json("GET", self._url_path(path, query), identity=identity)
+
+    def exec_stream(self, command: str, timeout=0, identity=None) -> Iterator[Dict[str, Any]]:
+        headers = self._headers(identity, {"Accept": "application/x-ndjson", "Content-Type": "application/json"})
+        body = json.dumps({"command": command, "timeout_seconds": timeout}).encode()
+        with self._request("POST", "/v1/exec/stream", headers=headers, body=body,
+                           timeout=max(self.timeout, timeout + 30), stream=True) as response:
+            pending = bytearray()
+            for chunk in response.stream(65536):
+                pending.extend(chunk)
+                while b"\n" in pending:
+                    line, _, pending = pending.partition(b"\n")
+                    event = json.loads(line)
+                    yield event
+                    if event["type"] in ("error", "exit"):
+                        return
+            raise EOFError("command stream closed without an exit or error event")
+
+    @contextmanager
+    def terminal(self, command="", *, rows=30, cols=100, timeout=0, identity=None):
+        """Open a PTY and yield a JSON event connection after the ready message."""
+        from websockets.sync.client import connect
+
+        url = "ws" + self.base_url[4:] + "/v1/terminal"
+        with connect(url, additional_headers=self._headers(identity)) as socket:
+            terminal = Terminal(socket)
+            terminal.send("start", command=command, rows=rows, cols=cols, timeout_seconds=timeout)
+            event = terminal.receive(timeout=self.timeout)
+            if event["type"] != "ready":
+                detail = event.get("error", {})
+                raise RunboxError(0, detail.get("code", "terminal"), detail.get("message", "not ready"))
+            yield terminal
+
+    @asynccontextmanager
+    async def mcp(self, identity=None):
+        """Yield an initialized official MCP client session. Install runbox-sdk[mcp]."""
+        from importlib.metadata import version
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+
+        if int(version("mcp").split(".")[0]) >= 2:
+            from httpx2 import AsyncClient
+        else:
+            from httpx import AsyncClient
+        headers = self._headers(identity)
+        headers.pop("Accept")
+        async with AsyncClient(headers=headers, timeout=self.timeout, follow_redirects=False) as http:
+            async with streamable_http_client(self.base_url + "/mcp", http_client=http) as streams:
+                async with ClientSession(streams[0], streams[1]) as session:
+                    await session.initialize()
+                    yield session
+
     def delete_workspace(self, identity: Optional[Identity] = None) -> None:
         self._json("DELETE", "/v1/workspace", identity=identity)
 
@@ -262,7 +331,7 @@ class Client:
         path: str,
         identity: Optional[Identity] = None,
         range_header: Optional[str] = None,
-    ) -> http.client.HTTPResponse:
+    ) -> urllib3.HTTPResponse:
         """Open a workspace file as a readable stream.
 
         The caller owns the response and must close it. Useful to hand the body
@@ -276,7 +345,7 @@ class Client:
         self,
         paths: Iterable[str],
         identity: Optional[Identity] = None,
-    ) -> http.client.HTTPResponse:
+    ) -> urllib3.HTTPResponse:
         """Open a tar archive of several paths as a readable stream."""
         query = [("path", path) for path in paths]
         if not query:
@@ -367,16 +436,8 @@ class Client:
         path: str,
         identity: Optional[Identity],
         extra: Optional[Dict[str, str]] = None,
-    ) -> http.client.HTTPResponse:
-        request = urllib.request.Request(
-            self.base_url + path,
-            headers=self._headers(identity, extra),
-            method="GET",
-        )
-        try:
-            return urllib.request.urlopen(request, timeout=self.timeout)
-        except urllib.error.HTTPError as error:
-            raise _error(error.code, error.read()) from None
+    ) -> urllib3.HTTPResponse:
+        return self._request("GET", path, headers=self._headers(identity, extra), stream=True)
 
     def _download(
         self,
@@ -415,37 +476,11 @@ class Client:
         chunks = list(self._iter_parts(boundary, fields, files))
         known = all(file.size is not None for file in files)
 
-        connection = self._connection()
-        try:
-            if known:
-                length = sum(_chunk_size(chunk) for chunk in chunks)
-                connection.putrequest("POST", self._prefix + path)
-                for key, value in headers.items():
-                    connection.putheader(key, value)
-                connection.putheader("Content-Length", str(length))
-                connection.endheaders()
-                for chunk in chunks:
-                    if isinstance(chunk, (bytes, bytearray)):
-                        connection.send(chunk)
-                    else:
-                        _send_stream(connection, chunk)
-            else:
-                # Unknown length: http.client switches to chunked framing when
-                # the body is an iterable and no Content-Length is given.
-                connection.request(
-                    "POST",
-                    self._prefix + path,
-                    body=self._flatten(chunks),
-                    headers=headers,
-                )
-            response = connection.getresponse()
-            body = response.read()
-        finally:
-            connection.close()
-
-        if response.status < 200 or response.status >= 300:
-            raise _error(response.status, body)
-        return json.loads(body) if body else None
+        if known:
+            headers["Content-Length"] = str(sum(_chunk_size(chunk) for chunk in chunks))
+        response = self._request("POST", path, headers=headers,
+                                 body=self._flatten(chunks), timeout=timeout)
+        return json.loads(response.data) if response.data else None
 
     def _iter_parts(
         self,
@@ -482,6 +517,17 @@ class Client:
                 yield from chunk
 
 
+class Terminal:
+    def __init__(self, socket):
+        self._socket = socket
+
+    def send(self, kind: str, **fields) -> None:
+        self._socket.send(json.dumps({"type": kind, **fields}))
+
+    def receive(self, timeout=None) -> Dict[str, Any]:
+        return json.loads(self._socket.recv(timeout=timeout))
+
+
 class _PartBody:
     """A lazily read file body with a known number of bytes, when available."""
 
@@ -513,11 +559,6 @@ def _chunk_size(chunk: Any) -> int:
     if isinstance(chunk, (bytes, bytearray)):
         return len(chunk)
     return int(chunk.size or 0)
-
-
-def _send_stream(connection: http.client.HTTPConnection, body: _PartBody) -> None:
-    for chunk in body:
-        connection.send(chunk)
 
 
 def _remaining_size(stream: FileLike) -> Optional[int]:

@@ -1,8 +1,8 @@
 # Runbox Go SDK
 
 Go client for [Runbox](https://runbox.xyun.dev), the lightweight sandbox for
-agent commands and files. The module is standard-library only: one HTTP client,
-no generated code, no dependencies.
+agent commands and files. Reuse the HTTP client across requests. Terminal
+sessions use coder/websocket. MCP sessions use the official Go SDK.
 
 ```bash
 go get github.com/xy200303/runbox/sdk/go
@@ -82,6 +82,47 @@ The runner writes attachments to `files/<name>` inside the caller's workspace,
 so the command refers to them by that relative path. `Result` carries
 `ExitCode`, `Stdout`, `Files` and `DurationMS`; the raw response is in
 `docs/api.md` if you need the untruncated stream.
+
+## Agent operations
+
+Use a client bound to one identity. Build from this checkout for these
+methods. The example fits inside the quick start's `main` function.
+
+```go
+ctx := context.Background()
+if err := client.WriteText(ctx, "hello.py", "print(42)\n"); err != nil {
+    panic(err)
+}
+job, err := client.StartJob(ctx, sandbox.Command{Command: "python3 hello.py"})
+if err != nil {
+    panic(err)
+}
+for offset := int64(0); ; {
+    page, err := client.JobOutput(ctx, job.ID, offset, 0, 10000)
+    if err != nil {
+        panic(err)
+    }
+    fmt.Print(page.Output)
+    if page.Done {
+        break
+    }
+    offset = page.NextOffset
+}
+session, err := client.ConnectMCP(ctx)
+if err != nil {
+    panic(err)
+}
+defer session.Close()
+tools, err := session.ListTools(ctx, nil)
+if err != nil {
+    panic(err)
+}
+fmt.Println(len(tools.Tools))
+```
+
+Use `client.Run` for standard commands such as `rg -n -- print hello.py`.
+See [protocols and methods](../../docs/agent-api.md) and the
+[Go streaming and terminal examples](../../internal/server/operations_test.go).
 
 ## Files
 

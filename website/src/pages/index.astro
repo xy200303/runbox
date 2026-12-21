@@ -1,0 +1,98 @@
+---
+import Base from '../layouts/Base.astro'
+import Icon from '../components/Icon.astro'
+import CodeTabs from '../components/CodeTabs.astro'
+import Throughput from '../components/Throughput.astro'
+import { repo } from '../site'
+import '../styles/home.css'
+
+const features = [
+  ['box', '单容器部署', '一个 Go 服务和一个数据卷就能运行，身份映射保存在内置的 SQLite 中。', '/guide/deploy'],
+  ['shield', '按身份隔离', '每个身份拥有独立的 Linux UID 和私有目录，同名文件互不覆盖。', '/guide/identity'],
+  ['folder', '持久化工作区', '文件和用户安装的依赖跨调用保留。切回同一身份，就能接着上次的工作。', '/guide/api'],
+]
+const images = [
+  ['minimal', '代码与文本', 'Python、Node.js、Git、ripgrep、diff 和 PDF 文本提取。'],
+  ['toolbox', '开发与测试', '增加本地编译工具、TypeScript、pytest、Black 和 Prettier。'],
+  ['full', '文档与计算', '增加中文 LaTeX、LibreOffice、Pandoc 和 Python 科学计算库。'],
+]
+const faqs = [
+  ['一个用户需要一个容器吗？', '一个 Runbox 容器可以承载多个身份。网关为每次请求指定身份，Runbox 为它找到相应的 Linux UID 和工作区。'],
+  ['怎样取回中间文件和最终产物？', '可以用 GET /v1/path?path=out/report.pdf 直接按相对路径下载文件。要下载整个目录，用 GET /v1/archive?path=out 获取 tar 归档。'],
+  ['可以自己安装依赖吗？', '可以使用 pip 和 npm 在各自工作区安装依赖。命令以普通用户身份运行，系统级软件包请在镜像构建时用 apt 安装。'],
+  ['可以运行互不信任的租户提交的代码吗？', '所有身份共享容器内核、网络和部分临时目录。建议在内部或半可信环境中使用。面对互相敌对的租户，按信任域分开部署，配合 gVisor 或微虚拟机。'],
+  ['和 dify-sandbox 有什么区别？', '两者都可以在容器内切换运行身份。Runbox 为独立应用提供稳定的 UID 映射和持久工作区，调用方能用文件路径取回结果或批量下载目录。'],
+  ['如何备份工作区？', '备份 workspaces/ 和 state/。建议停止容器后再复制整个数据卷。在线备份 SQLite 时使用 SQLite 备份接口，确保写入日志中的数据也被保存。'],
+]
+---
+<Base>
+  <section class="hero">
+    <div class="container hero-row">
+      <div class="hero-text">
+        <a class="release" href={repo + '/releases'}><span></span>开源项目 <i></i> MIT 许可 <Icon name="next" size={14}/></a>
+        <h1 lang="en">Run in a box.</h1>
+        <p class="subtitle">为 AI Agent 打造的轻量执行沙箱</p>
+        <p class="summary">在一台服务器上，为每个 Agent 提供独立的 Linux 工作区。<wbr />执行代码、编辑文件、安装依赖，随时按路径取回结果。</p>
+        <div class="hero-actions">
+          <a class="button solid" href="/guide/quickstart">快速开始 <Icon name="arrow" size={19}/></a>
+          <a class="button" href={repo}><Icon name="github" size={19}/> 查看源码</a>
+        </div>
+        <div class="pull" data-copy><span>$</span><code>docker pull xy200303/runbox:latest</code></div>
+      </div>
+      <div class="machine"><img src="/assets/sandbox.svg" alt="Runbox 沙箱示意图，一个执行环境连接多个独立工作区" width="640" height="530" fetchpriority="high" /></div>
+    </div>
+  </section>
+
+  <section class="highlights" aria-label="部署特点">
+    <div class="container">
+      {features.map(([icon, title, body, href]) => (
+        <a href={href}>
+          <span><Icon name={icon} size={26}/></span>
+          <div><h2>{title}</h2><p>{body}</p></div>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <section class="container intro" id="examples">
+    <div>
+      <h2>运行第一条命令</h2>
+      <p>启动容器后，用你熟悉的语言调用 Runbox。为请求绑定身份，后续的命令和文件操作都会回到同一个工作区。</p>
+      <p>任务耗时较长时，可以流式接收输出，也可以提交到后台，稍后取回日志。需要交互时，用 WebSocket 打开终端。</p>
+      <a class="text-link" href="/guide/agent">查看 Agent 接入指南 <Icon name="arrow" size={18}/></a>
+    </div>
+    <CodeTabs />
+  </section>
+
+  <section class="variants">
+    <div class="container">
+      <h2>按工作内容选择镜像</h2>
+      <p>下面的工具清单对应当前源码。每个版本都可以在仓库根目录单独构建。</p>
+      <div class="image-lines">
+        {images.map(([name, role, body]) => <div class="image-line">
+          <b>{name}</b><strong>{role}</strong><p>{body}</p>
+          <div data-copy><code>make docker-{name}</code></div>
+        </div>)}
+      </div>
+      <a href="/guide/deploy" class="text-link">配置镜像与资源限制 <Icon name="arrow" size={18}/></a>
+    </div>
+  </section>
+
+  <section class="container intro performance">
+    <div>
+      <h2>单机性能与隔离边界</h2>
+      <p>在 2 CPU、2 GiB 的 Linux 容器中，读取 4 KiB 文本的中位耗时为 0.58 ms，执行短命令为 3.99 ms。</p>
+      <p>8 个独立身份使用 8 个执行槽位时，640 次请求全部成功。报告同时记录了 29 项安全与恢复检查，以及工作区规模对执行速度的影响。</p>
+      <a class="text-link" href="/validation">阅读性能与安全测试报告 <Icon name="arrow" size={18}/></a>
+    </div>
+    <Throughput />
+  </section>
+  <section class="container questions">
+    <h2>常见问题</h2>
+    <div>
+      {faqs.map(([question, answer]) => (
+        <details><summary>{question}<Icon name="down" size={18}/></summary><p>{answer}</p></details>
+      ))}
+    </div>
+  </section>
+</Base>

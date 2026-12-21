@@ -2,7 +2,7 @@ services:
   runbox:
     build:
       context: .
-      target: full
+      dockerfile: deploy/Dockerfile.full
       args:
         VERSION: ${VERSION:-dev}
         # Build-time mirrors (runtime commands already default to the

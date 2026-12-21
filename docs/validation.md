@@ -1,4 +1,4 @@
-# Validation
+# Historical validation
 
 Runbox isolates with the kernel, not with string matching: the runner switches
 to the identity's UID before `fork/exec` and resolves every path inside that
@@ -6,9 +6,10 @@ identity's workspace. How a command is spelled, encoded or nested does not
 change that. This page records the numbers behind the claim, and the boundaries
 that remain.
 
-The same results, with charts, are published at
-[runbox.xyun.dev/validation](https://runbox.xyun.dev/validation). Raw harnesses
-live in [`validation/`](../validation/).
+This page preserves the earlier test environment and results. See the
+[performance and security report](https://runbox.xyun.dev/validation) for the
+2026-12-21 measurements and [reproduction steps](benchmarks/README.md).
+The historical test scripts live in [`validation/`](../validation/).
 
 ## Environment
 

@@ -1,0 +1,49 @@
+ARG GO_VERSION=1.26.10
+ARG DEBIAN_VERSION=bookworm-slim
+
+FROM golang:${GO_VERSION}-alpine AS build
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY sdk/go/ sdk/go/
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd
+
+FROM debian:${DEBIAN_VERSION} AS minimal
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    RUNBOX_ROOT=/workspace RUNBOX_ADDR=:8099
+ARG APT_MIRROR
+ARG PIP_MIRROR
+ARG NPM_MIRROR
+RUN --mount=type=bind,source=deploy/install/minimal.sh,target=/install.sh sh /install.sh
+
+FROM minimal AS toolbox
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN --mount=type=bind,source=deploy/install/toolbox.sh,target=/install.sh sh /install.sh
+
+FROM toolbox AS full
+ARG PIP_INDEX=https://pypi.org/simple
+ENV PIP_INDEX_URL=${PIP_INDEX} NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-core \
+      fonts-noto-cjk fonts-liberation pandoc \
+      latexmk texlive-xetex texlive-lang-chinese texlive-latex-extra lmodern \
+ && rm -rf /var/lib/apt/lists/*
+RUN pip3 install --no-cache-dir --break-system-packages --timeout 120 --retries 5 \
+      openpyxl xlsxwriter pandas numpy matplotlib scipy sympy python-docx python-pptx pypdf pdfplumber \
+      pillow python-dateutil tabulate markdown beautifulsoup4 lxml \
+ && npm install -g --silent --fetch-retries=5 xlsx csv-parse dayjs \
+ && npm cache clean --force
+
+WORKDIR /workspace
+EXPOSE 8099
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8099/ready || exit 1
+COPY --from=build /out/runboxd /usr/local/bin/runboxd
+ENTRYPOINT ["/usr/local/bin/tini", "--", "/usr/local/bin/runboxd"]

@@ -2,6 +2,10 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { Terminal, query } from './operations.js'
+import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRange } from './operations.js'
+export { Terminal } from './operations.js'
+export type * from './operations.js'
 
 const SCOPED = /^[A-Za-z0-9._-]{1,128}$/
 const TOKEN = /^[\x21-\x7E]{1,256}$/
@@ -214,6 +218,93 @@ export class Client {
       duplex: 'half',
     } as StreamInit)
     return this.parse<ExecResult>(response)
+  }
+
+  readText(path: string, range: TextRange = {}, identity?: Identity): Promise<TextPage> {
+    return this.json('GET', '/v1/text?' + query({ ...range, path }), undefined, identity)
+  }
+
+  async writeText(path: string, content: string, identity?: Identity): Promise<void> {
+    const response = await this.fetchImpl(this.url('/v1/text?' + query({ path })), {
+      method: 'PUT', headers: this.headers(identity, { 'Content-Type': 'text/plain; charset=utf-8' }),
+      body: content,
+    })
+    await this.parse(response)
+  }
+
+  async editText(path: string, edits: Edit[], identity?: Identity): Promise<void> {
+    await this.json('PATCH', '/v1/text?' + query({ path }), { edits }, identity)
+  }
+
+  applyPatch(diff: string, check = false, identity?: Identity): Promise<{ applied: boolean }> {
+    return this.json('POST', '/v1/patch', { diff, check }, identity)
+  }
+
+  startJob(command: string, options: Omit<ExecOptions, 'files'> = {}): Promise<Job> {
+    return this.json('POST', '/v1/jobs', { command, timeout_seconds: options.timeoutSeconds }, options.identity)
+  }
+
+  async jobs(identity?: Identity): Promise<Job[]> {
+    return (await this.json<{ jobs: Job[] }>('GET', '/v1/jobs', undefined, identity)).jobs
+  }
+
+  job(id: string, identity?: Identity): Promise<Job> {
+    return this.json('GET', '/v1/jobs/' + encodeURIComponent(id), undefined, identity)
+  }
+
+  stopJob(id: string, identity?: Identity): Promise<Job> {
+    return this.json('DELETE', '/v1/jobs/' + encodeURIComponent(id), undefined, identity)
+  }
+
+  jobOutput(id: string, options: { offset?: number; limit?: number; wait_ms?: number } = {}, identity?: Identity): Promise<JobOutput> {
+    return this.json('GET', '/v1/jobs/' + encodeURIComponent(id) + '/output?' + query(options), undefined, identity)
+  }
+
+  async *execStream(command: string, options: Omit<ExecOptions, 'files'> & { signal?: AbortSignal } = {}): AsyncGenerator<RunEvent> {
+    const response = await this.fetchImpl(this.url('/v1/exec/stream'), {
+      method: 'POST', signal: options.signal,
+      headers: this.headers(options.identity, { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ command, timeout_seconds: options.timeoutSeconds }),
+    })
+    if (!response.ok) throw await toError(response)
+    if (!response.body) throw new Error('Missing command stream')
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let pending = ''
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) throw new Error('Stream ended without an exit or error event')
+        pending += decoder.decode(value, { stream: true })
+        let pos: number
+        while ((pos = pending.indexOf('\n')) !== -1) {
+          const event = JSON.parse(pending.slice(0, pos)) as RunEvent
+          pending = pending.slice(pos + 1)
+          yield event
+          if (event.type === 'exit' || event.type === 'error') return
+        }
+      }
+    } finally {
+      await reader.cancel()
+      reader.releaseLock()
+    }
+  }
+
+  openTerminal(options: TerminalOptions = {}, identity?: Identity): Promise<Terminal> {
+    return Terminal.open(this.url('/v1/terminal'), this.headers(identity), options)
+  }
+
+  async connectMCP(identity?: Identity) {
+    const { Client: MCPClient } = await import('@modelcontextprotocol/sdk/client/index.js')
+    const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
+    const headers = this.headers(identity)
+    headers.delete('Accept')
+    const transport = new StreamableHTTPClientTransport(new URL(this.url('/mcp')), {
+      requestInit: { headers, redirect: 'error' }, fetch: this.fetchImpl,
+    })
+    const client = new MCPClient({ name: 'runbox-node', version: '0.2.5' })
+    await client.connect(transport)
+    return client
   }
 
   async upload(name: string, data: Uint8Array | string): Promise<UploadedFile> {

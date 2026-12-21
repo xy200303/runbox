@@ -5,9 +5,7 @@
 coverage.out
 dist/
 node_modules/
-website/.vitepress/dist/
-website/.vitepress/cache/
-website/.vitepress/.temp/
+website/.astro/
 *.egg-info/
 .venv/
 .pytest_cache/
@@ -15,3 +13,5 @@ __pycache__/
 *.pyc
 
 build/
+/output/pdf/runbox_benchmark_report.pdf
+/output/pdf/runbox_benchmark_sources.zip
