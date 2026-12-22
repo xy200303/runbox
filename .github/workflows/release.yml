@@ -1,14 +1,18 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vX.Y.Z tag at the selected commit (optional when running on a tag)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -19,15 +23,28 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: python validation/verify_release.py --tag "$GITHUB_REF_NAME"
+      - name: check version and confirm the remote tag matches the selected commit
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          python validation/verify_release.py --tag "$TAG"
+          git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
+          if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$GITHUB_SHA" ]]; then
+            echo "::error::Dispatch the workflow on the commit tagged $TAG."
+            exit 1
+          fi
 
   verify:
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      full: true
 
   images:
     needs: verify
     uses: ./.github/workflows/docker.yml
+    with:
+      release_tag: ${{ inputs.tag || github.ref_name }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -44,6 +61,8 @@ jobs:
 
   github-release:
     needs: sdks
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -54,8 +73,6 @@ jobs:
       # notes, so a tag without a changelog entry still produces a release.
       - name: extract release notes
         id: notes
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
           notes="${RUNNER_TEMP}/release-notes.md"
@@ -86,8 +103,8 @@ jobs:
           NOTES: ${{ steps.notes.outputs.file }}
         run: |
           reports=(website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip)
+          notes=(--generate-notes)
           if [ -n "$NOTES" ] && [ -s "$NOTES" ]; then
-            gh release create "$GITHUB_REF_NAME" "${reports[@]}" --title "$GITHUB_REF_NAME" --notes-file "$NOTES"
-          else
-            gh release create "$GITHUB_REF_NAME" "${reports[@]}" --generate-notes
+            notes=(--notes-file "$NOTES")
           fi
+          gh release create "$TAG" "${reports[@]}" --verify-tag --title "$TAG" "${notes[@]}"

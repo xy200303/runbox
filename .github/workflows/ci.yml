@@ -1,10 +1,17 @@
 name: ci
 
 on:
-  push:
-    branches: ['**']
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Include kernel, container, cluster, console and toolchain tests
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -43,6 +50,7 @@ jobs:
           python -m pip install --upgrade build
           python -m build
       - uses: actions/upload-artifact@v7
+        if: inputs.full
         with:
           name: runbox-python
           path: sdk/python/dist/*
@@ -77,11 +85,13 @@ jobs:
       - run: npm ci
       - run: npm run build
       - uses: actions/upload-artifact@v7
+        if: inputs.full
         with:
           name: runbox-website
           path: website/dist/public
 
   kernel:
+    if: inputs.full
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -107,6 +117,7 @@ jobs:
           sh tests/kernel/run.sh
 
   docker:
+    if: inputs.full
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -156,11 +167,12 @@ jobs:
           make test-console
 
   toolchains:
+    if: inputs.full
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(github.event_name == 'push' && '["toolbox", "full"]' || '["toolbox"]') }}
+        variant: [toolbox, full]
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4

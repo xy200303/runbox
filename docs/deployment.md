@@ -36,7 +36,7 @@ BuildKit mounts these files only during installation. The
 Each variant copies the runner binary last so a code change can reuse the
 package layers.
 
-The `docker` workflow targets these multi-architecture tags on release. Build locally until v0.4.0 is published.
+The [manual release workflow](../CONTRIBUTING.md#releases) publishes these multi-architecture tags.
 
 ```text
 xy200303/runbox:latest

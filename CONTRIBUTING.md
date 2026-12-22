@@ -67,10 +67,30 @@ Use Conventional Commits: `feat(scope):`, `fix(scope):`, `docs:`, `build:`,
 `ci:`, `refactor:`, `test:` or `chore:`. Keep the subject imperative and add a
 body explaining the why when the change is not obvious.
 
+## Running Actions on demand
+
+Open [Actions](https://github.com/xy200303/runbox/actions), select a workflow, then choose **Run workflow** and the desired ref. Pushing commits or tags and opening or updating a PR do not start these workflows. Dependabot still checks for updates weekly.
+
+| Workflow | What runs |
+| --- | --- |
+| [ci](.github/workflows/ci.yml) | Go, Python, Node and website checks. Select `full` to include artifact uploads, Linux kernel tests, all three images, the console and multi-node integration. |
+| [security](.github/workflows/security.yml) | Dependency and image checks on demand. There is no scheduled scan. |
+| [pages](.github/workflows/pages.yml) | Build and deploy the documentation from `main`. Run this separately when the site needs updating. |
+| [docker](.github/workflows/docker.yml) | Publish the selected image or all three. Branches publish `edge` tags. Version tags also update the corresponding `latest` tags. |
+| [sdk-publish](.github/workflows/sdk-publish.yml) | Publish to npm, PyPI or both for maintenance. |
+| [release](.github/workflows/release.yml) | Verify an existing version tag, run full CI, publish all images and SDKs, then create the GitHub Release. |
+
+For example, to run the default checks or request full verification on a branch, choose one of these commands.
+
+```bash
+gh workflow run ci.yml --ref main
+gh workflow run ci.yml --ref my-branch -f full=true
+```
+
 ## Releases
 
 1. Set the Go, Python, Node, console and website versions together. Add the version section to `CHANGELOG.md`. Run `python validation/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
-2. Push a verification branch first. Branch CI builds the three Linux images, checks each binary version and runs the matching inventory. The full image must compile a Chinese LaTeX document. Review the isolated kernel test and two-Worker checks as well.
-3. Publish a `vX.Y.Z` tag only after approval. The tag workflow validates the version and runs CI on that commit. After CI passes it calls `docker.yml` for the three multi-architecture images, then `sdk-publish.yml` for Python and Node. The final GitHub Release includes the changelog, PDF and report sources. Go consumers use the repository tag directly.
-4. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun failed jobs. Registries publish independently and cannot roll back together.
-5. The website deploys from `main` through `pages.yml`. Coordinate the main branch update with the release. A verification branch does not deploy the site. Manual Docker and SDK workflows remain available for maintenance.
+2. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`.
+3. After approval, push the `vX.Y.Z` tag. Go consumers use this repository tag directly. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
+4. Review the results, including Chinese LaTeX compilation in the full image. The GitHub Release includes the changelog, PDF and report sources. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun the failed jobs.
+5. When the documentation is ready, run `gh workflow run pages.yml --ref main`.

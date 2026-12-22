@@ -2,12 +2,22 @@ name: docker
 
 on:
   workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
     secrets:
       DOCKERHUB_USERNAME:
         required: true
       DOCKERHUB_TOKEN:
         required: true
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Image to build and publish for amd64 and arm64
+        type: choice
+        options: [all, minimal, toolbox, full]
+        default: all
 
 permissions:
   contents: read
@@ -18,13 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - target: full
-            suffix: ""
-          - target: minimal
-            suffix: "-minimal"
-          - target: toolbox
-            suffix: "-toolbox"
+        target: ${{ fromJSON((!inputs.variant || inputs.variant == 'all') && '["full","minimal","toolbox"]' || format('["{0}"]', inputs.variant)) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -41,22 +45,20 @@ jobs:
       - name: resolve tags
         id: tags
         env:
-          SUFFIX: ${{ matrix.suffix }}
+          VARIANT: ${{ matrix.target }}
+          TAG: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
           IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/runbox
         run: |
-          image="${IMAGE}"
+          suffix="-${VARIANT}"
+          if [[ "$VARIANT" == "full" ]]; then suffix=""; fi
           version="$GITHUB_REF_NAME"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-            tags="${image}:${GITHUB_REF_NAME}${SUFFIX}"
-            tags="${tags}"$'\n'"${image}:${version}${SUFFIX}"
-            if [[ -z "${SUFFIX}" ]]; then
-              tags="${tags}"$'\n'"${image}:latest"
-            else
-              tags="${tags}"$'\n'"${image}:latest${SUFFIX}"
-            fi
+          if [[ -n "$TAG" ]]; then
+            version="${TAG#v}"
+            tags="${IMAGE}:${TAG}${suffix}"
+            tags="${tags}"$'\n'"${IMAGE}:${version}${suffix}"
+            tags="${tags}"$'\n'"${IMAGE}:latest${suffix}"
           else
-            tags="${image}:edge${SUFFIX}"
+            tags="${IMAGE}:edge${suffix}"
           fi
           {
             echo "version=$version"
@@ -77,6 +79,6 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.version=${{ inputs.release_tag || github.ref_name }}
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}

@@ -2,6 +2,12 @@ name: sdk-publish
 
 on:
   workflow_dispatch:
+    inputs:
+      registry:
+        description: Registry to publish to
+        type: choice
+        options: [both, npm, pypi]
+        default: both
   workflow_call:
     secrets:
       PYPI_API_TOKEN:
@@ -14,9 +20,8 @@ permissions:
 
 jobs:
   python:
+    if: inputs.registry != 'npm'
     runs-on: ubuntu-latest
-    env:
-      PYPI_CONFIGURED: ${{ secrets.PYPI_API_TOKEN != '' }}
     defaults:
       run:
         working-directory: sdk/python
@@ -29,7 +34,6 @@ jobs:
           python -m pip install --upgrade build
           python -m build
       - name: publish to PyPI
-        if: github.event_name != 'workflow_dispatch' || env.PYPI_CONFIGURED == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}
@@ -37,6 +41,7 @@ jobs:
           skip-existing: true
 
   node:
+    if: inputs.registry != 'pypi'
     runs-on: ubuntu-latest
     permissions:
       contents: read

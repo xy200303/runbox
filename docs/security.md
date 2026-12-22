@@ -191,10 +191,10 @@ and security fixes. The CI build uses the current base; production should rebuil
 on a schedule (for example weekly) and after Debian security advisories, not only
 when application code changes.
 
-Runbox does not claim a zero-CVE image. No image can. The workflow is:
+Use the following checks when reviewing image updates.
 
-1. `security.yml` runs `govulncheck`, `npm audit`, and a Trivy image scan for
-   critical fixable issues on pushes and weekly.
+1. Start [the security workflow](../.github/workflows/security.yml) manually from Actions to run
+   `govulncheck`, `npm audit` and a Trivy image scan for critical fixable issues.
 2. Dependabot proposes Go, npm, Python and GitHub Actions updates.
 3. Image scans report the package and CVE; triage `ignore-unfixed` findings
    separately. Rebuild after the base or a dependency is fixed.
