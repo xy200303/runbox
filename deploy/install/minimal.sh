@@ -16,6 +16,8 @@ apt-get install -y --no-install-recommends \
     nodejs npm poppler-utils fonts-dejavu-core
 rm -rf /var/lib/apt/lists/*
 
+# Keep the directory traversable by workspace UIDs. The BPF object is read-only.
+install -d -m 0755 /usr/local/lib/runbox
 ln -s /usr/bin/tini /usr/local/bin/tini
 ln -s /usr/bin/fdfind /usr/local/bin/fd
 ln -s /usr/bin/batcat /usr/local/bin/bat

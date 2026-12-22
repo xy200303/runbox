@@ -495,7 +495,11 @@ class RunboxIntegration(unittest.TestCase):
             for name in {required}; do
                 command -v "$name" || {{ echo "missing $name" >&2; exit 1; }}
             done
-            test -s /usr/local/lib/runbox/policy.bpf.o
+            test -s /usr/local/lib/runbox/policy.bpf.o || {{
+                echo "missing or inaccessible network policy object" >&2
+                ls -ld /usr/local/lib/runbox /usr/local/lib/runbox/policy.bpf.o >&2
+                exit 1
+            }}
         """)
         self.assertEqual(result["exit_code"], 0, result)
 

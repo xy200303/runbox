@@ -7,7 +7,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY deploy/network/policy.bpf.c /src/policy.bpf.c
 RUN clang -O2 -g -target bpfel -I/usr/include/$(uname -m)-linux-gnu \
-    -c /src/policy.bpf.c -o /policy.bpf.o
+    -c /src/policy.bpf.c -o /policy.bpf.o \
+ && chmod 0444 /policy.bpf.o
 
 FROM --platform=$BUILDPLATFORM node:24-alpine AS console-build
 WORKDIR /console
@@ -43,7 +44,7 @@ RUN --mount=type=bind,source=deploy/install/minimal.sh,target=/install.sh sh /in
 
 WORKDIR /workspace
 EXPOSE 8099
-COPY --chmod=0444 --from=network-build /policy.bpf.o /usr/local/lib/runbox/policy.bpf.o
+COPY --from=network-build /policy.bpf.o /usr/local/lib/runbox/policy.bpf.o
 COPY deploy/healthcheck.sh /usr/local/lib/runbox/healthcheck.sh
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["sh", "/usr/local/lib/runbox/healthcheck.sh"]
