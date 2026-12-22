@@ -2,15 +2,22 @@
 
 ## v0.4.0 测量与复现
 
-2026-12-22 在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。本轮没有发布镜像摘要。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，复用历史报告的 `report-style.tex`。在本目录执行以下命令生成统计与报告。请准备含 ctex、TikZ、tcolorbox 的 XeLaTeX，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。
+2026-12-22 在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。性能统计来自该开发构建。镜像构建与工具清单在 [CI](https://github.com/xy200303/runbox/actions/workflows/ci.yml) 中单独核验。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，沿用历史版的双语摘要、两级目录、`report-style.tex` 和证据附录。报告包含 7 张统计图、1 张数据流向图和 18 张表。`render_v040.py` 根据保存的样本重绘统计图，数据流向图由 TikZ 绘制。
+
+在本目录执行以下命令生成统计、矢量图和报告。请准备 Python 3.11、Matplotlib 3.10.8、含 ctex、TikZ、tcolorbox 的 XeLaTeX，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。
 
 ```powershell
 python -X utf8 summarize_v040.py
+python -X utf8 render_v040.py
 New-Item -ItemType Directory -Force -Path build | Out-Null
-xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v040.tex
-xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v040.tex
+1..3 | ForEach-Object {
+  xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v040.tex
+  if ($LASTEXITCODE) { throw "XeLaTeX failed" }
+}
 python ../../tests/integration/verify_soak.py data/v0.4.0/soak.jsonl
 ```
+
+运行 `python -X utf8 verify_v040.py` 可检查重编后的 PDF。需要安装 `pypdf` 6.x。脚本核对 15 页正文与附录、38 个目录跳转和书签、8 个图题、18 个表题与 5 份样本摘要。也可将待检查 PDF 的文件路径作为参数传给脚本。
 
 复跑性能测量时，按[单机指南](../standalone-v0.4.0.zh-CN.md#复现实测)的 Linux 容器参数，使用 tini 启动 `python3 /v/workspace_scale.py`、`python3 /v/report_probe.py` 和 `python3 /v/gateway_parallel.py --clients 8 --compare-outputs`。各脚本标准输出是对应同名 JSON。每次使用新容器，保留 2 CPU、2 GiB、1 GiB tmpfs 和 600000 inode 设置。先另存历史数据。协议、策略、集群和浏览器验证见 `tests/integration`。短测仅用于验证本轮操作的完整性及资源回收。
 

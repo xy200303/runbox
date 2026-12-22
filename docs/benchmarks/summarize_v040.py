@@ -54,7 +54,7 @@ assert len(routes['workers']) == 2 and sum(routes['workers'].values()) == 32
 route_ms = {name: quantiles(row['samples']) for name, row in routes['latency_ms'].items()}
 assert all(row['n'] == 32 for row in route_ms.values())
 summary = dict(latency_ms=latency, scale=sizes, load=load, transfers=transfers, route_ms=route_ms)
-(root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+(root / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8', newline='\n')
 
 
 def write_table(name, lines):

@@ -2,3 +2,5 @@
 *.sh text eol=lf
 Dockerfile.* text eol=lf
 Makefile text eol=lf
+docs/benchmarks/data/**/*.json text eol=lf
+docs/benchmarks/data/**/*.jsonl text eol=lf

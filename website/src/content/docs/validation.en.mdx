@@ -8,7 +8,9 @@ December 22, 2026 · v0.4.0 development build · Linux amd64
 
 Across 60 warm samples a short shell command took **3.09 ms** at the median. Reading 4 KiB took **0.95 ms**. A separate experiment measured a median of **3.78 ms** for short commands in a workspace with 300,000 source files.
 
-[Read the PDF in Chinese](/reports/runbox_benchmark_report.pdf) · [Download the LaTeX sources and data](/reports/runbox_benchmark_sources.zip)
+[Read the 15-page PDF in Chinese](/reports/runbox_benchmark_report.pdf) · [Download LaTeX, figures and raw data](/reports/runbox_benchmark_sources.zip)
+
+The report includes eight figures and 18 tables. Jump from the contents on page 3 to latency and concurrency on pages 8–9, file transfers on page 11 or cluster routing and recovery on pages 12–13.
 
 ## Workspace size
 
@@ -54,4 +56,4 @@ An isolated Linux 6.8 guest recorded CPU throttling and a rejected process for a
 
 With the eBPF filter attached, all four network modes handled a reserved test address as expected. Separate ingress and egress tests each admitted 65,084 bytes and dropped 92,100 bytes in the limited direction. The loopback experiment measures policy behavior only.
 
-Service tests used the same Linux binary mounted into existing development images. The three release images still need individual builds. Default Compose does not enable kernel delegation. Identities share a kernel. See [reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks).
+Service tests used the same Linux binary mounted into existing development images. [GitHub Actions](https://github.com/xy200303/runbox/actions/workflows/ci.yml) builds the three image variants separately and verifies their tool inventories. Default Compose does not enable kernel delegation. Identities share a kernel. See [reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks).

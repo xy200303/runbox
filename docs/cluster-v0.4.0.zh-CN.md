@@ -1,6 +1,6 @@
 # Runbox v0.4.0 集群联调
 
-当前为开发版。下文给出已接通的集群接口和本地验证方法，发布验收项目见[设计第 8 节](design-v0.4.0.zh-CN.md#8-发布与验收)。
+下文给出 v0.4.0 的集群接口和本地验证方法，发布验收项目见[设计第 8 节](design-v0.4.0.zh-CN.md#8-发布与验收)。
 
 ## 请求路径
 
@@ -117,7 +117,7 @@ PYTHONPATH=sdk/python/src RUNBOX_TEST_SDKS=1 TEST_IMAGE=runbox:dev-040 \
   python tests/integration/test_cluster.py
 ```
 
-[当前一轮联调记录](benchmarks/data/v0.4.0-dev/cluster.txt)使用本地开发基础镜像与当前 Linux 二进制。记录覆盖双 Worker 直连、单次解析、凭据轮换与撤销、在线配置、短时控制面故障和节点排空。[跨节点监控联调记录](benchmarks/data/v0.4.0-dev/monitor.txt)覆盖三种 SDK 停止任务、租户范围、离线标记和浏览器权限。为镜像配好 `deploy/healthcheck.sh` 后，可在上述命令中增加 `RUNBOX_CHECK_IMAGE_HEALTH=1`，同时检查三个容器在 Docker 中的健康状态。生产镜像和完整故障矩阵仍需单独验收。[短时混合负载](benchmarks/README.md#v040-开发版混合负载)另行记录。
+[本轮联调记录](benchmarks/data/v0.4.0/sdk-cluster.txt)使用本地开发基础镜像与当前 Linux 二进制。记录覆盖双 Worker 直连、单次解析、凭据轮换与撤销、在线配置、短时控制面故障和节点排空。[管理端联调记录](benchmarks/data/v0.4.0/browser.txt)覆盖租户范围、停止任务、加入命令和浏览器权限。为镜像配好 `deploy/healthcheck.sh` 后，可在上述命令中增加 `RUNBOX_CHECK_IMAGE_HEALTH=1`，同时检查三个容器在 Docker 中的健康状态。部署方需在目标环境验证跨主机存储和故障恢复。[短时混合负载](benchmarks/README.md#v040-开发版混合负载)另行记录。
 
 ## 排空、整卷迁移与恢复
 

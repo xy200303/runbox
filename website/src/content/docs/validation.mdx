@@ -8,7 +8,9 @@ description: Runbox v0.4.0 实测 30 万源文件工作区、并发命令、文�
 
 短命令预热后 60 次测量的中位耗时为 **3.09 ms**，读取 4 KiB 文本为 **0.95 ms**。另一次规模测试中，30 万个源文件的工作区执行短命令的中位耗时为 **3.78 ms**。
 
-[阅读完整 PDF](/reports/runbox_benchmark_report.pdf) · [下载 LaTeX 源码和数据](/reports/runbox_benchmark_sources.zip)
+[阅读完整 PDF（15 页）](/reports/runbox_benchmark_report.pdf) · [下载 LaTeX 源码、矢量图和原始数据](/reports/runbox_benchmark_sources.zip)
+
+报告包含 8 张图和 18 张表。第 3 页的目录可直接跳转到命令延迟与并发（第 8–9 页）、文件传输（第 11 页）、集群路由与恢复（第 12–13 页）等章节。
 
 ## 工作区规模
 
@@ -54,4 +56,4 @@ description: Runbox v0.4.0 实测 30 万源文件工作区、并发命令、文�
 
 eBPF 程序实际加载后，四种网络模式均按预期处理虚拟机内部的测试地址。分别测试入站和出站限速时，各自放行 65,084 字节，丢弃 92,100 字节。测试使用回环网络，无法据此估计物理网络吞吐。
 
-本轮服务测试采用现有开发镜像挂载同一 Linux 二进制。三种正式镜像尚未逐一重建。默认 Compose 未启用内核委派。各身份共享宿主机内核。详见[复现说明](https://github.com/xy200303/runbox/tree/main/docs/benchmarks)。
+本轮服务测试采用现有开发镜像挂载同一 Linux 二进制。[GitHub Actions](https://github.com/xy200303/runbox/actions/workflows/ci.yml) 单独构建三种镜像并验证工具清单。默认 Compose 未启用内核委派。各身份共享宿主机内核。详见[复现说明](https://github.com/xy200303/runbox/tree/main/docs/benchmarks)。

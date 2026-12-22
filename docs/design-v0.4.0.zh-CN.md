@@ -1,6 +1,6 @@
 # Runbox v0.4.0 设计方案
 
-> **状态 · v0.4.0 开发中，尚未完成发布验收。** 本次允许破坏性变更，服务端、控制台和 Go、Python、Node SDK 同步更新。本文的接口、配置和示例描述目标设计。当前实现见[架构](architecture.md)、[HTTP API](api.md)与[验收记录](README.md#v040-verification-status)。
+> **v0.4.0 设计与验收范围。** 本次包含破坏性变更，服务端、控制台和 Go、Python、Node SDK 同步更新。本文的接口、配置和示例描述目标设计。当前实现见[架构](architecture.md)、[HTTP API](api.md)与[验收记录](README.md#v040-verification-status)。
 
 **每个工作区由必填的 `identity` 和可选的 `namespace` 确定。** 单标识直接定位工作区。多租户场景下，`namespace` 划分租户，`identity` 在租户内定位工作区。Token 只负责鉴权。集群只在需要时向 Controller 解析节点，随后由 SDK 直连 Worker。
 

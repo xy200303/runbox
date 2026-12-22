@@ -16,7 +16,7 @@
 
 ## v0.4.0 verification status
 
-The [December 22 report](benchmarks/README.md) covers a Linux development binary mounted read-only over existing tool images. See the [binary and image digests](benchmarks/data/v0.4.0/environment.json). The release has not been published.
+The [December 22 report](benchmarks/README.md) covers a Linux development binary mounted read-only over existing tool images. See the [binary and image digests](benchmarks/data/v0.4.0/environment.json). The [PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) includes eight figures, 18 tables and an appendix with sample checksums.
 
 | Area | Evidence and outstanding checks |
 | --- | --- |
@@ -26,13 +26,13 @@ The [December 22 report](benchmarks/README.md) covers a Linux development binary
 | Administration | [Browser flows](benchmarks/data/v0.4.0/browser.txt) cover permissions, join commands and settings. [Policy tests](benchmarks/data/v0.4.0/policy.txt) verify inheritance, persistence and rejection on unsupported hosts. |
 | Short workload | [45 seconds and 116 requests](benchmarks/data/v0.4.0/soak.jsonl). Both Workers returned to 12 open descriptors. The Controller ended with two more than at startup. |
 | Kernel controls | [Linux 6.8 guest](benchmarks/data/v0.4.0/kernel.txt) verified CPU throttling, PID rejection, memory enforcement, peer availability and bidirectional BPF limits. Check [delegation on each target host](resource-policies-v0.4.0.zh-CN.md). |
-| Packaging | [Dockerfile and Compose checks](benchmarks/data/v0.4.0/image-checks.txt) passed. Local image builds stopped during base-layer download. Building all three final images and testing their inventories remains open. See the [CI jobs](../.github/workflows/ci.yml). |
+| Packaging | [Dockerfile and Compose checks](benchmarks/data/v0.4.0/image-checks.txt) passed. Local image builds stopped during base-layer download. [GitHub Actions](https://github.com/xy200303/runbox/actions/workflows/ci.yml) builds all three variants and checks their installed tools, including Chinese XeLaTeX in `full`. |
 
 ## Understand the implementation
 
 - [Architecture](architecture.md)
 - [Runbox v0.4.0 设计方案（Token 鉴权、单标识与多租户）](design-v0.4.0.zh-CN.md)
-- [v0.4.0 单机开发版验证指南](standalone-v0.4.0.zh-CN.md)
+- [v0.4.0 单机验证指南](standalone-v0.4.0.zh-CN.md)
 - [v0.4.0 管理控制台](console-v0.4.0.zh-CN.md)
 - [v0.4.0 分级资源策略与内核能力](resource-policies-v0.4.0.zh-CN.md)
 - [v0.4.0 集群接入与双 Worker 联调](cluster-v0.4.0.zh-CN.md)

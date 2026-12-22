@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — Unreleased
+## 0.4.0 — 2026-12-22
 
 This release requires matching SDKs, a new database and a fresh data volume. Back up your instance and export files before switching.
 
@@ -10,6 +10,8 @@ This release requires matching SDKs, a new database and a fresh data volume. Bac
 - Reuse shell, Python or Node interpreter sessions through HTTP, MCP or any SDK.
 - Deploy a Controller with PostgreSQL and Redis. Enroll Workers using a shared join token, route SDK traffic directly and recover an offline volume with a single-use grant.
 - Integrate the management listener through OpenAPI or the Go, Python and Node management clients.
+
+[Upgrade guide](https://github.com/xy200303/runbox/blob/v0.4.0/docs/migration.md) · [Performance and security report](https://runbox.xyun.dev/en/validation)
 
 ## 0.3.0 — 2026-12-21
 
