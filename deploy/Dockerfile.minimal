@@ -19,7 +19,7 @@ COPY console/src/ src/
 COPY console/public/ public/
 RUN npm run build
 
-FROM golang:${GO_VERSION}-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=${GOPROXY}
 WORKDIR /src
@@ -31,7 +31,8 @@ COPY console/embed.go console/
 COPY --from=console-build /console/assets/dist/ console/assets/dist/
 COPY sdk/go/ sdk/go/
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd
 
 FROM debian:${DEBIAN_VERSION} AS minimal
 ENV DEBIAN_FRONTEND=noninteractive \

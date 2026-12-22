@@ -154,14 +154,25 @@ jobs:
         run: |
           npm --prefix console ci
           make test-console
-      - name: build and verify the developer toolchain
+
+  toolchains:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(github.event_name == 'push' && '["toolbox", "full"]' || '["toolbox"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: build and verify the ${{ matrix.variant }} image
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
-          docker build -f deploy/Dockerfile.toolbox --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci-toolbox .
-          test "$(docker run --rm --network none runbox:ci-toolbox -version)" = "$RUNBOX_CI_VERSION"
-          make test-integration TEST_IMAGE=runbox:ci-toolbox TEST_VARIANT=toolbox
-      - name: build and test the complete agent image
-        if: github.event_name == 'push'
-        run: |
-          docker build -f deploy/Dockerfile.full --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci-full .
-          test "$(docker run --rm --network none runbox:ci-full -version)" = "$RUNBOX_CI_VERSION"
-          make test-integration TEST_IMAGE=runbox:ci-full TEST_VARIANT=full
+          version=$(python validation/verify_release.py)
+          image="runbox:ci-$VARIANT"
+          docker build -f "deploy/Dockerfile.$VARIANT" --build-arg VERSION="$version" -t "$image" .
+          test "$(docker run --rm --network none "$image" -version)" = "$version"
+          make test-integration TEST_IMAGE="$image" TEST_VARIANT="$VARIANT"
