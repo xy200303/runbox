@@ -10,14 +10,22 @@ pip install runbox-sdk
 
 ## Quick start
 
+Use this SDK with the v0.4.0 server and a fresh data volume.
+
+For a cluster, set `cluster=True` and pass the HTTPS Controller origin as the base URL.
+The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
+Use `resolve()` on the backend to get the Worker endpoint. Keep the returned access token private.
+Only bodyless reads can be retried after a route refresh. Coordinate parallel writes in the caller.
+
 ```python
 import os
 from runbox import Client, Identity
 
 client = Client(
     "http://localhost:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(namespace="team-a", principal="user-42"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="user-42",
+    namespace="team-a",
 )
 
 result = client.exec('python3 -c "print(6 * 7)"', timeout=30)
@@ -29,15 +37,14 @@ The client is safe to reuse across threads: bind an identity once, or pass
 
 ## Identity
 
-Exactly one identity form per request:
+A workspace request includes an identity and an optional namespace.
 
 | Form | Constructor | Headers sent |
 | --- | --- | --- |
-| Opaque token | `Identity(token="user-42")` | `X-Runbox-Identity` |
-| Tenant + user | `Identity(namespace="team-a", principal="user-42")` | `X-Runbox-Namespace` + `X-Runbox-Principal` |
+| Single identity | `Identity("user-42")` | `X-Runbox-Identity` |
+| Tenant + user | `Identity("user-42", "team-a")` | `X-Runbox-Namespace` + `X-Runbox-Identity` |
 
-Supplying both forms, or half of the scoped form, returns `400` from the
-runner.
+Omitting the identity or sending an empty namespace returns `400`.
 
 ## Run a command
 
@@ -45,23 +52,22 @@ runner.
 result = client.exec(
     "python3 analyze.py files/input.csv",
     timeout=60,
-    files=[FileUpload(name="input.csv", path="input.csv")],   # streamed from disk
+    files=[FileUpload("files/input.csv", local_path="input.csv")],   # streamed from disk
 )
 
 with open("input.csv", "rb") as handle:
     result = client.exec(
         "cat files/input.csv",
-        files=[FileUpload(name="input.csv", stream=handle)],  # streamed, never closed
+        files=[FileUpload("files/input.csv", stream=handle)],  # streamed, never closed
     )
 ```
 
-Attachments land in `files/<name>` inside the workspace; the command refers to
-them by that path. `exec` returns the parsed JSON response, including
+Each attachment uses the workspace path supplied to `FileUpload`. `exec` returns the parsed JSON response, including
 `exit_code`, `stdout`, `files` and `duration_ms`. Synchronous execution combines stdout and stderr.
 
 ## Agent operations
 
-Use Runbox 0.3.0 or later. Run `python -m pip install 'runbox-sdk[mcp]'`
+Use a matching runner release. Run `python -m pip install 'runbox-sdk[mcp]'`
 to include the optional MCP client. The standard install includes urllib3
 and websockets. Use the client from the quick start.
 
@@ -93,9 +99,9 @@ Use `client.exec("rg -n -- print hello.py")` to search. See
 ## Files
 
 ```python
-uploaded = client.upload_file("report.xlsx")       # -> {"path": "files/report.xlsx", ...}
+uploaded = client.upload_file("files/report.xlsx", "report.xlsx")       # -> {"path": "files/report.xlsx", ...}
 client.upload("notes.txt", b"hello")
-client.upload_batch([FileUpload(name="a.csv", path="a.csv"), FileUpload(name="b.csv", path="b.csv")])
+client.upload_batch([FileUpload("a.csv", local_path="a.csv"), FileUpload("b.csv", local_path="b.csv")])
 entries = client.list("out")
 client.delete_workspace()                          # keeps the identity and its UID
 ```
@@ -196,8 +202,44 @@ Common codes: `400` bad identity or path, `401` bad bearer token, `404` path
 missing or owned by another identity, `409` `busy` / `quota_exceeded`, `413`
 request too large.
 
+## Stop a job across Workers
+
+Use the Controller's management origin and a separate token with `monitor.read`
+and `tasks.stop` for the target namespace. The example assumes `job_id` is
+the job ID returned by the execution client for a job you intend to stop.
+The management reference also includes the Worker and identity hash. Pass the
+reference from the task list unchanged. On a standalone server the task ID
+already matches the execution job ID.
+
+```python
+import os
+from runbox import AdminClient
+
+with AdminClient(os.environ["RUNBOX_ADMIN_URL"], os.environ["RUNBOX_ADMIN_TOKEN"]) as admin:
+    task = next((row for row in admin.list_tasks("acme") if row["job_id"] == job_id), None)
+    if task and task["status"] == "running":
+        admin.stop_task(task["id"])
+```
+
+When a Worker does not report, the task and namespace list methods signal
+`partial_result`. The overview and paginated identity responses include a
+partial flag. After an interrupted stop request, check the job status before
+deciding whether to retry. Fetch job output directly from the execution client.
+
 ## Links
 
 - API reference: [docs/api.md](https://github.com/xy200303/runbox/blob/main/docs/api.md)
 - Deployment and hardening: [docs/deployment.md](https://github.com/xy200303/runbox/blob/main/docs/deployment.md)
 - Changelog: [CHANGELOG.md](https://github.com/xy200303/runbox/blob/main/CHANGELOG.md)
+
+### Resource policies
+
+Use the management client with `policies.write` to set a per-identity upload limit
+for the `acme` namespace. In a cluster, the response describes the saved policy.
+Check the affected Workers for pending and failed policies before relying on it.
+
+```python
+view = admin.update_policy({"max_upload_bytes": 4 << 20}, namespace="acme")
+print(view["effective"]["max_upload_bytes"], view["sources"]["max_upload_bytes"])
+# To restore inheritance, send {"max_upload_bytes": None}.
+```

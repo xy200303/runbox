@@ -1,28 +1,35 @@
 ---
 icon: UserRound
-title: Identities and isolation
-description: Choose identity headers, understand persistent Linux UID allocation, and configure a gateway for a shared Runbox container.
+title: Workspace identity
+description: Select a persistent Linux workspace with identity and optional namespace. Understand token rotation, UID permissions and cleanup.
 ---
 
-Runbox maps one identity to one Linux UID, home directory and persistent workspace. Requests that reuse an identity see files created by earlier requests. Independent commands start fresh shells. A WebSocket terminal keeps the same shell alive.
+## Reopen a workspace
 
-## Choose one identity format
+After authenticating the user, your backend sets a stable business ID. Two authorized tokens for the same namespace and identity on a deployment reach the same directory. Rotating credentials leaves files in place.
 
-| Header | Allowed value |
-| --- | --- |
-| `X-Runbox-Identity` | A single opaque token of 1–256 visible ASCII characters without spaces |
-| `X-Runbox-Namespace` and `X-Runbox-Principal` | Both required, each 1–128 characters in `[A-Za-z0-9._-]` |
+```http
+Authorization: Bearer <token>
+X-Runbox-Identity: alice
+X-Runbox-Namespace: acme
+```
 
-Sending both formats or an incomplete pair returns `400`. Runbox normalizes the identity, then uses a SHA-256 digest as the workspace key. Use stable, opaque identifiers.
+Omit `X-Runbox-Namespace` for an unscoped identity. Unscoped Alice, Alice at Acme and Alice at Beta have three distinct directories. Include a project ID in the identity if a person needs separate projects.
 
-## Persist the mapping
+The case-sensitive identity contains 1–256 visible ASCII characters excluding spaces. A namespace accepts 1–128 ASCII letters, digits, dots, underscores and hyphens except `.` and `..`. Empty values, duplicate headers and the old Principal header are rejected.
 
-The default UID pool runs from 20000 through 62000. Runbox records allocations in `/workspace/state/runbox.db`. Mount the whole `/workspace` volume to preserve this mapping alongside `workspaces/<identity-key>/`. Each workspace has separate `files/`, `out/`, `.tmp/`, package prefixes and caches.
+## Directory names
 
-Deleting a workspace or expiring an identity reclaims its UID after process cleanup. Active jobs or a terminal can prevent deletion. Foreground commands for one identity are serialized. Jobs and terminals may overlap, so callers must coordinate writes.
+The directory name is a lowercase SHA-256 digest. The SDKs hash the exact identity bytes, adding the namespace and one zero byte only for scoped identities.
 
-## Trust boundary
+```python
+from hashlib import sha256
 
-All identities share a kernel and container namespaces. Use this model for trusted or semi-trusted automation. Add a stronger isolation layer for mutually hostile tenants.
+def workspace_key(identity, namespace=None):
+    data = identity if namespace is None else namespace + "\0" + identity
+    return sha256(data.encode("utf-8")).hexdigest()
+```
 
-The bearer key grants access to every identity. Keep it on your backend. Strip incoming identity headers at the gateway and derive exactly one identity from the authenticated session. Read the [deployment guide](/en/guide/deploy) before exposing a service.
+## Isolation boundary
+
+Commands and file processes run as the workspace UID/GID on Linux. Back up the volume marker, UID registry and workspace together. Cleanup skips active identities. Workspaces share a host kernel. Isolate hostile workloads separately. See [deployment](/en/guide/deploy) and [operations](/en/guide/operations).

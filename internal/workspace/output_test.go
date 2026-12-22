@@ -8,7 +8,7 @@ import (
 
 func TestSnapshotSkipsUnchangedFilesBeforeApplyingLimits(t *testing.T) {
 	root := t.TempDir()
-	if err := Ensure(root, 0); err != nil {
+	if err := InitDirs(root); err != nil {
 		t.Fatal(err)
 	}
 	write := func(name, data string) {
@@ -19,10 +19,7 @@ func TestSnapshotSkipsUnchangedFilesBeforeApplyingLimits(t *testing.T) {
 	}
 	write("a", "unchanged")
 	write("b", "old")
-	snapshot, err := Scan(root, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snapshot := SnapshotOutputs(root)
 	write("b", "new content")
 	write("c", "new")
 	got := snapshot.Collect(1, 20)

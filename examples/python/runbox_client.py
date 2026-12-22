@@ -3,14 +3,13 @@
 
 Environment:
     RUNBOX_URL        default http://localhost:8099
-    RUNBOX_API_KEY    required unless the runner runs in anonymous mode
-    RUNBOX_IDENTITY   single token, optional
-    RUNBOX_NAMESPACE  scoped mode, requires RUNBOX_PRINCIPAL
-    RUNBOX_PRINCIPAL  scoped mode, requires RUNBOX_NAMESPACE
+    RUNBOX_TOKEN      bearer token
+    RUNBOX_IDENTITY   default demo.alice
+    RUNBOX_NAMESPACE  optional tenant
 
 Examples:
     python examples/python/runbox_client.py exec "echo hello"
-    python examples/python/runbox_client.py upload ./data.csv
+    python examples/python/runbox_client.py upload ./data.csv project/data.csv
     python examples/python/runbox_client.py list out
     python examples/python/runbox_client.py download out/hello.txt ./out.bin
 """
@@ -20,8 +19,8 @@ from __future__ import annotations
 import email.message
 import json
 import os
-import secrets
 import sys
+from typing import BinaryIO
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,30 +38,25 @@ class Runbox:
     def __init__(
         self,
         base_url: str,
-        api_key: str,
+        token: str,
         identity: str = "",
         namespace: str = "",
-        principal: str = "",
     ) -> None:
-        if identity and (namespace or principal):
-            raise ValueError("use either identity or namespace+principal, not both")
-        if not identity and not (namespace and principal):
-            raise ValueError("identity or namespace+principal is required")
+        if not identity:
+            raise ValueError("identity is required")
         self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
+        self.token = token
         self.identity = identity
         self.namespace = namespace
-        self.principal = principal
 
     def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = {"Accept": "application/json"}
         if self.identity:
             headers["X-Runbox-Identity"] = self.identity
-        else:
+        if self.namespace:
             headers["X-Runbox-Namespace"] = self.namespace
-            headers["X-Runbox-Principal"] = self.principal
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
         if extra:
             headers.update(extra)
         return headers
@@ -71,7 +65,7 @@ class Runbox:
         self,
         method: str,
         path: str,
-        body: bytes | None = None,
+        body: bytes | BinaryIO | None = None,
         headers: dict[str, str] | None = None,
         timeout: float = 330,
     ) -> urllib.response.addinfourl:
@@ -114,25 +108,15 @@ class Runbox:
         ) as response:
             return json.load(response)
 
-    def upload(self, path: str) -> dict:
-        name = os.path.basename(path)
-        with open(path, "rb") as handle:
-            content = handle.read()
-        boundary = secrets.token_hex(16)
-        safe_name = name.replace('"', "_")
-        head = (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
-            "Content-Type: application/octet-stream\r\n\r\n"
-        ).encode()
-        tail = f"\r\n--{boundary}--\r\n".encode()
-        with self._request(
-            "POST",
-            "/v1/files",
-            head + content + tail,
-            {"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        ) as response:
-            return json.load(response)
+    def upload(self, local_path: str, remote_path: str) -> dict:
+        query = urllib.parse.urlencode({"path": remote_path})
+        headers = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(os.path.getsize(local_path)),
+        }
+        with open(local_path, "rb") as stream:
+            with self._request("PUT", "/v1/path?" + query, stream, headers) as response:
+                return json.load(response)
 
     def open_path(self, path: str, destination: str) -> str:
         quoted = urllib.parse.quote(path, safe="")
@@ -159,15 +143,13 @@ def _filename(header: str) -> str:
 def main() -> int:
     identity = os.environ.get("RUNBOX_IDENTITY", "")
     namespace = os.environ.get("RUNBOX_NAMESPACE", "")
-    principal = os.environ.get("RUNBOX_PRINCIPAL", "")
-    if not identity and not (namespace and principal):
+    if not identity:
         identity = "demo.alice"
     client = Runbox(
         os.environ.get("RUNBOX_URL", "http://localhost:8099"),
-        os.environ.get("RUNBOX_API_KEY", ""),
+        os.environ.get("RUNBOX_TOKEN", ""),
         identity=identity,
         namespace=namespace,
-        principal=principal,
     )
     args = sys.argv[1:]
     if not args:
@@ -181,7 +163,7 @@ def main() -> int:
     elif command == "exec":
         print(json.dumps(client.exec(" ".join(rest)), indent=2))
     elif command == "upload":
-        print(json.dumps(client.upload(rest[0]), indent=2))
+        print(json.dumps(client.upload(rest[0], rest[1]), indent=2))
     elif command == "download":
         print(client.open_path(rest[0], rest[1]))
     elif command == "list":

@@ -11,6 +11,8 @@ class RunboxError(Exception):
         self.status = status
         self.code = code
         self.message = message
+        self.completed = []
+        self.failed_index = None
 
 
 class IdentityError(ValueError):

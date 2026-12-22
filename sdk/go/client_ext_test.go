@@ -25,7 +25,7 @@ func TestIsReadyStates(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestWaitReadyPolls(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestWaitReadyTimesOut(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestMetricsReturnsText(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, APIKey: "k"})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Token: "k"})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestReadPathAndDownloadToFile(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -133,11 +133,11 @@ func TestUploadBytes(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"path":"files/a.csv","name":"a.csv","size":3}`)
+		_, _ = io.WriteString(w, `{"path":"a.csv","name":"a.csv","size":3}`)
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -145,11 +145,11 @@ func TestUploadBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	if uploaded.Path != "files/a.csv" {
+	if uploaded.Path != "a.csv" {
 		t.Fatalf("path = %q", uploaded.Path)
 	}
-	if !bytes.Contains(body, []byte("1,2")) {
-		t.Fatalf("multipart body missing payload: %q", body)
+	if !bytes.Equal(body, []byte("1,2")) {
+		t.Fatalf("wrong PUT payload: %q", body)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestOpenArchiveStreams(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestRunStreamsAttachmentFromReader(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRunStreamsAttachmentFromReader(t *testing.T) {
 	}()
 	result, err := client.Run(context.Background(), ExecRequest{
 		Command: "cat files/input.bin",
-		Files:   []FileUpload{{Name: "input.bin", Reader: pr}},
+		Files:   []FileUpload{{Path: "files/input.bin", Reader: pr}},
 	})
 	if err != nil {
 		t.Fatalf("run: %v", err)

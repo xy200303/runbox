@@ -8,6 +8,8 @@ import (
 	"io"
 	"os/exec"
 	"time"
+
+	"github.com/xy200303/runbox/internal/resource"
 )
 
 var (
@@ -18,6 +20,7 @@ var (
 // Spec describes a single process. UID zero keeps the current credentials
 // on platforms where per-identity execution is unavailable.
 type Spec struct {
+	Group       string
 	UID         int
 	Dir         string
 	Command     string
@@ -36,6 +39,7 @@ type Spec struct {
 // Result keeps the process streams separate until the caller formats them.
 type Result struct {
 	ExitCode int
+	Combined string
 	Stdout   string
 	Stderr   string
 	Duration time.Duration
@@ -75,7 +79,13 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 		return nil, ErrCanceled
 	}
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
+	releaseGroup, err := resource.BindGroup(cmd, spec.Group)
+	if err != nil {
+		return nil, err
+	}
+	err = cmd.Start()
+	releaseGroup()
+	if err != nil {
 		return nil, fmt.Errorf("start command: %w", err)
 	}
 	done := make(chan error, 1)
@@ -92,11 +102,23 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 		return nil, stop(cmd.Process.Pid, done, fmt.Errorf("%w after %s", ErrTimeout, spec.Timeout))
 	}
 	outcome := &Result{Duration: time.Since(started)}
+	var first, second string
+	var n, m int64
 	if stdout != nil {
-		outcome.Stdout = stdout.String()
+		first, n = stdout.captured()
+		outcome.Stdout = preview(first, n, stdout.limit)
 	}
 	if stderr != nil {
-		outcome.Stderr = stderr.String()
+		second, m = stderr.captured()
+		outcome.Stderr = preview(second, m, stderr.limit)
+	}
+	switch {
+	case n == 0:
+		outcome.Combined = outcome.Stderr
+	case m == 0:
+		outcome.Combined = outcome.Stdout
+	default:
+		outcome.Combined = preview(first+"\n"+second, n+m+1, stdout.limit)
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError

@@ -23,8 +23,10 @@ func TestSweep(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, "out", "deliver.txt"), []byte("payload"), 0o600); err != nil {
 		t.Fatalf("write out: %v", err)
 	}
-	backdate(t, workspace, time.Now().Add(-48*time.Hour))
-	swept, err := executor.Sweep(context.Background())
+	if swept, err := executor.Sweep(context.Background()); err != nil || swept != 0 {
+		t.Fatalf("active workspace swept: %v %v", swept, err)
+	}
+	swept, err := executor.sweepAt(context.Background(), time.Now().Add(48*time.Hour))
 	if err != nil || swept != 1 {
 		t.Fatalf("sweep: %d, %v", swept, err)
 	}
@@ -36,19 +38,6 @@ func TestSweep(t *testing.T) {
 	}
 }
 
-func backdate(t *testing.T, root string, when time.Time) {
-	t.Helper()
-	err := filepath.WalkDir(root, func(current string, _ os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Chtimes(current, when, when)
-	})
-	if err != nil {
-		t.Fatalf("backdate: %v", err)
-	}
-}
-
 func TestDeleteWorkspaceReleasesUID(t *testing.T) {
 	root := runnerTestRoot(t)
 	// Two UIDs only: exhausting them is easy to arrange.
@@ -57,9 +46,9 @@ func TestDeleteWorkspaceReleasesUID(t *testing.T) {
 		options.UIDMax = 20002
 	})
 	ctx := context.Background()
-	first := sandbox.TokenIdentity("recycle-a")
-	second := sandbox.TokenIdentity("recycle-b")
-	third := sandbox.TokenIdentity("recycle-c")
+	first := sandbox.NewIdentity("recycle-a")
+	second := sandbox.NewIdentity("recycle-b")
+	third := sandbox.NewIdentity("recycle-c")
 
 	for _, identity := range []sandbox.Identity{first, second} {
 		if _, err := r.Exec(ctx, identity, "true", 0); err != nil {

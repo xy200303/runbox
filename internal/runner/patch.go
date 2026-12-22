@@ -18,11 +18,14 @@ func (r *Runner) ApplyPatch(ctx context.Context, id sandbox.Identity, request sa
 	if int64(len(request.Diff)) > min(r.opts.MaxUploadBytes, 4<<20) {
 		return out, sandbox.TooLarge("patch is too large")
 	}
-	run, err := r.reserve(ctx, id, "git apply", 0, foreground)
+	run, err := r.reserve(ctx, id, "git apply", 0)
 	if err != nil {
 		return out, err
 	}
 	defer run.release()
+	if int64(len(request.Diff)) > run.upload {
+		return out, sandbox.TooLarge("patch exceeds upload policy")
+	}
 	args := []string{"apply", "--whitespace=nowarn"}
 	if request.Check {
 		args = append(args, "--check")

@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/xy200303/runbox/internal/audit"
 	"github.com/xy200303/runbox/internal/executor"
+	"github.com/xy200303/runbox/internal/resource"
 	"github.com/xy200303/runbox/sdk/go"
 )
 
@@ -21,12 +24,14 @@ const (
 )
 
 type activities struct {
-	mu     sync.Mutex
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	active map[string]int
-	jobs   map[string]*job
+	mu        sync.Mutex
+	ctx       context.Context
+	cancel    context.CancelFunc
+	wg        sync.WaitGroup
+	active    map[string]int
+	jobsMu    sync.Mutex
+	jobs      map[string]*job
+	completed []finishedJob
 }
 
 func newActivities() *activities {
@@ -37,7 +42,7 @@ func newActivities() *activities {
 func (a *activities) pin(key string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.ctx.Err() != nil {
+	if a.ctx.Err() != nil || a.active[key] < 0 {
 		return false
 	}
 	a.active[key]++
@@ -60,64 +65,83 @@ func (a *activities) close() {
 	a.wg.Wait()
 }
 
-func (a *activities) inUse(key string) bool {
+// A negative count reserves the UID for deletion without blocking any caller.
+func (a *activities) beginRemoval(key string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.active[key] > 0
-}
-
-// Called with the workspace lock held, before its UID can be recycled.
-func (a *activities) clear(key string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.active[key] > 0 {
+	if a.ctx.Err() != nil || a.active[key] != 0 {
 		return false
 	}
-	for id, j := range a.jobs {
-		if j.owner == key {
-			delete(a.jobs, id)
-		}
-	}
+	a.active[key] = -1
+	a.wg.Add(1)
 	return true
 }
 
-func (a *activities) expire(now time.Time) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for id, j := range a.jobs {
-		end := j.snapshot().FinishedAt
-		if end != nil && now.Sub(*end) >= jobRetention {
-			delete(a.jobs, id)
+func (a *activities) endRemoval(key string, removed bool) {
+	if removed {
+		a.jobsMu.Lock()
+		for id, j := range a.jobs {
+			if j.owner == key {
+				delete(a.jobs, id)
+			}
 		}
+		a.completed = slices.DeleteFunc(a.completed, func(f finishedJob) bool { return a.jobs[f.id] == nil })
+		a.jobsMu.Unlock()
 	}
+	a.mu.Lock()
+	delete(a.active, key)
+	a.wg.Done()
+	a.mu.Unlock()
+}
+
+type finishedJob struct {
+	id string
+	at time.Time
+}
+
+// Only completed jobs count against retention. No job or log lock is taken
+// while looking up another job or admitting a command or transfer.
+func (a *activities) trimLocked(now time.Time) {
+	for len(a.completed) > 0 && (len(a.completed) > jobHistory || now.Sub(a.completed[0].at) >= jobRetention) {
+		delete(a.jobs, a.completed[0].id)
+		a.completed[0] = finishedJob{}
+		a.completed = a.completed[1:]
+	}
+}
+
+func (a *activities) expire(now time.Time) {
+	a.jobsMu.Lock()
+	defer a.jobsMu.Unlock()
+	a.trimLocked(now)
 }
 
 func (a *activities) add(j *job) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	// Never evict an active job. Active jobs are bounded by the slot limit.
-	if len(a.jobs) >= jobHistory {
-		var oldest *time.Time
-		var remove string
-		for id, other := range a.jobs {
-			end := other.snapshot().FinishedAt
-			if end != nil && (oldest == nil || end.Before(*oldest)) {
-				oldest, remove = end, id
-			}
-		}
-		delete(a.jobs, remove)
-	}
+	a.jobsMu.Lock()
+	defer a.jobsMu.Unlock()
 	a.jobs[j.state.ID] = j
 }
 
+func (a *activities) finish(j *job, res *executor.Result, err error) {
+	j.finish(res, err)
+	a.jobsMu.Lock()
+	defer a.jobsMu.Unlock()
+	if a.jobs[j.state.ID] == j {
+		now := time.Now()
+		a.completed = append(a.completed, finishedJob{id: j.state.ID, at: now})
+		a.trimLocked(now)
+	}
+}
+
 type job struct {
-	owner   string
-	cancel  context.CancelFunc
-	done    chan struct{}
-	mu      sync.Mutex
-	state   sandbox.Job
-	log     []byte
-	changed chan struct{}
+	budget    resource.Budget
+	namespace string
+	owner     string
+	cancel    context.CancelFunc
+	done      chan struct{}
+	mu        sync.Mutex
+	state     sandbox.Job
+	log       []byte
+	changed   chan struct{}
 }
 
 func (j *job) snapshot() sandbox.Job {
@@ -176,7 +200,7 @@ func (r *Runner) StartJob(ctx context.Context, id sandbox.Identity, req sandbox.
 	if err != nil {
 		return sandbox.Job{}, err
 	}
-	run, err := r.reserve(ctx, id, req.Command, timeout, background)
+	run, err := r.reserve(ctx, id, req.Command, timeout)
 	if err != nil {
 		return sandbox.Job{}, err
 	}
@@ -184,7 +208,7 @@ func (r *Runner) StartJob(ctx context.Context, id sandbox.Identity, req sandbox.
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	state := sandbox.Job{ID: hex.EncodeToString(nonce[:]), Status: "running", StartedAt: time.Now().UTC()}
-	j := &job{state: state, owner: run.key, log: make([]byte, min(maxJobLog, r.opts.MaxStdoutBytes)), cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	j := &job{budget: run.budget, state: state, owner: run.key, namespace: id.Namespace, log: make([]byte, min(maxJobLog, run.spec.MaxStdout)), cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	r.work.add(j)
 	run.spec.Stdout, run.spec.Stderr = j, j
 	go func() {
@@ -192,7 +216,7 @@ func (r *Runner) StartJob(ctx context.Context, id sandbox.Identity, req sandbox.
 		res, err := executor.Run(jobCtx, run.spec)
 		// Publish completion only after releasing the execution slot.
 		run.release()
-		j.finish(res, err)
+		r.work.finish(j, res, err)
 	}()
 	return state, nil
 }
@@ -202,15 +226,19 @@ func (r *Runner) Jobs(ctx context.Context, id sandbox.Identity) ([]sandbox.Job, 
 	if err != nil {
 		return nil, err
 	}
-	r.work.expire(time.Now())
-	jobs := []sandbox.Job{}
-	r.work.mu.Lock()
+	r.work.jobsMu.Lock()
+	r.work.trimLocked(time.Now())
+	var owned []*job
 	for _, j := range r.work.jobs {
 		if j.owner == caller.Key() {
-			jobs = append(jobs, j.snapshot())
+			owned = append(owned, j)
 		}
 	}
-	r.work.mu.Unlock()
+	r.work.jobsMu.Unlock()
+	jobs := make([]sandbox.Job, 0, len(owned))
+	for _, j := range owned {
+		jobs = append(jobs, j.snapshot())
+	}
 	sort.Slice(jobs, func(i, k int) bool { return jobs[i].StartedAt.After(jobs[k].StartedAt) })
 	return jobs, nil
 }
@@ -220,9 +248,9 @@ func (r *Runner) findJob(ctx context.Context, id sandbox.Identity, jobID string)
 	if err != nil {
 		return nil, err
 	}
-	r.work.expire(time.Now())
-	r.work.mu.Lock()
-	defer r.work.mu.Unlock()
+	r.work.jobsMu.Lock()
+	defer r.work.jobsMu.Unlock()
+	r.work.trimLocked(time.Now())
 	j := r.work.jobs[jobID]
 	if j == nil || j.owner != caller.Key() {
 		return nil, sandbox.NotFound("job not found")
@@ -243,6 +271,10 @@ func (r *Runner) StopJob(ctx context.Context, id sandbox.Identity, jobID string)
 	if err != nil {
 		return sandbox.Job{}, err
 	}
+	return stopJob(ctx, j)
+}
+
+func stopJob(ctx context.Context, j *job) (sandbox.Job, error) {
 	j.cancel()
 	select {
 	case <-j.done:
@@ -318,4 +350,52 @@ func (j *job) outputLocked(offset int64, limit int) sandbox.JobOutput {
 	out.Output = string(data)
 	out.Done = j.state.FinishedAt != nil && out.NextOffset == total
 	return out
+}
+
+func taskInfo(j *job, state sandbox.Job) sandbox.TaskInfo {
+	return sandbox.TaskInfo{ID: state.ID, IdentityHash: j.owner, Namespace: j.namespace, Status: state.Status, StartedAt: state.StartedAt, FinishedAt: state.FinishedAt}
+}
+
+func (r *Runner) Tasks(allows func(string) bool) []sandbox.TaskInfo {
+	r.work.jobsMu.Lock()
+	r.work.trimLocked(time.Now())
+	list := make([]*job, 0, len(r.work.jobs))
+	for _, j := range r.work.jobs {
+		list = append(list, j)
+	}
+	r.work.jobsMu.Unlock()
+	out := make([]sandbox.TaskInfo, 0)
+	for _, j := range list {
+		if allows(j.namespace) {
+			task := taskInfo(j, j.snapshot())
+			if task.Status == "running" {
+				task.PolicyChanged = r.Settings().Admission().JobPolicyChanged(j.owner, j.namespace, j.budget)
+			}
+			out = append(out, task)
+		}
+	}
+	sort.Slice(out, func(i, k int) bool { return out[i].StartedAt.After(out[k].StartedAt) })
+	return out
+}
+
+func (r *Runner) StopTask(ctx context.Context, id, actor, requestID string, allows func(namespace, key string) bool) (sandbox.TaskInfo, error) {
+	r.work.jobsMu.Lock()
+	r.work.trimLocked(time.Now())
+	j := r.work.jobs[id]
+	r.work.jobsMu.Unlock()
+	if j == nil || !allows(j.namespace, j.owner) {
+		return sandbox.TaskInfo{}, sandbox.NotFound("task not found")
+	}
+	event := audit.Event{Actor: actor, RequestID: requestID, Action: "task.stop.request", Target: id}
+	if j.namespace != "" {
+		event.Namespaces = []string{j.namespace}
+	}
+	if err := audit.Record(r.state.DB().WithContext(ctx), event); err != nil {
+		return sandbox.TaskInfo{}, err
+	}
+	state, err := stopJob(ctx, j)
+	if err != nil {
+		return sandbox.TaskInfo{}, err
+	}
+	return taskInfo(j, state), nil
 }

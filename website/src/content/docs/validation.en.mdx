@@ -1,67 +1,57 @@
 ---
 icon: ChartNoAxesCombined
-title: Performance and security report
-description: Inspect Runbox command latency, successful throughput, file transfer and isolation tests on a two-CPU Linux container. Download the PDF, raw data and LaTeX sources.
+title: Performance and security
+description: Runbox v0.4.0 measurements of large workspaces, command latency, transfer integrity, concurrent requests and two-Worker recovery. Download the report and data.
 ---
 
-21 December 2026 · Linux container · 2 CPUs · 2 GiB RAM · loopback · tmpfs
+December 22, 2026 · v0.4.0 development build · Linux amd64
 
-A short command took **3.99 ms** at the median. Adding 10,000 empty files raised that to **75.51 ms**. A direct 4 KiB read in the larger workspace took **0.63 ms**. When the path is known, use the [text API](/en/guide/agent#search-and-edit).
+Across 60 warm samples a short shell command took **3.09 ms** at the median. Reading 4 KiB took **0.95 ms**. A separate experiment measured a median of **3.78 ms** for short commands in a workspace with 300,000 source files.
 
-[Read the 13-page PDF (Chinese)](/reports/runbox_benchmark_report.pdf) · [Download LaTeX and raw data](/reports/runbox_benchmark_sources.zip)
+[Read the PDF in Chinese](/reports/runbox_benchmark_report.pdf) · [Download the LaTeX sources and data](/reports/runbox_benchmark_sources.zip)
 
-## Correctness and security
+## Workspace size
 
-| Suite | Passed | Coverage |
-| --- | --- | --- |
-| Go core and SDK | 96 distinct tests | 90 on Windows plus 6 Linux-only tests |
-| Python and Node.js SDKs | 17 and 9 | Request and response handling |
-| Image integration | 7 | Identity persistence, archive limits, Chinese LaTeX and shutdown |
-| Security and recovery | 29 | Authentication, file isolation, job visibility, timeout, quotas and cleanup |
+The development container had two CPUs, 2 GiB of memory, tmpfs and persistent HTTP connections over loopback. The test alternated between four workspaces, measuring `printf ok` and a four-byte overwrite 100 times each. The output directory stayed empty. All times are in milliseconds.
 
-Ten Linux runner tests initially failed. Moving the temporary directory made the workspace accessible to the unprivileged child process. Restoring tini as PID 1 resolved the last UID reclamation failure. All 28 runner tests then passed with the same binary. The archive includes the initial failures.
+| Source files | Command P50 | P95 | P99 | Write P50 |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 3.75 | 5.01 | 6.96 | 1.24 |
+| 10,000 | 3.61 | 4.91 | 5.48 | 1.22 |
+| 100,000 | 3.79 | 5.37 | 6.14 | 1.29 |
+| 300,000 | 3.78 | 4.72 | 5.09 | 1.27 |
 
-With a 64 KiB quota, a command wrote 128 KiB. The next command returned `409 quota_exceeded`. Deleting the file via HTTP restored access. Enforce hard limits at the storage layer.
+There is no workspace file-count quota. Artifact discovery still walks `out/`. Use `skip_outputs: true` when you only need command output.
 
 ## Throughput
 
 <Throughput lang="en" />
 
-Each client used a separate identity and a persistent connection, running 16 sequential `printf ok` commands per round for five rounds. Rates are the median successful requests per second. Rejected requests are reported separately.
+The chart uses eight explicit execution slots, zero queue capacity and a distinct identity per client. Each client submitted 16 requests per trial. The chart shows median successful requests per second across five trials. With 16 clients, 61.72% of requests returned `409 busy`. In the default configuration with no concurrency limit, eight clients sharing one identity completed all 640 requests with a median throughput of 351.94 commands per second.
 
-| Slots | Clients | Successful / total | Rejected | Successes/s |
-| --- | --- | --- | --- | --- |
-| 2 | 2 | 160 / 160 | 0% | 547.34 |
-| 2 | 8 | 239 / 640 | 62.66% | 273.43 |
-| 8 | 8 | 640 / 640 | 0% | 527.96 |
-| 8 | 16 | 702 / 1,280 | 45.16% | 364.49 |
+## Isolation and cluster recovery
 
-Sharing one identity across eight clients reduced throughput to 378.45 successes/s at eight slots. Foreground commands for a single identity are serialized.
+- 17 Linux Go packages, 16 standalone integration tests and 29 functional and isolation checks passed. The three SDKs exercised HTTP, terminals and MCP.
+- In the two-Worker test the Controller recorded zero uploaded or downloaded file bytes during the measured window. After an offline volume rebind on the same host, files remained intact and previous access credentials were rejected.
+- The 45-second mixed workload completed 116 requests. Both Workers returned to 12 open file descriptors. The Controller retained two more than at baseline. This short run cannot establish long-term trends.
 
-## Latency and file transfer
+## First placement and cache hits
 
-Median of 60 warm measurements per operation in the baseline workspace.
+A separate HTTPS cluster took 10.60 seconds from test resource creation to both Workers reporting ready. The Python SDK resolved and ran a short command for each of 32 fresh identities, then repeated the calls. Each Worker received 16 identities. Controller resolution counts increased by 32 on the first pass and zero on the second.
 
-| Operation | Median |
-| --- | --- |
-| Read 4 KiB | 0.58 ms |
-| Overwrite 4 KiB | 1.00 ms |
-| Short command | 3.99 ms |
-| One rg match | 9.87 ms |
-| Build a one-page Chinese document and verify page count | 1.01 s |
+| Operation | P50 (ms) | P95 (ms) | P99 (ms) |
+| --- | ---: | ---: | ---: |
+| First placement and authorization | 22.207 | 27.572 | 64.519 |
+| Local SDK lookup | 0.028 | 0.047 | 0.050 |
+| First command | 35.152 | 62.274 | 128.175 |
+| Repeated command | 6.264 | 10.217 | 12.003 |
 
-A streaming command with a deliberate 100 ms wait produced its first output in 2.88 ms and finished in 105.88 ms.
+Command timing starts after explicit resolution. With 32 samples per group the reported P99 is the maximum.
 
-| Payload | Median upload | Median download | Read last 1 MiB |
-| --- | --- | --- | --- |
-| 1 MiB | 190.49 MiB/s | 577.10 MiB/s | 2.23 ms |
-| 8 MiB | 227.07 MiB/s | 658.29 MiB/s | 1.98 ms |
-| 16 MiB | 229.12 MiB/s | 638.05 MiB/s | 2.53 ms |
+## Kernel resource limits
 
-All 30 round trips matched their SHA-256 digests and 30 range reads returned the expected bytes.
+An isolated Linux 6.8 guest recorded CPU throttling and a rejected process for a constrained identity. With a 16 MiB memory ceiling, the kernel stopped a 32 MiB read. A separate identity continued executing commands.
 
-## Reproduction and limits
+With the eBPF filter attached, all four network modes handled a reserved test address as expected. Separate ingress and egress tests each admitted 65,084 bytes and dropped 92,100 bytes in the limited direction. The loopback experiment measures policy behavior only.
 
-The tested binary matched the workspace snapshot from 21 December 2026. Results exclude public networking, TLS and gateways. Tests did not benchmark protocols against each other, rebuild all three images independently, or assess long-term stability, kernel isolation or dependency vulnerabilities.
-
-[Scripts, samples and reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks) · [Deployment guidance](/en/guide/deploy)
+Service tests used the same Linux binary mounted into existing development images. The three release images still need individual builds. Default Compose does not enable kernel delegation. Identities share a kernel. See [reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks).

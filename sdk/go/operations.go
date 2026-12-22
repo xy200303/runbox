@@ -4,6 +4,7 @@ import "time"
 
 // Command describes a shell command without attachments.
 type Command struct {
+	SkipOutputs    bool   `json:"skip_outputs,omitempty"`
 	Command        string `json:"command"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }

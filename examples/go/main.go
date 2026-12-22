@@ -1,7 +1,7 @@
 // Command example shows the small end-to-end flow: run Python and download the
 // artifact by its workspace-relative path.
 //
-//	RUNBOX_URL=http://localhost:8099 RUNBOX_API_KEY=... go run ./examples/go
+//	RUNBOX_URL=http://localhost:8099 RUNBOX_TOKEN=... go run ./examples/go
 package main
 
 import (
@@ -19,8 +19,8 @@ func main() {
 	baseURL := envOr("RUNBOX_URL", "http://localhost:8099")
 	client, err := sandbox.NewClient(sandbox.ClientOptions{
 		BaseURL:  baseURL,
-		APIKey:   os.Getenv("RUNBOX_API_KEY"),
-		Identity: sandbox.ScopedIdentity(envOr("RUNBOX_NAMESPACE", "demo"), envOr("RUNBOX_PRINCIPAL", "alice")),
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: sandbox.ScopedIdentity(envOr("RUNBOX_NAMESPACE", "demo"), envOr("RUNBOX_IDENTITY", "alice")),
 	})
 	if err != nil {
 		log.Fatal(err)

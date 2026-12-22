@@ -1,13 +1,12 @@
 # Agent protocols and SDKs
 
-Use Runbox 0.3.0 or later for the runner and SDKs. Use `GET /v1/capabilities`
+Use matching v0.4.0 releases for the runner and SDKs. Use `GET /v1/capabilities`
 to check `features.text_api`, `apply_patch`, `jobs`, `exec_stream`,
 `terminal` and `mcp`. Earlier images may lack these endpoints.
 
 All examples assume the [normal authentication and identity headers](api.md#authentication-and-identity).
 Use one client per identity or the SDK's explicit identity override. A
-trusted application chooses the caller identity. The runner key grants
-access to every identity, so keep it on the application server.
+trusted application chooses the caller identity. Store each business token on the backend and restrict its namespace grants.
 
 | Operation | HTTP endpoint | Go | Python | Node |
 |---|---|---|---|---|
@@ -24,6 +23,23 @@ access to every identity, so keep it on the application server.
 | Stop a job | `DELETE /v1/jobs/{id}` | `StopJob` | `stop_job` | `stopJob` |
 | Interactive terminal | `GET /v1/terminal` with WebSocket upgrade | `OpenTerminal` | `terminal` | `openTerminal` |
 | MCP Streamable HTTP | `/mcp` | `ConnectMCP` | `mcp` | `connectMCP` |
+
+## Reusable interpreters
+
+| Operation | HTTP | Go | Python | Node |
+|---|---|---|---|---|
+| Start | `POST /v1/sessions` | `CreateSession` | `create_session` | `createSession` |
+| List | `GET /v1/sessions` | `Sessions` | `sessions` | `sessions` |
+| Inspect | `GET /v1/sessions/{id}` | `Session` | `session` | `session` |
+| Run code | `POST /v1/sessions/{id}/exec` | `ExecSession` | `exec_session` | `execSession` |
+| Close | `DELETE /v1/sessions/{id}` | `CloseSession` | `close_session` | `closeSession` |
+
+Start with `{"runtime":"python","idle_timeout_seconds":30,"lifetime_seconds":120}`.
+Choose `shell`, `python` or `node` when the corresponding `session_*` feature is available.
+Each exec takes `{"code":"print(6*7)","timeout_seconds":10}`. Print results explicitly.
+Standard output and error share one bounded stream. One interpreter processes one snippet
+at a time, holds a gateway slot while alive and ends on timeout or shutdown. Use independent
+interpreters for parallel work. All operations require execute permission on the same identity.
 
 ## Streaming execution
 
@@ -123,7 +139,7 @@ matches within one file, use `PATCH /v1/text`.
 Connect to `ws://host:8099/v1/terminal` or `wss://...` with authentication
 and identity in the handshake headers. Use a trusted server-side relay for
 browser sessions. Native browser WebSocket constructors cannot supply the
-required arbitrary headers. Never put the runner key in a URL or browser
+required arbitrary headers. Never put the business token in a URL or browser
 bundle. Configure the proxy to permit HTTP/1.1 upgrade and long reads.
 
 Send a JSON text frame within ten seconds. The default command is
@@ -153,7 +169,7 @@ headers on every request. Identity is taken only from authenticated HTTP
 headers. There is no separate agent process or HTTP loopback call. The
 available tools are `execute_command`, `read_file`, `write_file`, `edit_file`,
 `list_directory`, `apply_patch`, `start_job`, `list_jobs`,
-`get_job`, `job_output` and `stop_job`. Use `tools/list` for input schemas.
+`get_job`, `job_output`, `stop_job`, `create_session`, `list_sessions`, `get_session`, `exec_session` and `close_session`. Use `tools/list` for input schemas.
 Use the HTTP file endpoints for binary uploads and downloads.
 
 The [Go](../sdk/go/README.md), [Node](../sdk/node/README.md) and

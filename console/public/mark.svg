@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-label="Runbox">
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .right { fill: #3968E8 }
+      .left { fill: #669BFF }
+      .star { fill: #83BBFF }
+    }
+  </style>
+  <path class="right" fill="#183EA9" d="M6 29 20 22V37L48 51 76 37V22L90 29V65Q90 72 82 76L48 93 14 76Q6 72 6 65Z"/>
+  <path class="left" fill="#295CEF" d="M6 29 20 22V37L48 51V93L14 76Q6 72 6 65Z"/>
+  <path class="star" fill="#3377F8" d="M48 1Q53 18 70 23 53 28 48 45 43 28 26 23 43 18 48 1Z"/>
+</svg>

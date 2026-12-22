@@ -4,7 +4,7 @@ title: Agent 接入
 description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式命令、后台任务与交互式终端。
 ---
 
-以下操作需要 Runbox 0.3.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `client`。接入时使用[相同的身份头](/guide/identity)，将 Runner 密钥保存在服务端。
+以下操作需要 Runbox 0.4.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `client`。接入时使用[相同的身份头](/guide/identity)，将业务 Token 保存在服务端。
 
 ## 选择执行方式
 
@@ -15,7 +15,7 @@ description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式�
 | 提交耗时测试 | `POST /v1/jobs` | 已受理的任务继续运行 |
 | 调试交互式程序 | `GET /v1/terminal` 升级为 WebSocket | 关闭终端 |
 
-Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 [HTTP 流式传输](/guide/api#下载)。
+Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 [HTTP 流式传输](/guide/api#上传与下载)。
 
 ## 搜索和编辑文件
 
@@ -101,3 +101,18 @@ async def inspect(client):
 ```
 
 参阅 [Go、Python 和 Node.js 的接口对照表](https://github.com/xy200303/runbox/blob/main/docs/agent-api.md)。
+
+## 复用解释器进程
+
+选择 `shell`、`python` 或 `node`，可跨请求保留变量、工作目录和导入的包。用打印语句输出结果。同一个解释器按顺序处理代码，多个会话和普通命令通过同一资源网关并行执行。执行超时会关闭会话，需要断线后继续执行时选后台任务。
+
+```python
+session = client.create_session("python", idle_timeout_seconds=30, lifetime_seconds=120)
+try:
+    client.exec_session(session["id"], "values = [12, 30]")
+    print(client.exec_session(session["id"], "print(sum(values))")["stdout"])
+finally:
+    client.close_session(session["id"])
+```
+
+MCP · `create_session`, `list_sessions`, `get_session`, `exec_session`, `close_session`.

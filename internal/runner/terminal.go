@@ -26,7 +26,7 @@ func (r *Runner) Terminal(ctx context.Context, id sandbox.Identity, start sandbo
 	if err != nil {
 		return 0, err
 	}
-	run, err := r.reserve(ctx, id, start.Command, timeout, background)
+	run, err := r.reserve(ctx, id, start.Command, timeout)
 	if err != nil {
 		return 0, err
 	}

@@ -93,8 +93,7 @@ func (s *Server) handleStream(c *gin.Context) {
 		}
 		return err
 	}
-	timeout := time.Duration(min(int64(req.TimeoutSeconds), int64(s.cfg.MaxTimeout/time.Second))) * time.Second
-	res, err := s.runner.Stream(ctx, id, req.Command, timeout, &eventWriter{kind: "stdout", send: send}, &eventWriter{kind: "stderr", send: send})
+	res, err := s.runner.RunCommand(ctx, id, req, &eventWriter{kind: "stdout", send: send}, &eventWriter{kind: "stderr", send: send})
 	if err != nil {
 		_ = send(eventError(err))
 		return

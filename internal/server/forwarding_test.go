@@ -25,7 +25,7 @@ func TestHTTPFileRelay(t *testing.T) {
 			}
 			return
 		}
-		if _, err := client.Upload(r.Context(), "stream.bin", r.Body, r.ContentLength); err != nil {
+		if _, err := client.Upload(r.Context(), "files/stream.bin", r.Body, r.ContentLength); err != nil {
 			http.Error(w, err.Error(), 502)
 			return
 		}

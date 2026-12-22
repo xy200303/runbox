@@ -2,123 +2,54 @@
 package workspace
 
 import (
-	"io/fs"
+	"fmt"
 	"os"
-	"path/filepath"
-	"time"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-// Ensure prepares the private directory and hands newly created entries to
-// its owner. UID zero leaves ownership unchanged for local development.
-func Ensure(workspace string, uid int) error {
-	// The workspaces root is runner-owned, so the workspace path cannot
-	// normally be a link. Replace anything unexpected before using it as a
-	// root for MkdirAll/Chmod, both of which follow symlinks.
-	if info, err := os.Lstat(workspace); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			if err := os.RemoveAll(workspace); err != nil {
-				return err
-			}
-		}
-	} else if !os.IsNotExist(err) {
+// VerifyRoot checks only the private root itself. It never walks or repairs contents.
+func VerifyRoot(dir string, uid int) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
 		return err
 	}
-	createdRoot := false
-	if _, err := os.Lstat(workspace); os.IsNotExist(err) {
-		createdRoot = true
+	if !info.IsDir() || (uid > 0 && statUID(info) != uid) {
+		return fmt.Errorf("invalid workspace owner or directory")
 	}
-	if err := os.MkdirAll(workspace, 0o750); err != nil {
-		return err
-	}
-	if err := os.Chmod(workspace, 0o750); err != nil {
-		return err
-	}
-	if uid > 0 && createdRoot {
-		if err := os.Lchown(workspace, uid, uid); err != nil {
-			return err
-		}
-	}
-	specs := []struct {
-		rel  string
-		mode fs.FileMode
-	}{
-		{sandbox.KindFiles, 0o750},
-		{sandbox.KindOut, 0o750},
-		{".tmp", 0o700},
-		{".cache", 0o700},
-		{".config", 0o700},
-		{".local", 0o700},
-		{".npm-global", 0o700},
-		{".npm-cache", 0o700},
-	}
-	for _, spec := range specs {
-		created, err := ensureSubdir(workspace, spec.rel, spec.mode)
-		if err != nil {
-			return err
-		}
-		if uid > 0 && created {
-			full := filepath.Join(workspace, filepath.FromSlash(spec.rel))
-			if err := os.Lchown(full, uid, uid); err != nil {
-				return err
-			}
-		}
-	}
-
 	return nil
 }
 
-// RepairOwnership corrects a workspace imported from another UID range.
-// The common case only checks the three top-level directories.
-func RepairOwnership(root string, uid int) error {
-	if uid == 0 {
-		return nil
+// EnsureRoot is the only privileged setup. The parent is owned by Runbox.
+// Refuse stale or foreign data instead of modifying its permissions.
+func EnsureRoot(dir string, uid int) (bool, error) {
+	err := os.Mkdir(dir, 0750)
+	if os.IsExist(err) {
+		return false, VerifyRoot(dir, uid)
 	}
-	needs := false
-	for _, candidate := range []string{root, filepath.Join(root, sandbox.KindFiles), filepath.Join(root, sandbox.KindOut)} {
-		info, err := os.Stat(candidate)
-		if err != nil {
-			continue
-		}
-		if statUID(info) != uid {
-			needs = true
-			break
+	if err != nil {
+		return false, err
+	}
+	if uid > 0 {
+		if err = os.Lchown(dir, uid, uid); err != nil {
+			_ = os.Remove(dir)
+			return false, err
 		}
 	}
-	if !needs {
-		return nil
-	}
-	return filepath.WalkDir(root, func(current string, _ os.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if chownErr := os.Lchown(current, uid, uid); chownErr != nil {
-			return chownErr
-		}
-		return nil
-	})
+	return true, nil
 }
 
-// LastModified returns the most recent modification in the workspace tree.
-func LastModified(root string) (time.Time, error) {
-	info, err := os.Stat(root)
+// InitDirs runs after the worker has assumed the workspace UID.
+func InitDirs(dir string) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return time.Time{}, err
+		return err
 	}
-	latest := info.ModTime()
-	err = filepath.WalkDir(root, func(_ string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	defer root.Close()
+	for _, name := range []string{sandbox.KindOut, ".tmp", ".cache", ".config", ".local", ".npm-global", ".npm-cache"} {
+		if err := root.Mkdir(name, 0700); err != nil {
+			return err
 		}
-		entryInfo, err := entry.Info()
-		if err != nil {
-			return nil
-		}
-		if entryInfo.ModTime().After(latest) {
-			latest = entryInfo.ModTime()
-		}
-		return nil
-	})
-	return latest, err
+	}
+	return nil
 }

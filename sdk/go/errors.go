@@ -8,9 +8,11 @@ import (
 // Error is the typed error returned by both the HTTP client and the local
 // runner. Status is the HTTP status a server should use when exposing it.
 type Error struct {
-	Status  int    `json:"-"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Completed   []UploadedFile `json:"completed,omitempty"`
+	FailedIndex *int           `json:"failed_index,omitempty"`
+	Status      int            `json:"-"`
+	Code        string         `json:"code"`
+	Message     string         `json:"message"`
 }
 
 func (e *Error) Error() string { return e.Message }

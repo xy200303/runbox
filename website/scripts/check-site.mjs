@@ -17,7 +17,7 @@ assert(search.i18n)
 const ids = new Set(search.internalDocumentIDStore.internalIdToId)
 
 for (const path of ['/', '/guide/quickstart', '/guide/agent', '/guide/api', '/guide/identity',
-  '/guide/deploy', '/guide/latex', '/validation']) {
+  '/guide/deploy', '/guide/operations', '/guide/cluster', '/guide/latex', '/validation']) {
   assert(urls.has(origin + path), 'Missing public page: ' + path)
 }
 

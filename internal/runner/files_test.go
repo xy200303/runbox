@@ -2,6 +2,8 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -56,7 +58,7 @@ func TestOpenPathRejectsEscapes(t *testing.T) {
 			t.Fatalf("path %q must be rejected", candidate)
 		}
 	}
-	reader, name, err := executor.OpenPath(context.Background(), testID("alice"), "files/ok.txt")
+	reader, name, err := executor.OpenPath(context.Background(), testID("alice"), "ok.txt")
 	if err != nil {
 		t.Fatalf("open valid path: %v", err)
 	}
@@ -78,10 +80,7 @@ func TestOpenPathRejectsSymlinkEscape(t *testing.T) {
 		t.Fatalf("write outside: %v", err)
 	}
 	dir := executor.workspace(testKey(t, "alice"))
-	before, err := workspace.Scan(dir, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := workspace.SnapshotOutputs(dir)
 	if err := os.Symlink(outside, filepath.Join(dir, "out", "leak.txt")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
@@ -115,7 +114,7 @@ func TestUploadOverwrite(t *testing.T) {
 	}
 }
 
-func TestWorkspaceReplacesSymlinkedSubdir(t *testing.T) {
+func TestWorkspaceRejectsSymlinkedSubdir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks needs extra privileges on Windows")
 	}
@@ -132,15 +131,8 @@ func TestWorkspaceReplacesSymlinkedSubdir(t *testing.T) {
 	if err := os.Symlink(outside, filesDir); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if _, err := executor.SaveFile(context.Background(), testID("alice"), "new.txt", strings.NewReader("data"), 4); err != nil {
-		t.Fatalf("save through symlink: %v", err)
-	}
-	info, err := os.Lstat(filesDir)
-	if err != nil {
-		t.Fatalf("lstat files: %v", err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		t.Fatal("files/ was not replaced with a real directory")
+	if _, err := executor.SaveFile(context.Background(), testID("alice"), "files/new.txt", strings.NewReader("data"), 4); err == nil {
+		t.Fatal("accepted symlinked directory")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "new.txt")); !os.IsNotExist(err) {
 		t.Fatal("upload escaped through the symlinked directory")
@@ -152,7 +144,7 @@ func TestOpenPathRejectsFIFOWithoutBlocking(t *testing.T) {
 		t.Skip("FIFOs are a POSIX feature")
 	}
 	r := newTestRunner(t, nil)
-	identity := sandbox.TokenIdentity("fifo")
+	identity := sandbox.NewIdentity("fifo")
 	if _, err := r.Exec(context.Background(), identity, "mkdir -p out && mkfifo out/pipe", 0); err != nil {
 		t.Fatalf("prepare fifo: %v", err)
 	}
@@ -173,5 +165,54 @@ func TestOpenPathRejectsFIFOWithoutBlocking(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("OpenPath blocked on a FIFO")
+	}
+}
+
+func TestStreamingDownloadPinsWorkspace(t *testing.T) {
+	r := newTestRunner(t, nil)
+	ctx := context.Background()
+	id := testID("pin")
+	if _, err := r.SaveFile(ctx, id, "input", strings.NewReader("x"), 1); err != nil {
+		t.Fatal(err)
+	}
+	reader, _, err := r.OpenPath(ctx, id, "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := r.DeleteWorkspace(ctx, id); err == nil || apiCode(t, err) != "busy" {
+		t.Fatalf("cleanup with live file: %v", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DeleteWorkspace(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTruncatedStreamDoesNotReplace(t *testing.T) {
+	r := newTestRunner(t, nil)
+	ctx := context.Background()
+	id := testID("partial")
+	if _, err := r.SaveFile(ctx, id, "input", strings.NewReader("original"), 8); err != nil {
+		t.Fatal(err)
+	}
+	source, writer := io.Pipe()
+	go func() { _, _ = io.WriteString(writer, "partial"); _ = writer.CloseWithError(io.ErrUnexpectedEOF) }()
+	_, err := r.SaveFile(ctx, id, "input", source, -1)
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("expected read error, got %v", err)
+	}
+	reader, _, err := r.OpenPath(ctx, id, "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, reader); got != "original" {
+		t.Fatal(got)
+	}
+	matches, err := filepath.Glob(filepath.Join(r.workspace(testKey(t, "partial")), ".upload-*"))
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("temporary files %v %v", matches, err)
 	}
 }

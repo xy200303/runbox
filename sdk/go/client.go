@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -19,8 +19,10 @@ import (
 
 // ClientOptions configures an HTTP client.
 type ClientOptions struct {
+	// Cluster resolves each identity at the HTTPS Controller and connects directly to its Worker.
+	Cluster bool
 	BaseURL string
-	APIKey  string
+	Token   string
 	// Identity can be left empty for Health/Capabilities, or replaced per
 	// call with WithIdentity.
 	Identity   Identity
@@ -29,8 +31,9 @@ type ClientOptions struct {
 
 // Client talks to a Runbox runner over HTTP.
 type Client struct {
+	routes   *routeCache
 	baseURL  string
-	apiKey   string
+	token    string
 	identity Identity
 	http     *http.Client
 }
@@ -44,18 +47,29 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		return nil, BadRequest("base URL is required")
 	}
 	parsed, err := url.Parse(base)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, BadRequest("base URL must be an absolute http(s) URL")
+	}
+	var routes *routeCache
+	if opts.Cluster {
+		if parsed.Scheme != "https" || parsed.Hostname() == "" || base != "https://"+parsed.Host || strings.TrimSpace(opts.Token) == "" {
+			return nil, BadRequest("cluster requires an HTTPS controller origin and token")
+		}
+		routes = &routeCache{entries: make(map[string]*routeEntry)}
 	}
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 6 * time.Minute}
 	}
+	// The SDK must never forward bearer credentials or replay mutations on redirects.
+	transport := *httpClient
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
+		routes:   routes,
 		baseURL:  base,
-		apiKey:   opts.APIKey,
+		token:    opts.Token,
 		identity: opts.Identity,
-		http:     httpClient,
+		http:     &transport,
 	}, nil
 }
 
@@ -71,7 +85,7 @@ func (c *Client) WithIdentity(identity Identity) *Client {
 }
 
 func (c *Client) scoped(identity Identity) (*Client, error) {
-	if identity.Mode() == "" {
+	if identity == (Identity{}) {
 		identity = c.identity
 	}
 	if err := identity.Validate(); err != nil {
@@ -124,10 +138,7 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 
 	var response *http.Response
 	if len(req.Files) == 0 {
-		payload := struct {
-			Command        string `json:"command"`
-			TimeoutSeconds int    `json:"timeout_seconds"`
-		}{req.Command, secondsCeil(timeout)}
+		payload := Command{Command: req.Command, TimeoutSeconds: secondsCeil(timeout), SkipOutputs: req.SkipOutputs}
 		body, err := json.Marshal(payload)
 		if err != nil {
 			return nil, Internal(err.Error())
@@ -153,16 +164,15 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 				pw.CloseWithError(err)
 				return
 			}
-			for _, file := range req.Files {
-				part, err := writer.CreateFormFile("files", file.Name)
-				if err != nil {
+			if req.SkipOutputs {
+				if err := writer.WriteField("skip_outputs", "true"); err != nil {
 					pw.CloseWithError(err)
 					return
 				}
-				if _, err := io.Copy(part, file.Reader); err != nil {
-					pw.CloseWithError(err)
-					return
-				}
+			}
+			if err := writeParts(writer, req.Files); err != nil {
+				pw.CloseWithError(err)
+				return
 			}
 			if err := writer.Close(); err != nil {
 				pw.CloseWithError(err)
@@ -212,34 +222,25 @@ func (c *Client) SaveFile(ctx context.Context, identity Identity, name string, r
 	return uploaded.Path, nil
 }
 
-// Upload sends one file to the bound identity's files/ directory.
-func (c *Client) Upload(ctx context.Context, name string, reader io.Reader, size int64) (*UploadedFile, error) {
+// Upload writes directly to a workspace path. Use size -1 for a stream of unknown length.
+func (c *Client) Upload(ctx context.Context, remotePath string, reader io.Reader, size int64) (*UploadedFile, error) {
 	if err := c.requireIdentity(); err != nil {
 		return nil, err
 	}
-	pr, pw := io.Pipe()
-	writer := multipart.NewWriter(pw)
-	go func() {
-		defer pw.Close()
-		part, err := writer.CreateFormFile("file", name)
-		if err != nil {
-			pw.CloseWithError(err)
-			return
-		}
-		if _, err := io.Copy(part, reader); err != nil {
-			pw.CloseWithError(err)
-			return
-		}
-		if err := writer.Close(); err != nil {
-			pw.CloseWithError(err)
-		}
-	}()
-	request, err := c.newRequest(ctx, http.MethodPost, "/v1/files", pr, writer.FormDataContentType())
-	if err != nil {
-		pr.Close()
+	if _, err := NormalizeRel(remotePath); err != nil {
 		return nil, err
 	}
-	response, err := c.send(request)
+	if reader == nil {
+		return nil, BadRequest("missing file body")
+	}
+	req, err := c.newRequest(ctx, http.MethodPut, "/v1/path?path="+url.QueryEscape(remotePath), struct{ io.Reader }{reader}, "application/octet-stream")
+	if err != nil {
+		return nil, err
+	}
+	if size > 0 {
+		req.ContentLength = size
+	}
+	response, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}
@@ -264,16 +265,9 @@ func (c *Client) UploadBatch(ctx context.Context, files []FileUpload) ([]Uploade
 	writer := multipart.NewWriter(pw)
 	go func() {
 		defer pw.Close()
-		for _, file := range files {
-			part, err := writer.CreateFormFile("files", file.Name)
-			if err != nil {
-				pw.CloseWithError(err)
-				return
-			}
-			if _, err := io.Copy(part, file.Reader); err != nil {
-				pw.CloseWithError(err)
-				return
-			}
+		if err := writeParts(writer, files); err != nil {
+			pw.CloseWithError(err)
+			return
 		}
 		if err := writer.Close(); err != nil {
 			pw.CloseWithError(err)
@@ -383,8 +377,8 @@ func (c *Client) OpenPathWithOptions(ctx context.Context, identity Identity, pat
 	if err != nil {
 		return nil, PathMeta{}, err
 	}
-	if strings.TrimSpace(path) == "" {
-		return nil, PathMeta{}, BadRequest("path is required")
+	if _, err := NormalizeRel(path); err != nil {
+		return nil, PathMeta{}, err
 	}
 	request, err := client.newRequest(ctx, http.MethodGet, "/v1/path?path="+url.QueryEscape(path), nil, "")
 	if err != nil {
@@ -420,14 +414,14 @@ func (c *Client) DownloadPathTo(ctx context.Context, identity Identity, path str
 	return name, n, nil
 }
 
-// UploadBytes uploads an in-memory buffer to the bound identity's files/ directory.
+// UploadBytes uploads an in-memory buffer to the requested remote path.
 func (c *Client) UploadBytes(ctx context.Context, name string, data []byte) (*UploadedFile, error) {
 	return c.Upload(ctx, name, bytes.NewReader(data), int64(len(data)))
 }
 
 // UploadFile uploads a local file and returns its workspace-relative path.
-func (c *Client) UploadFile(ctx context.Context, path string) (*UploadedFile, error) {
-	file, err := os.Open(path)
+func (c *Client) UploadFile(ctx context.Context, remotePath, localPath string) (*UploadedFile, error) {
+	file, err := os.Open(localPath)
 	if err != nil {
 		return nil, BadRequest(err.Error())
 	}
@@ -436,7 +430,7 @@ func (c *Client) UploadFile(ctx context.Context, path string) (*UploadedFile, er
 	if err != nil {
 		return nil, BadRequest(err.Error())
 	}
-	return c.Upload(ctx, filepath.Base(path), file, info.Size())
+	return c.Upload(ctx, remotePath, file, info.Size())
 }
 
 // IsReady calls GET /ready. A 503 answer means "not ready", not a failure, so
@@ -548,7 +542,7 @@ func (c *Client) List(ctx context.Context, identity Identity, path string) ([]Li
 		Entries []ListEntry `json:"entries"`
 	}
 	endpoint := "/v1/list"
-	if strings.TrimSpace(path) != "" {
+	if path != "" {
 		endpoint += "?path=" + url.QueryEscape(path)
 	}
 	if err := client.doJSON(ctx, http.MethodGet, endpoint, nil, &payload); err != nil {
@@ -599,21 +593,33 @@ func (c *Client) doJSON(ctx context.Context, method, endpoint string, body io.Re
 }
 
 func (c *Client) newRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
-	request, err := http.NewRequestWithContext(ctx, method, c.baseURL+endpoint, body)
+	base, token := c.baseURL, c.token
+	direct := c.isDataPath(endpoint)
+	if direct {
+		route, err := c.Resolve(ctx)
+		if err != nil {
+			return nil, err
+		}
+		base, token = route.Endpoint, route.AccessToken
+		ctx = context.WithValue(ctx, workerRequest{}, endpoint)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, base+endpoint, body)
 	if err != nil {
 		return nil, Internal(err.Error())
 	}
 	request.Header.Set("User-Agent", "runbox-go/"+Version)
 	request.Header.Set("Accept", "application/json")
-	if c.apiKey != "" {
-		request.Header.Set("Authorization", "Bearer "+c.apiKey)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	switch c.identity.Mode() {
-	case "token":
-		request.Header.Set("X-Runbox-Identity", c.identity.Token)
-	case "scoped":
-		request.Header.Set("X-Runbox-Namespace", c.identity.Namespace)
-		request.Header.Set("X-Runbox-Principal", c.identity.Principal)
+	if !direct && c.identity != (Identity{}) {
+		if err := c.identity.Validate(); err != nil {
+			return nil, err
+		}
+		request.Header.Set("X-Runbox-Identity", c.identity.ID)
+		if c.identity.Namespace != "" {
+			request.Header.Set("X-Runbox-Namespace", c.identity.Namespace)
+		}
 	}
 	if contentType != "" {
 		request.Header.Set("Content-Type", contentType)
@@ -633,7 +639,13 @@ func (c *Client) doRaw(request *http.Request) (*http.Response, error) {
 }
 
 func (c *Client) send(request *http.Request) (*http.Response, error) {
-	response, err := c.doRaw(request)
+	var response *http.Response
+	var err error
+	if endpoint, ok := request.Context().Value(workerRequest{}).(string); ok && c.isDataPath(endpoint) && request.Header.Get("X-Runbox-Identity") == "" {
+		response, err = c.sendWorker(request, endpoint)
+	} else {
+		response, err = c.doRaw(request)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -645,10 +657,7 @@ func (c *Client) send(request *http.Request) (*http.Response, error) {
 }
 
 func decodeAPIError(response *http.Response) error {
-	var payload struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-	}
+	var payload Error
 	body, _ := io.ReadAll(io.LimitReader(response.Body, 1<<20))
 	_ = json.Unmarshal(body, &payload)
 	message := strings.TrimSpace(payload.Message)
@@ -662,7 +671,8 @@ func decodeAPIError(response *http.Response) error {
 	if code == "" {
 		code = fmt.Sprintf("http_%d", response.StatusCode)
 	}
-	return &Error{Status: response.StatusCode, Code: code, Message: message}
+	payload.Status, payload.Code, payload.Message = response.StatusCode, code, message
+	return &payload
 }
 
 func responseFilename(response *http.Response) string {
@@ -686,4 +696,35 @@ func secondsCeil(d time.Duration) int {
 		seconds = 1
 	}
 	return seconds
+}
+
+// Keep destination names in a JSON field. Multipart filenames may lose directories.
+func writeParts(w *multipart.Writer, files []FileUpload) error {
+	manifest := make([]map[string]string, len(files))
+	for i, f := range files {
+		if _, err := NormalizeRel(f.Path); err != nil {
+			return err
+		}
+		if f.Reader == nil {
+			return BadRequest("missing upload reader")
+		}
+		manifest[i] = map[string]string{"path": f.Path}
+	}
+	data, err := json.Marshal(manifest)
+	if err != nil {
+		return err
+	}
+	if err = w.WriteField("manifest", string(data)); err != nil {
+		return err
+	}
+	for _, f := range files {
+		part, err := w.CreateFormFile("files", path.Base(f.Path))
+		if err != nil {
+			return err
+		}
+		if _, err = io.Copy(part, f.Reader); err != nil {
+			return err
+		}
+	}
+	return nil
 }

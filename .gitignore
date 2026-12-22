@@ -13,5 +13,7 @@ __pycache__/
 *.pyc
 
 build/
-/output/pdf/runbox_benchmark_report.pdf
-/output/pdf/runbox_benchmark_sources.zip
+/output/pdf/
+/output/v040-linux/
+/output/go-cache-040/
+/output/go-temp-040/

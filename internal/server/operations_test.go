@@ -62,8 +62,30 @@ func TestAgentTools(t *testing.T) {
 	}
 }
 
-func TestAgentJobs(t *testing.T) {
+func TestExplicitGatewayBudgetIncludesJobsAndFiles(t *testing.T) {
 	_, client, _, _ := newTestServer(t, func(c *config.Config) { c.MaxConcurrency = 1 })
+	ctx := t.Context()
+	job, err := client.StartJob(ctx, sandbox.Command{Command: sleepCommand()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WriteText(ctx, "other", "hello"); err == nil {
+		t.Fatal("gateway limit ignored on write")
+	}
+	other := client.WithIdentity(sandbox.NewIdentity("bob"))
+	if _, err := other.StartJob(ctx, sandbox.Command{Command: "echo no"}); err == nil {
+		t.Fatal("gateway limit ignored on job")
+	}
+	if _, err = client.StopJob(ctx, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.WriteText(ctx, "other", "hello"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentJobs(t *testing.T) {
+	_, client, _, _ := newTestServer(t, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	j, err := client.StartJob(ctx, sandbox.Command{Command: echoCommand("first") + " && " + sleepCommand()})
@@ -81,7 +103,7 @@ func TestAgentJobs(t *testing.T) {
 	if err := client.WriteText(ctx, "other", "hello"); err != nil {
 		t.Fatal(err)
 	}
-	other := client.WithIdentity(sandbox.TokenIdentity("bob"))
+	other := client.WithIdentity(sandbox.NewIdentity("bob"))
 	if _, err := other.JobOutput(ctx, j.ID, 0, 0, 0); err == nil {
 		t.Fatal("leaked job logs")
 	}
@@ -90,9 +112,6 @@ func TestAgentJobs(t *testing.T) {
 	}
 	if err := client.DeleteWorkspace(ctx, sandbox.Identity{}); err == nil {
 		t.Fatal("deleted live workspace")
-	}
-	if _, err := other.StartJob(ctx, sandbox.Command{Command: "echo no"}); err == nil {
-		t.Fatal("slot limit ignored")
 	}
 	stopped, err := client.StopJob(ctx, j.ID)
 	if err != nil || stopped.Status != "canceled" {
@@ -163,13 +182,19 @@ func TestAgentMCP(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 11 {
+	want := map[string]bool{
+		"execute_command": true, "list_directory": true, "read_file": true, "write_file": true, "edit_file": true, "apply_patch": true,
+		"start_job": true, "list_jobs": true, "get_job": true, "job_output": true, "stop_job": true,
+		"create_session": true, "list_sessions": true, "get_session": true, "exec_session": true, "close_session": true,
+	}
+	if err != nil || len(tools.Tools) != len(want) {
 		t.Fatalf("%+v %v", tools, err)
 	}
 	for _, tool := range tools.Tools {
-		if tool.Name == "search_files" {
-			t.Fatal("search should go through execute_command")
+		if !want[tool.Name] {
+			t.Fatalf("unexpected or duplicate tool %q", tool.Name)
 		}
+		delete(want, tool.Name)
 	}
 	for _, call := range []mcp.CallToolParams{
 		{Name: "write_file", Arguments: map[string]any{"path": "mcp.txt", "content": "ONE\nTWO\n"}},
@@ -184,7 +209,7 @@ func TestAgentMCP(t *testing.T) {
 			t.Fatalf("read: %s", data)
 		}
 	}
-	_, err = client.WithIdentity(sandbox.TokenIdentity("bob")).ReadText(ctx, "mcp.txt", sandbox.TextRange{})
+	_, err = client.WithIdentity(sandbox.NewIdentity("bob")).ReadText(ctx, "mcp.txt", sandbox.TextRange{})
 	var api *sandbox.Error
 	if !errors.As(err, &api) || api.Status != 404 {
 		t.Fatalf("identity isolation: %v", err)

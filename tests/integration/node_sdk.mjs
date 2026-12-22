@@ -1,13 +1,27 @@
 import assert from 'node:assert/strict'
-import { Client } from '../../sdk/node/dist/index.js'
+import { AdminClient, Client } from '../../sdk/node/dist/index.js'
 
 const client = new Client({
   baseUrl: process.env.RUNBOX_URL,
-  apiKey: process.env.RUNBOX_API_KEY,
-  identity: { token: 'node' },
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'node',
 })
 
+const { id: sid } = await client.createSession('node')
+assert.equal((await client.session(sid)).status, 'idle')
+await client.execSession(sid, 'const x=41')
+assert.equal((await client.execSession(sid, 'console.log(x+1)')).stdout, '42\n')
+assert.equal((await client.closeSession(sid)).status, 'closed')
+assert.deepEqual(await client.sessions(), [])
 await assert.rejects(client.readText('code/a.py'), err => err.status === 404)
+await client.upload('node/输入 文件.txt', 'payload')
+assert.equal((await client.readText('node/输入 文件.txt')).content, 'payload')
+const uploaded = await client.uploadBatch([
+  { path: 'x/a.txt', data: 'aaa' },
+  { path: 'y/a.txt', data: 'bbb' },
+])
+assert.deepEqual(uploaded.map(file => file.path), ['x/a.txt', 'y/a.txt'])
+assert.equal((await client.exec('cat x/a.txt y/a.txt')).stdout, 'aaabbb')
 await client.writeText('sample.txt', 'hello\n')
 await client.editText('sample.txt', [{ old_text: 'hello', new_text: 'edited' }])
 assert.equal((await client.readText('sample.txt')).content, 'edited\n')
@@ -15,6 +29,19 @@ assert.equal((await client.exec('rg -n -- edited sample.txt')).stdout.trim(), '1
 const diff = '--- a/sample.txt\n+++ b/sample.txt\n@@ -1 +1 @@\n-edited\n+done\n'
 assert.equal((await client.applyPatch(diff, true)).applied, false)
 assert.equal((await client.applyPatch(diff)).applied, true)
+const transfer = await client.createTransfer({ method: 'PUT', path: 'new/文件', max_bytes: 4, origin: 'https://app.example' })
+const upload = await fetch(process.env.RUNBOX_URL + '/v1/path?path=' + encodeURIComponent(transfer.path), {
+  method: 'PUT',
+  headers: { authorization: 'Bearer ' + transfer.token, 'Content-Type': 'application/octet-stream', Origin: 'https://app.example' },
+  body: 'node',
+})
+assert.equal(upload.status, 201)
+assert.equal(upload.headers.get('Access-Control-Allow-Origin'), 'https://app.example')
+assert.equal((await client.readText('new/文件')).content, 'node')
+const plain = await client.exec('echo check > out/probe', { skipOutputs: true })
+assert.equal(plain.exit_code, 0)
+assert.equal(plain.files?.length ?? 0, 0)
+assert.equal((await client.readText('out/probe')).content, 'check\n')
 const job = await client.startJob('echo running; sleep 8')
 assert.equal((await client.jobs())[0].id, job.id)
 assert.equal((await client.job(job.id)).status, 'running')
@@ -55,4 +82,22 @@ try {
 } finally {
   await mcp.close()
 }
-console.log('Node SDK passed')
+const admin = new AdminClient({ baseUrl: process.env.RUNBOX_ADMIN_URL, token: process.env.RUNBOX_ADMIN_TOKEN })
+assert.equal((await admin.openAPI()).openapi, '3.1.0')
+assert.equal((await admin.previewCleanup(600)).eligible, 0)
+assert.ok((await admin.overview()).node.volume.available)
+assert.equal((await admin.overview('sdk')).node, undefined)
+assert.ok((await admin.listNamespaces()).some(x => x.namespace === 'sdk'))
+assert.ok((await admin.listIdentities({ namespace: '' })).identities.every(x => x.namespace === ''))
+assert.ok((await admin.listTasks()).some(x => x.id === job.id))
+assert.equal((await admin.getSettings()).effective.max_queue, 3)
+assert.equal((await admin.updateSettings({ max_queue: null })).effective.max_queue, 0)
+const grant = await admin.createToken({ purpose: 'business', permissions: ['files.read'], namespaces: ['sdk'] })
+const rotated = await admin.rotateToken(grant.id)
+const reader = new Client({ baseUrl: process.env.RUNBOX_URL, token: rotated.token, namespace: 'sdk', identity: 'go' })
+assert.equal((await reader.readText('目录/输入 file')).content, 'go')
+await admin.revokeToken(rotated.id)
+await assert.rejects(reader.readText('目录/输入 file'), err => err.status === 401)
+assert.ok((await admin.listTokens()).some(t => t.id === grant.id && t.revoked_at))
+assert.equal((await admin.listAudit())[0].target, rotated.id)
+console.log('Node execution and management SDKs passed')

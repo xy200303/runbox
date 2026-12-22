@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/gin-gonic/gin"
 
@@ -14,7 +15,18 @@ func (s *Server) handleList(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	entries, err := s.runner.List(c.Request.Context(), identity, c.Query("path"))
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil || len(values["path"]) > 1 {
+		s.fail(c, sandbox.BadRequest("expected at most one directory path"))
+		return
+	}
+	if len(values["path"]) == 1 {
+		if _, err = sandbox.NormalizeRel(values.Get("path")); err != nil {
+			s.fail(c, err)
+			return
+		}
+	}
+	entries, err := s.runner.List(c.Request.Context(), identity, values.Get("path"))
 	if err != nil {
 		s.fail(c, err)
 		return

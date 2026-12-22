@@ -1,45 +1,20 @@
 # HTTP API
 
-Base URL: `http://host:8099` by default.
-
-See [agent protocols and SDKs](agent-api.md) for streaming execution, jobs,
-multi-file patches, WebSocket terminals and MCP.
+Runbox v0.4.0 requires a matching SDK and a new data volume. Use Linux for workspace execution. The default business listener is on port 8099.
 
 ## Authentication and identity
 
-Every endpoint except `GET /health` and `GET /ready` requires the runner API key:
-
-```
-Authorization: Bearer <RUNBOX_API_KEY>
-```
-
-The comparison is constant time; there is no per-key scope, so treat the token
-as a full-admin secret.
-
-Every data endpoint requires an identity in **exactly one** of two forms.
-
-Single token:
+Send these headers on standalone workspace requests or when calling `POST /v1/routes/resolve` on a Controller.
 
 ```http
-X-Runbox-Identity: 01J...
+Authorization: Bearer <RUNBOX_TOKEN>
+X-Runbox-Identity: user-42
+X-Runbox-Namespace: team-a
 ```
 
-Namespace + principal:
+Omit the namespace for an unscoped workspace. Identity is 1–256 visible ASCII characters excluding spaces. Namespace is 1–128 ASCII letters, digits, dots, underscores and hyphens, excluding `.` and `..`. Both are case-sensitive. Never forward identity headers from an untrusted client. An authorized token rotation leaves the workspace unchanged.
 
-```http
-X-Runbox-Namespace: tenant-a
-X-Runbox-Principal: user-42
-```
-
-- Token: 1-256 visible ASCII characters without spaces.
-- Namespace and principal: each `[A-Za-z0-9._-]{1,128}`.
-- Supplying both forms, or only half of namespace+principal, returns
-  `400 bad_request`; Runbox never merges two identity sources.
-- The server hashes the identity into a canonical storage key (SHA-256). The
-  key, not the raw value, is used for workspaces, UIDs and locks.
-- For scoped identities, namespace/principal are stored in the `identities`
-  table of `state/runbox.db` for tenant-level operations. Tokens are not
-  persisted.
+In cluster mode the SDK caches the route. Data requests go directly to the Worker with only the short-lived bearer access token. Use `required_features` on resolution when placement depends on an optional tool. Only retry a mutation after confirming its outcome.
 
 Responses carry `X-Request-Id`. Include it when reporting a problem; the same ID
 appears in the runner log.
@@ -64,7 +39,6 @@ tool error format. A typical HTTP error looks like this.
 | 409 | `busy` | All slots are occupied, or a job or terminal is keeping a workspace alive during a delete request. |
 | 409 | `patch_failed` | Git could not apply the unified diff. |
 | 409 | `timeout` | The command exceeded its timeout and was killed. |
-| 409 | `quota_exceeded` | Workspace quota exceeded; free space with `DELETE /v1/path?path=...` or `DELETE /v1/workspace`. |
 | 409 | `uid_exhausted` | No free UID in the configured range; the pool spans `RUNBOX_UID_MIN`..`RUNBOX_UID_MAX` and a UID returns when its workspace is deleted or expires. |
 | 409 | `no_match`, `ambiguous_match`, `overlapping_edits` | No changes applied. Read the affected lines and provide unique, disjoint matches. |
 | 413 | `too_large` | Upload or request body exceeds the limit. |
@@ -78,7 +52,7 @@ No authentication. Suitable for container probes.
 ```json
 {
   "status": "healthy",
-  "version": "v0.3.0",
+  "version": "v0.4.0",
   "uptime_seconds": 42
 }
 ```
@@ -98,7 +72,7 @@ liveness only.
 
 ## GET /metrics
 
-Requires `Authorization: Bearer <RUNBOX_API_KEY>`. Returns
+Requires `Authorization: Bearer <RUNBOX_TOKEN>`. Returns
 Prometheus text format (`text/plain; version=0.0.4`).
 
 Labels are deliberately bounded to status classes and error reasons; identities
@@ -118,44 +92,8 @@ and paths never become labels.
 
 ## GET /v1/capabilities
 
-```json
-{
-  "version": "v0.3.0",
-  "os": "linux",
-  "arch": "amd64",
-  "limits": {
-    "max_upload_bytes": 20971520,
-    "max_command_bytes": 65536,
-    "max_attachments": 64,
-    "max_stdout_bytes": 204800,
-    "max_output_files": 20,
-    "max_output_bytes": 209715200,
-    "max_batch_files": 1000,
-    "max_batch_bytes": 1073741824,
-    "quota_bytes": 1073741824,
-    "retention_seconds": 604800,
-    "default_timeout_seconds": 60,
-    "max_timeout_seconds": 300
-  },
-  "features": {
-    "python": true,
-    "node": true,
-    "npm": true,
-    "libreoffice": true,
-    "pdftotext": true,
-    "git": true
-  }
-}
-```
-
-`features.text_api`, `jobs`, `exec_stream`, `apply_patch`, `terminal`
-and `mcp` describe server capabilities. Other entries report binaries found at
-startup with `exec.LookPath`. A missing entry means `false`.
-
-Source builds also probe `rg`, `fd`, `grep`, `cat`, `nl`, `sed`, `awk`, `tee`,
-`diff`, `patch`, `ctags`, `typescript` (the `tsc` executable), `pytest`, `pandoc`,
-`xelatex`, `pdflatex` and `latexmk`. See [command examples](toolchain.md)
-for using the installed tools through `POST /v1/exec`.
+Use an authorized token to read `role`, `version`, `os`, `arch`, `limits` and `features`.
+Capabilities reflect the serving instance. In a cluster, use placement requirements and the node inventory to select a Worker. Interpreter flags include `session_shell`, `session_python` and `session_node`.
 
 ## Text files
 
@@ -212,12 +150,8 @@ entire batch. The JSON body is limited to 4 MiB and `RUNBOX_MAX_REQUEST_BYTES`.
 
 Both write methods return `{"path":"src/main.py"}`. Concurrent PUT requests
 can all succeed. The last write applied wins. Callers manage ordering and
-conflict resolution. Runbox serializes mutations for the same identity,
-checks net growth against the soft quota and publishes the completed
-file in one filesystem operation on Linux. This is a single-file guarantee.
-An independent process writing directly to the workspace does not participate
-in the HTTP lock. Unchanged bytes, including existing CRLFs, are preserved
-by PATCH. Replacement strings are written as supplied.
+conflict resolution. Single files are published by atomic replacement. PATCH
+preserves untouched bytes, including CRLF, and writes replacements as supplied.
 
 ## POST /v1/exec
 
@@ -243,18 +177,9 @@ Content-Type: application/json
 
 ### Multipart
 
-```http
-POST /v1/exec
-Content-Type: multipart/form-data; boundary=...
-
-command=python3 analyze.py files/input.csv
-timeout_seconds=60
-files=@input.csv
-```
-
-`files` parts are stored under `files/` before the command runs. The stored
-name is flattened to one path segment; refer to it as `files/<name>`. At most
-`RUNBOX_MAX_ATTACHMENTS` attachments are accepted.
+Send `command` and optional `timeout_seconds` or `skip_outputs` before the file parts.
+Follow the ordered manifest format below. A failed upload prevents command launch.
+Set `skip_outputs` to true for an execution that only needs stdout and exit status.
 
 ### Response
 
@@ -284,61 +209,41 @@ name is flattened to one path segment; refer to it as `files/<name>`. At most
 |---|---|
 | Non-zero exit | 200 with `exit_code != 0` |
 | Timeout | 409 `timeout` after killing the process group |
-| Concurrency full | 409 `busy` (no queue) |
-| Workspace over quota | 409 `quota_exceeded` |
+| Concurrency full | 409 `busy` when the queue is full or disabled |
 | Client disconnect | 408 `canceled`; the process group is killed |
 
-## POST /v1/files
+## PUT /v1/path?path=project/input.csv
 
-Upload one file into `files/`.
+Send `application/octet-stream`. Parent directories are created under the workspace UID. The response contains the relative path and byte count. New files return 201 and replacements return 200.
 
 ```bash
-curl -fsS -H "Authorization: Bearer $KEY" \
-  -H "X-Runbox-Identity: team-a.user-42" \
-  -F "file=@input.csv" http://localhost:8099/v1/files
+curl -fsS "http://localhost:8099/v1/path?path=project/input.csv" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/octet-stream" -T input.csv
 ```
-
-```json
-{"path": "files/input.csv", "name": "input.csv", "size": 1280}
-```
-
-The field must be named `file`. Use `/v1/files/batch` for multiple files. An
-existing file with the same name is replaced. The upload is written through a
-size-limited reader, so a lying `Content-Length` cannot fill the disk.
 
 ## POST /v1/files/batch
 
-Upload several files in one multipart request. Every file part must use the
-field name `files`:
+Use multipart. The manifest selects unique paths and must precede the ordered `files` parts. The server commits each file separately. A failure leaves earlier commits intact.
 
 ```bash
-curl -fsS -H "Authorization: Bearer $KEY" \
-  -H "X-Runbox-Identity: team-a.user-42" \
-  -F "files=@a.csv" -F "files=@b.csv" \
-  http://localhost:8099/v1/files/batch
+curl -fsS http://localhost:8099/v1/files/batch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice" \
+  -F 'manifest=[{"path":"a/input.csv"},{"path":"b/input.csv"}]' \
+  -F 'files=@first.csv' -F 'files=@second.csv'
 ```
 
-```json
-{"files": [{"path": "files/a.csv", "name": "a.csv", "size": 10},
-           {"path": "files/b.csv", "name": "b.csv", "size": 20}]}
-```
+## POST /v1/transfers
 
-The request is bounded by `RUNBOX_MAX_BATCH_FILES` and
-`RUNBOX_MAX_REQUEST_BYTES`, and each file by `RUNBOX_MAX_UPLOAD_BYTES`. Files
-stream to disk; none are buffered in memory. The batch is not a transaction:
-files saved before a later failure remain in `files/`.
+A trusted backend can mint a single-use transfer for a browser. Send a body such as
+`{"method":"PUT","path":"project/report.tex","max_bytes":1048576,"origin":"https://app.example","ttl_seconds":60}`.
+Use the resulting bearer token directly on the designated Worker or standalone service at `/v1/path?path=project/report.tex` with the specified method and no identity headers. Expiry defaults to 60 seconds and is bounded by 300 seconds and the parent grant. Request a new grant after failure or interruption.
 
 ## GET /v1/path?path=out/report.csv
 
-Download a file by workspace-relative path, which is what an agent sees when
-it runs `ls`:
-
-- `out/report.csv`, `files/photo.jpg`, `./out/x`, and `out\\x` (on Windows
-  development) are normalized;
-- absolute paths, `..`, drive letters and control characters are rejected;
-- the resolved path must remain inside the workspace after following
-  symlinks;
-- directories are rejected.
+Use an exact UTF-8 relative path with forward slashes. Empty segments, `.`,
+`..`, backslashes, drive prefixes, control characters and absolute paths are
+invalid. Download regular files only. Links and mount crossings are rejected.
 
 The response is `application/octet-stream` with a `Content-Disposition`
 header. Range and HEAD requests are supported: send `Range: bytes=0-1023` to
@@ -346,12 +251,10 @@ receive `206 Partial Content`, or use `HEAD` to fetch headers without the body.
 
 ## DELETE /v1/path?path=out/report.csv
 
-Remove one file or directory from the caller's workspace without running a
-command. This is the way out of a workspace that is over its quota, because an
-over-quota workspace refuses every command, including `rm`:
+Delete the selected file or directory within the workspace. This operation runs under the workspace UID.
 
 ```bash
-curl -fsS -X DELETE -H "Authorization: Bearer $KEY" \
+curl -fsS -X DELETE -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: team-a.user-42" \
   "http://localhost:8099/v1/path?path=out"
 ```
@@ -388,7 +291,7 @@ workspace. A directory is walked recursively; symlinks are skipped. The
 archive is bounded by `RUNBOX_MAX_BATCH_FILES` and `RUNBOX_MAX_BATCH_BYTES`.
 
 ```bash
-curl -fsS -H "Authorization: Bearer $KEY" \
+curl -fsS -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: team-a.user-42" \
   "http://localhost:8099/v1/archive?path=out" -o artifacts.tar
 ```
@@ -408,16 +311,20 @@ The identity is recreated with a fresh UID on the next call.
 {"deleted": true}
 ```
 
+## Sessions and protocols
+
+See [agent protocols and SDKs](agent-api.md) for `/v1/sessions`, `/v1/jobs`, NDJSON,
+the WebSocket terminal, Git patches and MCP Streamable HTTP.
+
 ## Limits and concurrency
 
-- Foreground executions are serialized for each identity. [Background jobs and
-  terminals](agent-api.md) can run alongside them. The caller coordinates
-  overlapping writes.
-- At most `RUNBOX_MAX_CONCURRENCY` commands in total. There is no queue:
-  excess requests fail fast with `busy`.
-- `RUNBOX_MAX_REQUEST_BYTES` covers the whole body, uploads included.
-- The workspace quota is checked before each command and includes installs,
-  caches and temporary files under the workspace.
+- Commands, transfers and sessions share the gateway. Concurrency is unlimited by default. Set positive node or identity budgets for bounded execution, and `RUNBOX_MAX_QUEUE` for optional waiting.
+- `RUNBOX_MAX_REQUEST_BYTES` covers the complete body. Per-request file, output and execution limits still apply. Place hard disk limits on the volume.
+- Applications coordinate overlapping writes and assign distinct output paths for concurrent jobs.
+
+## Management API
+
+Use an admin token on the separate management listener. `GET /admin/v1/openapi.json` describes the routes enabled for this role. The console uses the same API. See [operations](https://runbox.xyun.dev/en/guide/operations) and [cluster routing](https://runbox.xyun.dev/en/guide/cluster).
 
 ## Versioning
 

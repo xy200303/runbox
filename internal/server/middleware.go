@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,7 +36,7 @@ func (s *Server) accessLog() gin.HandlerFunc {
 		s.log.Info("request",
 			"request_id", requestID,
 			"method", c.Request.Method,
-			"path", c.Request.URL.Path,
+			"path", c.FullPath(),
 			"status", status,
 			"bytes", size,
 			"duration_ms", time.Since(started).Milliseconds(),
@@ -48,7 +49,10 @@ func (s *Server) recovery() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				s.log.Error("panic while handling request", "path", c.Request.URL.Path, "panic", recovered)
+				if recovered == http.ErrAbortHandler {
+					panic(recovered)
+				}
+				s.log.Error("panic while handling request", "path", c.FullPath(), "panic", recovered)
 				if !c.Writer.Written() {
 					s.fail(c, sandbox.Internal("internal server error"))
 				}

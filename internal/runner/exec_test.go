@@ -104,22 +104,25 @@ func TestExecTimeout(t *testing.T) {
 
 func TestExecBusy(t *testing.T) {
 	executor := newTestRunner(t, func(options *config.Runner) { options.MaxConcurrency = 1 })
-	executor.sem <- struct{}{}
-	defer func() { <-executor.sem }()
+	slot, e := executor.settings.Admission().Acquire(t.Context(), "occupied")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer slot.Release()
 	_, err := executor.Exec(context.Background(), testID("alice"), echoCommand("hi"), time.Second)
 	if apiCode(t, err) != "busy" {
 		t.Fatalf("expected busy, got %v", err)
 	}
 }
 
-func TestExecQuota(t *testing.T) {
-	executor := newTestRunner(t, func(options *config.Runner) { options.QuotaBytes = 16 })
+func TestExecAfterFileUpload(t *testing.T) {
+	executor := newTestRunner(t, nil)
 	if _, err := executor.SaveFile(context.Background(), testID("alice"), "big.txt", strings.NewReader(strings.Repeat("x", 64)), 64); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	_, err := executor.Exec(context.Background(), testID("alice"), echoCommand("hi"), time.Second)
-	if apiCode(t, err) != "quota_exceeded" {
-		t.Fatalf("expected quota_exceeded, got %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -186,7 +189,7 @@ func TestExecLimitBoundaries(t *testing.T) {
 
 func TestExecRejectsNULByte(t *testing.T) {
 	r := newTestRunner(t, nil)
-	_, err := r.Exec(context.Background(), sandbox.TokenIdentity("nul"), "echo a\x00b", 0)
+	_, err := r.Exec(context.Background(), sandbox.NewIdentity("nul"), "echo a\x00b", 0)
 	if code := apiCode(t, err); code != "bad_request" {
 		t.Fatalf("code = %q, want bad_request", code)
 	}

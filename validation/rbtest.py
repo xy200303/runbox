@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 import uuid
+from urllib.parse import urlencode
 
 HOST = os.environ.get("RB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RB_PORT", "18098"))
@@ -26,8 +27,8 @@ def tok(value):
     return {"X-Runbox-Identity": value}
 
 
-def scoped(namespace, principal):
-    return {"X-Runbox-Namespace": namespace, "X-Runbox-Principal": principal}
+def scoped(namespace, identity):
+    return {"X-Runbox-Namespace": namespace, "X-Runbox-Identity": identity}
 
 
 def new_identity():
@@ -65,7 +66,8 @@ def exec_cmd(identity, command, timeout=60, uploads=None, timeout_seconds=60,
         return status, json.loads(body or b"{}")
     boundary = "----rb" + uuid.uuid4().hex
     chunks = []
-    for field, value in (("command", command), ("timeout_seconds", str(timeout))):
+    manifest = json.dumps([{"path": name} for name, _ in uploads])
+    for field, value in (("command", command), ("timeout_seconds", str(timeout)), ("manifest", manifest)):
         chunks.append(
             f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n{value}\r\n'.encode()
         )
@@ -82,16 +84,10 @@ def exec_cmd(identity, command, timeout=60, uploads=None, timeout_seconds=60,
     return status, json.loads(body or b"{}")
 
 
-def upload(identity, name, data, field="file", timeout=300):
-    boundary = "----rb" + uuid.uuid4().hex
-    head = (
-        f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
-        f"Content-Type: application/octet-stream\r\n\r\n"
-    ).encode()
-    tail = f"\r\n--{boundary}--\r\n".encode()
+def upload(identity, name, data, timeout=300):
     return call(
-        "POST", "/v1/files", identity, head + data + tail,
-        {"Content-Type": f"multipart/form-data; boundary={boundary}"}, timeout=timeout,
+        "PUT", "/v1/path?" + urlencode({"path": name}), identity, data,
+        {"Content-Type": "application/octet-stream"}, timeout=timeout,
     )
 
 
@@ -165,14 +161,14 @@ def test_identity_headers():
     body = {"command": "true"}
     cases = [
         ("no identity headers", {}, 400),
-        ("both identity forms", {**tok("alice"), **scoped("team", "bob")}, 400),
-        ("namespace without principal", {"X-Runbox-Namespace": "team"}, 400),
+        ("empty namespace", scoped("", "bob"), 400),
+        ("namespace without identity", {"X-Runbox-Namespace": "team"}, 400),
         ("principal without namespace", {"X-Runbox-Principal": "bob"}, 400),
         ("token with space", tok("ali ce"), 400),
         ("token 257 chars", tok("a" * 257), 400),
         ("namespace 129 chars", scoped("n" * 129, "u"), 400),
         ("namespace with colon", scoped("team:1", "u"), 400),
-        ("principal with pipe", scoped("team", "u|1"), 400),
+        ("opaque identity", scoped("team", "u|1"), 200),
     ]
     for name, headers, want in cases:
         try:
@@ -342,12 +338,12 @@ def test_traversal():
     status, _, body = call("GET", "/v1/archive?path=out&path=../state", identity)
     record(group, "archive rejects mixed escape", status in (400, 404), f"got {status}")
 
-    # upload filenames must be sanitized into files/
+    # Invalid upload destinations must be rejected before writing.
     status, _, body = upload(identity, "../../evil.txt", b"pwned")
     payload = json.loads(body or b"{}")
     saved = payload.get("path", "")
-    record(group, "upload filename traversal sanitized",
-           status == 200 and ".." not in saved and saved.startswith("files/"),
+    record(group, "upload traversal rejected",
+           status == 400 and not saved,
            f"got {status} path={saved!r}")
     status, payload2 = exec_cmd(identity, "ls -A /workspace | tr '\\n' ' '")
     record(group, "traversal upload landed nowhere outside files/",

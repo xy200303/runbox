@@ -1,34 +1,14 @@
 # Production checklist
 
-Runbox is an execution and file backend for agents, not an agent runtime. This
-page is the commercial-deployment checklist: topology, capacity, security,
-observability, data lifecycle and runbooks. It assumes the standard deployment:
-one Runbox container per volume, reached by the application over HTTP.
+Start with the [deployment guide](deployment.md). Before upgrading from an older version, follow the [v0.4.0 cutover plan](migration.md).
 
 ## Reference topology
 
-```
-caller / agent platform
-        │  HTTPS + API key (gateway)
-        ▼
-   Runbox container ──► /workspace volume
-        │                     ├── workspaces/<key>/   mutable
-        │                     └── state/runbox.db     identities + UIDs
-        │
-        └── outbound: package mirrors only (or no egress)
+A trusted application authorizes end users. It supplies a scoped business token, `X-Runbox-Identity` and optionally `X-Runbox-Namespace`. The token controls access. The namespace and identity select the workspace across token rotations.
 
-platform file layer (object storage / upload_file)
-        ▲
-        └── the application copies delivered artifacts here, not Runbox
-```
-
-Runbox does not authenticate identities. The caller authorizes the request and
-passes exactly one identity form: `X-Runbox-Identity` (token), or
-`X-Runbox-Namespace` + `X-Runbox-Principal` (scoped). Both normalize to a
-canonical key; scoped namespace/principal and UID assignments are stored in the
-`identities` table of `state/runbox.db` for tenant-level operations, while
-tokens are not persisted. A single bearer token authorizes the whole deployment, so put the
-service behind a gateway if callers are not all trusted.
+- Standalone clients contact the runner directly. Defaults are SQLite and an in-memory cache. PostgreSQL and Redis can be selected independently.
+- Cluster clients contact the Controller for placement. The SDK uses a short-lived credential to reach the assigned Worker directly for commands, interactive sessions, logs and file transfers. Each Worker needs its own persistent volume and a reachable HTTPS endpoint.
+- Place the admin listener on a private network with a separate HTTPS origin. Protect admin credentials separately. Use the [console](console-v0.4.0.zh-CN.md) to edit budgets, review effective policy and track Worker acknowledgements.
 
 ## Hard prerequisites
 
@@ -39,11 +19,9 @@ service behind a gateway if callers are not all trusted.
       `RUNBOX_ALLOW_MISSING_CAPS=1` is for development only.
 - [ ] Read-only root filesystem, executable tmpfs at `/tmp`, a writable
       `/workspace` volume, and `no-new-privileges`.
-- [ ] Memory, CPU and pids limits on the container. One identity can consume the
-      container's budget; there are no per-identity cgroups.
-- [ ] A real volume quota. `RUNBOX_QUOTA_BYTES` is a pre-execution check, not a
-      filesystem limit; one command can still fill the volume.
-- [ ] An egress policy or proxy. Runbox does not restrict outbound traffic.
+- [ ] Memory, CPU and process limits on the container. Verify kernel capabilities before applying [identity policies](resource-policies-v0.4.0.zh-CN.md).
+- [ ] Dedicated storage with alerts for free bytes and inodes.
+- [ ] An egress policy covering the deployment's control and data networks.
 - [ ] TLS and caller authentication at the gateway. The in-process listener is
       plain HTTP by default.
 
@@ -55,34 +33,21 @@ Measure with your real commands; these are starting values, not guarantees.
 |---|---|---|
 | Container CPU | 2 vCPU | LibreOffice and pandas dominate. |
 | Container memory | 2 GiB | One large Python job or one office conversion with headroom. |
-| `RUNBOX_MAX_CONCURRENCY` | 2 | Excess requests fail fast with `409 busy`; add replicas before raising indefinitely. |
-| Workspace quota | 1 GiB per identity | Includes installs and caches. |
-| Retention | 7 days idle | `RUNBOX_RETENTION`. |
-| Pids limit | 256 | Stops fork bombs while allowing LibreOffice helpers. |
-| Image | full or minimal | full downloads ~600 MB and includes build tools, LibreOffice and the data stack; minimal downloads ~170 MB. |
-
-Suggested initial SLOs for an internal deployment:
-
-- readiness success ≥ 99.9% over 30 days;
-- `5xx` < 0.1% of requests;
-- `409 busy` < 1% at normal load;
-- timeout rate < 0.5%;
-- p95 request latency for non-exec endpoints < 100 ms;
-- exec overhead (excluding the command) < 100 ms.
+| Gateway | Caller-controlled by default | Set a positive node or identity budget to enable admission limits. Track queue waits and rejections. |
+| Volume | Size from measured growth | Include dependencies, caches, logs, output files and free inodes. |
+| Retention | Set for each deployment | Preview idle workspace cleanup before reducing retention. |
+| Pids limit | 256 | Include helpers and background jobs. |
+| Image | Choose by workload | See the [tool inventory](toolchain.md). |
 
 ## Security operations
 
-- Generate a long random API key; store it in a secret manager, not in the
-  image or the repository. It is a single deployment-wide secret with no
-  in-process rotation: rotate by updating the secret and recreating the runner,
-  or terminate authentication at the gateway.
+- Inject bootstrap tokens at first start. Use scoped business tokens per platform and rotate them through the admin API. Verify revocation receipts in a cluster.
+- Protect the fixed Join Token. Rotate it if disclosed. Existing Workers reconnect with their own credentials.
 - Terminate TLS and authenticate callers at the gateway. If the gateway sets
   identity headers, strip client-supplied copies.
 - Keep the capability set minimal; do not add `SYS_ADMIN`, `NET_ADMIN` or
   `DAC_READ_SEARCH`.
 - Patch the host, Docker/containerd and the image. Rebuild monthly at minimum.
-- Recreate the container daily (`--force-recreate`) to discard runtime state
-  installed outside `/workspace`; the volume survives.
 - Use gVisor (`--runtime=runsc`) or one container per trust domain when tenants
   are mutually hostile. The shared kernel is the documented boundary.
 - Do not bake application secrets into the image; commands can read
@@ -90,14 +55,9 @@ Suggested initial SLOs for an internal deployment:
 
 ## Data lifecycle
 
-- The workspace is a cache: inputs, installs, intermediate files, outputs.
-- `out/` is returned to the caller and downloadable by path; the caller owns
-  persistence.
-- `state/runbox.db` holds identities and UID assignments. Back it up with
-  SQLite tooling (or stop the runner first); keep it on local block storage, not
-  NFS/SMB.
-- Deleting the volume deletes workspaces and UID mappings. Runbox does
-  not read the old sandbox layout; there is nothing to convert.
+- Export durable artifacts to application storage. Deleting a workspace removes its files.
+- Snapshot the volume, UID assignments, database and signing state together. See [backup](deployment.md#backup).
+- Draining and restarting ends in-memory execution state. Check active tasks before maintenance.
 
 ## Observability
 
@@ -105,7 +65,7 @@ Suggested initial SLOs for an internal deployment:
 |---|---|---|
 | Liveness | `GET /health` | Process is up; restart policy. |
 | Readiness | `GET /ready` | Data dirs exist and state is writable; remove from rotation on 503. |
-| Metrics | `GET /metrics` | Prometheus text; auth with `Authorization: Bearer <key>`. |
+| Metrics | `GET /metrics` | Prometheus text; auth with `Authorization: Bearer <token>`. |
 | Logs | stdout | JSON with `runbox`; access lines carry `request_id`, status, bytes, duration. |
 
 Alert on:
@@ -133,9 +93,7 @@ after the volume is writable.
 
 ### `409 busy`
 
-The runner is at `RUNBOX_MAX_CONCURRENCY`. Add replicas with identity-sticky
-routing, or raise concurrency only after measuring memory and CPU. There is no
-request queue by design.
+Check node and identity admission limits, queue depth and available resources. A zero queue rejects excess work immediately. Workspace deletion also returns busy while operations are active. Coordinate conflicting writes in the caller.
 
 ### Timeout
 
@@ -146,13 +104,11 @@ error says so.
 
 ### Disk full
 
-`RUNBOX_QUOTA_BYTES` blocks the next execution but does not stop a running
-command from filling the volume. Free space, delete workspaces
-(`DELETE /v1/workspace`), or enforce a volume quota.
+Check free bytes and inodes, archive required outputs, then reclaim unused data under the configured retention policy. Low-space thresholds can pause new allocations. Existing workloads can keep writing.
 
 ### `/metrics` returns 401
 
-Configure the scraper with `Authorization: Bearer <RUNBOX_API_KEY>`. The
+Configure the scraper with `Authorization: Bearer <token-with-metrics.read>`. The
 endpoint is deliberately not public.
 
 ### Container runtime storage errors
@@ -164,25 +120,11 @@ container runtime.
 
 ## Multi-replica
 
-Workspaces are local to one runner. Multiple replicas require one
-of:
-
-- sticky routing by canonical identity key to the same volume/runner;
-- one volume per replica with identity affinity;
-- accepting that an identity may land on a fresh workspace.
-
-Do not mount the same `/workspace` read-write into two runners: UID mappings,
-the janitor and SQLite writes assume a single writer.
+Run one writer per volume. Avoid round-robin routing to separate standalone runners. Use [cluster routing](cluster-v0.4.0.zh-CN.md). If a Worker goes offline, restore its original volume under a fenced node before resuming traffic.
 
 ## Upgrade and rollback
 
-1. Build and tag a new image; record the version exposed by `/health` and
-   `runbox_build_info`.
-2. Recreate one runner; wait for `/ready`.
-3. Run the upload → exec → download → path download smoke test.
-4. Roll out the rest.
-5. On rollback, switch the image tag back; the volume layout is stable within
-   Runbox. There is no compatibility with the old sandbox layout.
+Pin all SDK and service versions together. Test a separate deployment with fresh state, check readiness, and verify upload, command execution, download, streaming and terminal access. Coordinate writes when switching traffic. Keep the previous release and its own volumes available for rollback.
 
 `RUNBOX_SHUTDOWN_TIMEOUT` controls how long in-flight requests may finish during
 recreate; after that they are cancelled and their process groups are killed.
@@ -192,7 +134,7 @@ recreate; after that they are cancelled and their process groups are killed.
 How to implement the volume quota and egress items is covered in
 [deployment.md](deployment.md#egress-and-disk-limits).
 
-- [ ] API key in a secret manager; gateway auth and TLS in front.
+- [ ] Tokens in a secret manager, gateway authentication and TLS in front.
 - [ ] Capability set exactly as required; startup fails closed.
 - [ ] Read-only root, tmpfs, volume, memory/CPU/pids limits.
 - [ ] Real volume quota and disk alerting.

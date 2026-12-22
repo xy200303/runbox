@@ -24,7 +24,7 @@ func TestUIDLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := Resolve(sandbox.TokenIdentity("bob"))
+	bob, err := Resolve(sandbox.NewIdentity("bob"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +40,8 @@ func TestUIDLifecycle(t *testing.T) {
 	if got, err := r.Assign(alice); err != nil || got != uid {
 		t.Fatalf("after restart = %d, %v", got, err)
 	}
-	if err := r.Release(alice.Key(), func(int) error { return errors.New("still running") }); err != nil {
-		t.Fatal(err)
+	if err := r.Release(alice.Key(), func(int) error { return errors.New("still running") }); err == nil {
+		t.Fatal("reap failure was not reported")
 	}
 	if _, err := r.Assign(bob); err == nil {
 		t.Fatal("a UID with live processes was reused")

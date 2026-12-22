@@ -8,29 +8,42 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/xy200303/runbox/internal/config"
 	"github.com/xy200303/runbox/internal/executor"
+	"github.com/xy200303/runbox/internal/fileops"
 	"github.com/xy200303/runbox/internal/identity"
+	"github.com/xy200303/runbox/internal/resource"
+	"github.com/xy200303/runbox/internal/session"
+	"github.com/xy200303/runbox/internal/settings"
+	"github.com/xy200303/runbox/internal/store"
 	"github.com/xy200303/runbox/internal/workspace"
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-// Runner serializes mutations for one caller and bounds global executions.
+// Runner shares workspace state without serializing commands or transfers.
 type Runner struct {
+	sessions   session.Manager
+	groups     *resource.Groups
 	opts       config.Runner
 	log        *slog.Logger
 	identities *identity.Registry
+	state      *store.Store
+	files      *fileops.Pool
 
 	root, workspacesRoot, stateRoot string
-	sem                             chan struct{}
-	mu                              sync.Mutex
-	locks                           map[string]*sync.Mutex
+	settings                        *settings.Service
+	roots                           sync.Map // identity hash -> *workspaceRoot
 	work                            *activities
 }
 
 // New opens the persisted identity registry and prepares the data roots.
 func New(opts config.Runner, logger *slog.Logger) (*Runner, error) {
+	return Open(opts, config.Defaults().Persistence, logger)
+}
+
+func Open(opts config.Runner, persistence config.Persistence, logger *slog.Logger) (*Runner, error) {
 	if err := opts.Validate(); err != nil {
 		return nil, err
 	}
@@ -44,48 +57,65 @@ func New(opts config.Runner, logger *slog.Logger) (*Runner, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve root: %w", err)
 	}
+	groups, err := resource.OpenGroups(opts.CgroupRoot)
+	if err != nil {
+		return nil, err
+	}
+	if err := groups.EnableNetwork(opts.Network); err != nil {
+		return nil, fmt.Errorf("network policy: %w", err)
+	}
 	runner := &Runner{
+		groups:         groups,
+		files:          fileops.NewPool(),
 		opts:           opts,
 		log:            logger,
 		root:           root,
 		workspacesRoot: filepath.Join(root, "workspaces"),
 		stateRoot:      filepath.Join(root, "state"),
-		sem:            make(chan struct{}, opts.MaxConcurrency),
-		locks:          map[string]*sync.Mutex{},
-		work:           newActivities(),
-	}
-	// The workspace root must stay traversable but not listable: an identity
-	// reaches its own directory by path and must not enumerate the others.
-	// The state directory holds the identity table, so it is root-only.
-	for _, dir := range []struct {
-		path string
-		mode os.FileMode
-	}{
-		{root, 0o755},
-		{runner.workspacesRoot, 0o711},
-		{runner.stateRoot, 0o700},
-	} {
-		if err := os.MkdirAll(dir.path, dir.mode); err != nil {
-			return nil, fmt.Errorf("create %s: %w", dir.path, err)
-		}
-		if err := os.Chmod(dir.path, dir.mode); err != nil {
-			return nil, fmt.Errorf("chmod %s: %w", dir.path, err)
-		}
-	}
 
-	runner.identities, err = identity.Open(filepath.Join(runner.stateRoot, "runbox.db"), opts.UIDMin, opts.UIDMax, logger)
+		work: newActivities(),
+	}
+	runner.state, err = store.OpenBackend(root, persistence.DBDriver, persistence.DBDSN)
 	if err != nil {
+		groups.Close()
+		return nil, fmt.Errorf("open state store: %w", err)
+	}
+	runner.settings, err = settings.Open(runner.state.DB(), opts.GatewayLimits())
+	if err != nil {
+		_ = runner.state.Close()
+		groups.Close()
+		return nil, fmt.Errorf("load execution settings: %w", err)
+	}
+	runner.identities, err = identity.Restore(runner.state, opts.UIDMin, opts.UIDMax, logger)
+	if err != nil {
+		groups.Close()
+		_ = runner.state.Close()
+		return nil, err
+	}
+	if err := runner.verifyWorkspaces(); err != nil {
+		_ = runner.Close()
 		return nil, err
 	}
 	return runner, nil
 }
+
+// State returns the shared state store for service composition.
+func (r *Runner) State() *store.Store { return r.state }
+
+func (r *Runner) Settings() *settings.Service { return r.settings }
 
 // Close releases the state database.
 func (r *Runner) Close() error {
 	if r == nil || r.identities == nil {
 		return nil
 	}
+	r.settings.Admission().Close()
 	r.work.close()
+	r.files.Close()
+	if r.groups.Capabilities().Network {
+		r.Fence()
+	}
+	r.groups.Close()
 	return r.identities.Close()
 }
 
@@ -117,19 +147,31 @@ func (r *Runner) Ready(ctx context.Context) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return removeErr
+	if removeErr != nil {
+		return removeErr
+	}
+	return r.state.Ping(ctx)
 }
 
 func resolve(ctx context.Context, id sandbox.Identity) (identity.Caller, error) {
 	if ctx.Err() != nil {
 		return identity.Caller{}, sandbox.NewError(408, "canceled", "request canceled")
 	}
+	if c, ok := identity.Verified(ctx); ok {
+		if id.ID != "" || id.Namespace != c.Namespace() {
+			return identity.Caller{}, sandbox.Forbidden("cannot override delegated identity")
+		}
+		return c, nil
+	}
 	return identity.Resolve(id)
 }
 
-// prepare runs with the caller's lock held. Read-only requests never
+// prepare runs only on first creation. Read-only requests never
 // allocate a UID or recreate a deleted workspace.
-func (r *Runner) prepare(caller identity.Caller) (string, int, error) {
+func (r *Runner) prepare(caller identity.Caller, group string) (string, int, error) {
+	if err := r.settings.Admission().CheckAllocation(r.workspacesRoot); err != nil {
+		return "", 0, err
+	}
 	uid, err := r.identities.Assign(caller)
 	if err != nil {
 		return "", 0, err
@@ -138,8 +180,15 @@ func (r *Runner) prepare(caller identity.Caller) (string, int, error) {
 		uid = 0
 	}
 	dir := r.workspace(caller.Key())
-	if err := workspace.Ensure(dir, uid); err != nil {
-		return "", 0, sandbox.Internal("create workspace: " + err.Error())
+	fresh, err := workspace.EnsureRoot(dir, uid)
+	if err != nil {
+		return "", 0, sandbox.Internal("workspace initialization failed")
+	}
+	if fresh {
+		if _, err = r.files.Do(r.work.ctx, dir, uid, fileops.Request{Group: group, Op: fileops.Initialize}, nil); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", 0, err
+		}
 	}
 	r.identities.Touch(caller.Key())
 	return dir, uid, nil
@@ -149,13 +198,48 @@ func (r *Runner) workspace(key string) string {
 	return filepath.Join(r.workspacesRoot, key)
 }
 
-func (r *Runner) lockFor(key string) *sync.Mutex {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	lock, ok := r.locks[key]
-	if !ok {
-		lock = &sync.Mutex{}
-		r.locks[key] = lock
+// Check only immediate roots at startup. An unmapped directory must not be
+// adopted just because its old UID happens to be the next one in the pool.
+func (r *Runner) verifyWorkspaces() error {
+	entries, err := os.ReadDir(r.workspacesRoot)
+	if err != nil {
+		return err
 	}
-	return lock
+	for _, entry := range entries {
+		uid, ok := r.identities.Lookup(entry.Name())
+		if !ok || !entry.IsDir() {
+			return fmt.Errorf("unmapped or invalid workspace on volume")
+		}
+		if !executor.CanDropPrivileges() {
+			uid = 0
+		}
+		if err := workspace.VerifyRoot(r.workspace(entry.Name()), uid); err != nil {
+			return err
+		}
+		r.roots.Store(entry.Name(), &workspaceRoot{uid: uid})
+	}
+	return nil
 }
+
+func (r *Runner) LastSeen(key string) time.Time { return r.identities.LastSeen(key) }
+
+// Fence is terminal. Stop active job contexts and drop worker processes before
+// releasing a node whose controller lease could no longer be renewed.
+func (r *Runner) Fence() {
+	r.settings.Admission().Close()
+	r.work.cancel()
+	r.files.Close()
+	r.roots.Range(func(key, value any) bool {
+		uid, ok := r.identities.Lookup(key.(string))
+		if ok && executor.CanDropPrivileges() {
+			if err := executor.ReapUID(uid); err != nil {
+				r.log.Error("worker fencing failed", "error", err)
+			}
+		}
+		return true
+	})
+}
+
+func (r *Runner) ResourceCapabilities() resource.Capabilities   { return r.groups.Capabilities() }
+func (r *Runner) HasGroups() bool                               { return r.groups.Enabled() }
+func (r *Runner) GroupUsage(key string) *sandbox.ContainerUsage { return r.groups.Usage(key) }

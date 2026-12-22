@@ -17,7 +17,7 @@ import (
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-func TestSingleUploadRejectsBatchField(t *testing.T) {
+func TestLegacyUploadRouteRemoved(t *testing.T) {
 	ts, _, _, _ := newTestServer(t, nil)
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
@@ -38,8 +38,8 @@ func TestSingleUploadRejectsBatchField(t *testing.T) {
 		t.Fatalf("request: %v", err)
 	}
 	response.Body.Close()
-	if response.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400", response.StatusCode)
+	if response.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404", response.StatusCode)
 	}
 }
 
@@ -50,7 +50,7 @@ func TestCrossWorkspaceAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	bob := client.WithIdentity(sandbox.TokenIdentity("bob"))
+	bob := client.WithIdentity(sandbox.NewIdentity("bob"))
 	if _, _, err := bob.OpenPath(ctx, sandbox.Identity{}, uploaded.Path); err == nil {
 		t.Fatal("another identity downloaded the file")
 	}
@@ -140,16 +140,13 @@ func TestLargeUploadRangeAndHead(t *testing.T) {
 	}
 }
 
-func TestDeletePathRemovesFileAndFreesQuota(t *testing.T) {
+func TestDeletePathRemovesFile(t *testing.T) {
 	ts, client, _, _ := newTestServer(t, func(cfg *config.Config) {
-		cfg.QuotaBytes = 1 << 20
 		cfg.MaxUploadBytes = 4 << 20
 		cfg.MaxRequestBytes = 8 << 20
 	})
 	ctx := context.Background()
 
-	// Uploading is not quota-checked, so this pushes the workspace over the
-	// limit without a command ever running.
 	if _, err := client.Upload(ctx, "big.bin", strings.NewReader(strings.Repeat("x", 2<<20)), 2<<20); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
@@ -169,25 +166,17 @@ func TestDeletePathRemovesFileAndFreesQuota(t *testing.T) {
 		return response
 	}
 
-	// Over quota: every command is refused.
-	if _, err := client.Run(ctx, sandbox.ExecRequest{Command: "true", Timeout: 5 * time.Second}); err == nil {
-		t.Fatal("expected quota_exceeded")
-	} else {
-		var apiErr *sandbox.Error
-		if !errors.As(err, &apiErr) || apiErr.Code != "quota_exceeded" {
-			t.Fatalf("code = %v, want quota_exceeded", err)
-		}
+	if _, err := client.Run(ctx, sandbox.ExecRequest{Command: echoCommand("hi"), Timeout: 5 * time.Second}); err != nil {
+		t.Fatal(err)
 	}
-
-	// The escape hatch: delete one path without running a command.
-	response := call(http.MethodDelete, "alice", "files/big.bin")
+	response := call(http.MethodDelete, "alice", "big.bin")
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("delete path status %d, want 200", response.StatusCode)
 	}
 
 	if _, err := client.Run(ctx, sandbox.ExecRequest{Command: "true", Timeout: 5 * time.Second}); err != nil {
-		t.Fatalf("command should run again after freeing space: %v", err)
+		t.Fatalf("command should run after deleting a file: %v", err)
 	}
 
 	// Missing path, workspace root and someone else's path are all rejected.
@@ -211,9 +200,64 @@ func TestDeletePathRemovesFileAndFreesQuota(t *testing.T) {
 	if _, err := client.Upload(ctx, "secret.bin", strings.NewReader("secret"), 6); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	response = call(http.MethodDelete, "bob", "files/secret.bin")
+	response = call(http.MethodDelete, "bob", "secret.bin")
 	response.Body.Close()
 	if response.StatusCode != http.StatusNotFound {
 		t.Fatalf("other identity delete status %d, want 404", response.StatusCode)
+	}
+}
+
+func TestBatchManifestAndFailureIndex(t *testing.T) {
+	_, client, _, _ := newTestServer(t, func(cfg *config.Config) { cfg.MaxUploadBytes = 8 })
+	ctx := context.Background()
+	send := func(second, data string) error {
+		_, err := client.UploadBatch(ctx, []sandbox.FileUpload{
+			{Path: "x/a.txt", Reader: strings.NewReader("aaa")},
+			{Path: second, Reader: strings.NewReader(data)},
+		})
+		return err
+	}
+	if err := send("x/a.txt", "bbb"); err == nil {
+		t.Fatal("accepted duplicate path")
+	}
+	if _, err := client.ReadPath(ctx, sandbox.Identity{}, "x/a.txt"); err == nil {
+		t.Fatal("committed an invalid manifest")
+	}
+	if _, err := client.UploadBytes(ctx, "y/a.txt", []byte("seed")); err != nil {
+		t.Fatal(err)
+	}
+	err := send("y/a.txt", "123456789")
+	var partial *sandbox.Error
+	if !errors.As(err, &partial) || partial.Status != 413 || partial.FailedIndex == nil || *partial.FailedIndex != 1 || len(partial.Completed) != 1 || partial.Completed[0].Path != "x/a.txt" {
+		t.Fatalf("partial result: %#v", err)
+	}
+	for name, want := range map[string]string{"x/a.txt": "aaa", "y/a.txt": "seed"} {
+		b, err := client.ReadPath(ctx, sandbox.Identity{}, name)
+		if err != nil || string(b) != want {
+			t.Fatalf("read %s: %q %v", name, b, err)
+		}
+	}
+}
+
+func TestPathParameterIsUniqueAndDecodedOnce(t *testing.T) {
+	ts, client, _, _ := newTestServer(t, nil)
+	for _, value := range []string{"a&path=b", "../x", "a%5Cb", "a%2F.%2Fb", "a%2F%2Fb", "a%2F..%2Fb", "%FF"} {
+		req, _ := http.NewRequest("PUT", ts.URL+"/v1/path?path="+value, strings.NewReader("x"))
+		req.Header.Set("Authorization", "Bearer test-key")
+		req.Header.Set("X-Runbox-Identity", "alice")
+		req.Header.Set("Content-Type", "application/octet-stream")
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 400 {
+			t.Errorf("%q returned %d", value, res.StatusCode)
+		}
+	}
+	const rel = "folder/%2e%2e/sub/测试 空.txt"
+	got, err := client.UploadBytes(context.Background(), rel, []byte{})
+	if err != nil || got.Path != rel || got.Size != 0 {
+		t.Fatalf("empty file: %+v %v", got, err)
 	}
 }

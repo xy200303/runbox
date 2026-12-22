@@ -19,7 +19,7 @@
 
 # Runbox
 
-Runbox 是一个可自托管的 **AI Agent 代码沙箱**。只需一个 Docker 容器，智能体就能写脚本、跑测试、编译 PDF，断开连接后再回到同一个 Linux 工作区取回结果。每个身份有自己的 UID、文件、包安装目录和用量配额，工作区和 SQLite 状态放在同一个数据卷里。
+Runbox 是一个可自托管的 **AI Agent 代码沙箱**。只需一个 Docker 容器，智能体就能写脚本、跑测试、编译 PDF，断开连接后再回到同一个 Linux 工作区取回结果。每个身份有独立的 UID、文件和包安装目录。单机可用 SQLite，集群可让 SDK 直连多个 Worker。
 
 适合内部编程助手、文档生成和半可信的自动化任务。**各身份共享宿主机内核及容器命名空间。** 如果要运行互不信任的租户提交的代码，请使用额外的强隔离层。[查看安全边界](docs/security.md)
 
@@ -28,7 +28,7 @@ Runbox 是一个可自托管的 **AI Agent 代码沙箱**。只需一个 Docker 
 准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。下面的命令启动 full 镜像，仅监听本机回环地址。请在同一个终端继续操作。
 
 ```bash
-export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+export RUNBOX_TOKEN="$(openssl rand -hex 32)"
 
 docker run -d --name runbox \
   --read-only \
@@ -38,9 +38,10 @@ docker run -d --name runbox \
   --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8099:8099 \
-  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
-  -v runbox-data:/workspace \
-  xy200303/runbox:v0.3.0
+  --cpus 2 --memory 2g --pids-limit 256 \
+  -e RUNBOX_TOKEN \
+  -v runbox-040-data:/workspace \
+  xy200303/runbox:v0.4.0
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -49,17 +50,17 @@ curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 
 ```bash
 curl -fsS http://127.0.0.1:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: application/json" \
   -d '{"command":"mkdir -p out && python3 -c \"print(6 * 7)\" > out/answer.txt"}'
 
 curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```
 
-`RUNBOX_API_KEY` 应保存在服务端。持有密钥的调用方可以选择任意身份。对外提供服务时，网关应去掉客户端传入的身份头，按认证会话写入身份。[部署与加固](https://runbox.xyun.dev/guide/deploy)
+`RUNBOX_TOKEN` 应保存在服务端。业务 Token 可在授权的命名空间内选择身份。对外提供服务时，网关应去掉客户端传入的身份头，按认证会话写入身份。[部署与加固](https://runbox.xyun.dev/guide/deploy)
 
 ## 接入 Agent
 
@@ -88,8 +89,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("hello.py", "print('hello')\n")
 client.edit_text("hello.py", [
@@ -104,17 +105,21 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `
 
 | 版本 | 固定标签 | 适合 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.3.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.3.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.3.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.4.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.4.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.4.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同接口。对应的滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [从源码构建](docs/deployment.md)
 
+## 运维与扩容
+
+配置私有 `.env` 和全新的 v0.4 数据卷后，执行 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 启用[管理控制台](https://runbox.xyun.dev/guide/operations)。管理 API 使用独立端口和管理 Token。可在线调整资源网关、签发租户凭据、复制加入命令并审批节点。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属 Worker，文件和命令无需经 Controller 转发。
+
 ## 性能与使用边界
 
-在 2 CPU、2 GiB 内存的 Linux 容器里，使用回环网络和 tmpfs，预热后各测 60 次。短命令的中位耗时为 **3.99 ms**。增加一万个空文件后，同一命令耗时 **75.51 ms**，在这个大工作区直接读取 4 KiB 文本耗时 **0.63 ms**。
+在 2 CPU、2 GiB 内存、回环网络与 tmpfs 的 Linux 开发容器内，预热后测量 60 次短命令，中位耗时为 **3.09 ms**。另一次规模测试保持产物目录为空，1 万个源文件时中位耗时为 **3.61 ms**，30 万个文件时为 **3.78 ms**。
 
-用量配额在执行前检查，正在运行的命令仍可能超额。硬容量上限应设在数据卷上，出站访问应在网络层控制。后台任务和日志保存在内存里，服务重启后会清除。
+默认由调用方协调并发，可在线配置节点和身份预算、磁盘余量和 inode 低水位。磁盘硬上限由数据卷提供。后台任务、内存日志和解释器会话在重启时结束。
 
 [测试结果与局限](https://runbox.xyun.dev/validation) · [13 页 PDF 报告](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) · [原始数据与复现步骤](docs/benchmarks/) · [上线检查清单](docs/production.md)
 

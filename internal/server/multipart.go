@@ -1,87 +1,120 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
-	"net/http"
 	"strconv"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-// parseExecMultipart reads a multipart exec request without buffering file
-// bodies in memory. Values are bounded per field; files stream into the
-// identity workspace as they are read.
-func (s *Server) parseExecMultipart(c *gin.Context, identity sandbox.Identity) (string, time.Duration, error) {
-	reader, err := c.Request.MultipartReader()
-	if err != nil {
-		return "", 0, bodyError(err, "invalid multipart body")
+// receiveMultipart validates the entire manifest before opening the first file.
+// Only manifest paths select the destination. MIME filenames are informational.
+func (s *Server) receiveMultipart(c *gin.Context, id sandbox.Identity, exec bool) (files []sandbox.UploadedFile, cmd sandbox.Command, err error) {
+	reader, e := c.Request.MultipartReader()
+	if e != nil {
+		return nil, cmd, bodyError(e, "invalid multipart body")
 	}
-	var command string
-	var timeout time.Duration
-	// A duplicate scalar field is how a caller smuggles a second command past
-	// a gateway that only inspects the first one; refuse it outright.
+	limit := s.cfg.MaxBatchFiles
+	if exec {
+		limit = s.cfg.MaxAttachments
+	}
+	var manifest []struct {
+		Path string `json:"path"`
+	}
 	seen := map[string]bool{}
-	files := 0
+	defer func() {
+		if err == nil || len(files) == 0 {
+			return
+		}
+		var typed *sandbox.Error
+		if !errors.As(err, &typed) {
+			typed = sandbox.Internal("upload failed")
+		}
+		partial := *typed
+		index := len(files)
+		partial.Completed = files
+		partial.FailedIndex = &index
+		err = &partial
+	}()
 	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
+		part, nextErr := reader.NextPart()
+		if errors.Is(nextErr, io.EOF) {
 			break
 		}
-		if err != nil {
-			return "", 0, bodyError(err, "invalid multipart body")
+		if nextErr != nil {
+			return files, cmd, bodyError(nextErr, "invalid multipart body")
 		}
-		name := part.FormName()
-		filename := part.FileName()
-		if filename == "" {
-			value, valueErr := s.readPartValue(part, name)
-			part.Close()
-			if valueErr != nil {
-				return "", 0, valueErr
+		field := part.FormName()
+		if field == "files" {
+			if len(files) >= len(manifest) || part.FileName() == "" {
+				return files, cmd, sandbox.BadRequest("unexpected file or missing manifest")
 			}
-			switch name {
-			case "command":
-				if seen[name] {
-					return "", 0, sandbox.BadRequest("duplicate command field")
-				}
-				seen[name] = true
-				command = value
-			case "timeout_seconds":
-				if seen[name] {
-					return "", 0, sandbox.BadRequest("duplicate timeout_seconds field")
-				}
-				seen[name] = true
-				timeout = parseTimeoutSeconds(value)
+			file, _, saveErr := s.writeUpload(c, id, manifest[len(files)].Path, part, -1)
+			if saveErr != nil {
+				return files, cmd, saveErr
 			}
+			files = append(files, file)
 			continue
 		}
-		if name != "files" {
-			_, _ = io.Copy(io.Discard, part)
-			part.Close()
-			continue
+		if seen[field] || len(files) != 0 || part.FileName() != "" {
+			return files, cmd, sandbox.BadRequest("duplicate or misplaced multipart field")
 		}
-		if files >= s.cfg.MaxAttachments {
-			part.Close()
-			return "", 0, sandbox.BadRequest(fmt.Sprintf("too many attachments (limit %d)", s.cfg.MaxAttachments))
+		seen[field] = true
+		value, readErr := s.readPartValue(part, field)
+		if readErr != nil {
+			return files, cmd, readErr
 		}
-		files++
-		_, saveErr := s.savePart(c, identity, part)
-		if saveErr != nil {
-			return "", 0, saveErr
+		switch {
+		case field == "manifest":
+			if !utf8.ValidString(value) || json.Unmarshal([]byte(value), &manifest) != nil || len(manifest) == 0 || len(manifest) > limit {
+				return files, cmd, sandbox.BadRequest("invalid manifest or file count")
+			}
+			paths := make(map[string]bool, len(manifest))
+			for _, item := range manifest {
+				if _, e := sandbox.NormalizeRel(item.Path); e != nil {
+					return files, cmd, e
+				}
+				if paths[item.Path] {
+					return files, cmd, sandbox.BadRequest("duplicate upload path")
+				}
+				paths[item.Path] = true
+			}
+		case exec && field == "command":
+			cmd.Command = value
+		case exec && field == "timeout_seconds":
+			seconds, parseErr := strconv.Atoi(strings.TrimSpace(value))
+			if parseErr != nil || seconds < 0 {
+				return files, cmd, sandbox.BadRequest("invalid timeout_seconds")
+			}
+			cmd.TimeoutSeconds = seconds
+		case exec && field == "skip_outputs":
+			if value != "true" && value != "false" {
+				return files, cmd, sandbox.BadRequest("invalid skip_outputs")
+			}
+			cmd.SkipOutputs = value == "true"
+		default:
+			return files, cmd, sandbox.BadRequest("unexpected multipart field")
 		}
 	}
-	return command, timeout, nil
+	if len(files) != len(manifest) || (!exec && len(files) == 0) {
+		return files, cmd, sandbox.BadRequest("manifest and file count differ")
+	}
+	return files, cmd, nil
 }
 
 func (s *Server) readPartValue(part *multipart.Part, name string) (string, error) {
 	limit := int64(4096)
 	switch name {
+	case "manifest":
+		limit = 1 << 20
 	case "command":
 		limit = s.cfg.MaxCommandBytes
 		if limit <= 0 {
@@ -98,32 +131,4 @@ func (s *Server) readPartValue(part *multipart.Part, name string) (string, error
 		return "", sandbox.BadRequest(fmt.Sprintf("multipart field %q is too large", name))
 	}
 	return string(data), nil
-}
-
-// savePart is the common streaming path for uploads and execution attachments.
-func (s *Server) savePart(c *gin.Context, id sandbox.Identity, part *multipart.Part) (sandbox.UploadedFile, error) {
-	defer part.Close()
-	filename := part.FileName()
-	counting := &countingReader{reader: part}
-	path, err := s.runner.SaveFile(c.Request.Context(), id, filename, counting, -1)
-	s.metrics.uploadBytes.Add(counting.n)
-	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			return sandbox.UploadedFile{}, sandbox.TooLarge("request body is too large")
-		}
-		return sandbox.UploadedFile{}, err
-	}
-	return sandbox.UploadedFile{Path: path, Name: sandbox.SanitizeFileName(filename), Size: counting.n}, nil
-}
-
-func parseTimeoutSeconds(value string) time.Duration {
-	if strings.TrimSpace(value) == "" {
-		return 0
-	}
-	seconds, err := strconv.Atoi(strings.TrimSpace(value))
-	if err != nil || seconds <= 0 {
-		return 0
-	}
-	return time.Duration(seconds) * time.Second
 }

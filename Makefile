@@ -1,12 +1,22 @@
+.DEFAULT_GOAL := build
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO ?= go
 TEST_IMAGE ?= runbox:ci
 BINARY := bin/runboxd$(shell $(GO) env GOEXE)
 
-.PHONY: build test test-race test-integration test-sdk-integration fuzz vet fmt fmt-check check run \
+.PHONY: build test test-race test-integration test-sdk-integration test-storage test-cluster test-policy test-soak console-build test-console fuzz vet fmt fmt-check check run \
 	docker docker-full docker-minimal docker-toolbox sdk-test sdk-python-test sdk-node-test website-build clean
 
-build:
+console-build:
+	npm --prefix console ci
+	npm --prefix console run build
+
+test-console:
+	npm --prefix console run format:check
+	npm --prefix console test
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_console.py
+
+build: console-build
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/runboxd
 
 test:
@@ -19,14 +29,29 @@ test-integration:
 	docker run --rm -i --network none --read-only --tmpfs /tmp:rw,exec,nosuid,size=128m \
 		--cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add SETUID --cap-add SETGID \
 		--cap-add DAC_OVERRIDE --cap-add KILL --security-opt no-new-privileges:true \
-		--entrypoint python3 $(TEST_IMAGE) - < tests/integration/test_runbox.py
+		-e RUNBOX_TEST_VARIANT=$(TEST_VARIANT) --entrypoint /usr/local/bin/tini \
+		$(TEST_IMAGE) -- python3 - < tests/integration/test_runbox.py
+
+test-storage:
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_storage.py
+
+SOAK_SECONDS ?= 45
+test-soak:
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/soak.py --seconds $(SOAK_SECONDS)
+
+test-policy:
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_policy.py
+
+test-cluster:
+	npm --prefix sdk/node run build
+	PYTHONPATH=sdk/python/src RUNBOX_TEST_SDKS=1 TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_cluster.py
 
 test-sdk-integration:
 	npm --prefix sdk/node run build
 	PYTHONPATH=sdk/python/src TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_sdks.py
 
 fuzz:
-	for name in FuzzNormalizeRel FuzzSanitizeFileName FuzzValidIdentity; do \
+	for name in FuzzNormalizeRel FuzzValidNamespace; do \
 		$(GO) test ./sdk/go -run=^$$ -fuzz=$$name -fuzztime=30s || exit 1; \
 	done
 
@@ -41,7 +66,7 @@ fmt-check:
 
 check: fmt-check vet test-race
 
-# Local development: no API key, data under ./.runbox. Never expose this mode.
+# Local development: no token, data under ./.runbox. Never expose this mode.
 run: build
 	RUNBOX_ROOT=./.runbox RUNBOX_ALLOW_ANONYMOUS=1 ./$(BINARY)
 

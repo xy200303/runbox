@@ -19,12 +19,22 @@ type OutputSnapshot struct {
 	recent map[string]fs.FileInfo
 }
 
-func newSnapshot(dir string) OutputSnapshot {
-	return OutputSnapshot{
+// SnapshotOutputs records recent artifacts without traversing source files.
+func SnapshotOutputs(dir string) OutputSnapshot {
+	snapshot := OutputSnapshot{
 		root:   filepath.Join(dir, sandbox.KindOut),
 		since:  time.Now().Add(-time.Second),
 		recent: make(map[string]fs.FileInfo),
 	}
+	_ = filepath.WalkDir(snapshot.root, func(full string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && entry.Type().IsRegular() {
+			if info, err := entry.Info(); err == nil && snapshot.candidate(info) {
+				snapshot.recent[full] = info
+			}
+		}
+		return nil
+	})
+	return snapshot
 }
 
 func (s OutputSnapshot) candidate(info fs.FileInfo) bool {

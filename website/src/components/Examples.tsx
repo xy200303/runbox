@@ -9,8 +9,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("main.py", "print(6 * 7)")
 result = client.exec("python3 main.py")
@@ -22,8 +22,8 @@ print(result["stdout"])  # 42`,
 
 const client = new Client({
   baseUrl: 'http://127.0.0.1:8099',
-  apiKey: process.env.RUNBOX_API_KEY,
-  identity: { token: 'alice' },
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
 })
 
 await client.writeText('main.py', 'print(6 * 7)')
@@ -44,8 +44,8 @@ import (
 func main() {
     c, err := sandbox.NewClient(sandbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
-        APIKey: os.Getenv("RUNBOX_API_KEY"),
-        Identity: sandbox.TokenIdentity("alice"),
+        Token: os.Getenv("RUNBOX_TOKEN"),
+        Identity: sandbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
     ctx := context.Background()

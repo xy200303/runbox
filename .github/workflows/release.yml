@@ -5,10 +5,47 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python validation/verify_release.py --tag "$GITHUB_REF_NAME"
+
+  verify:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    needs: verify
+    uses: ./.github/workflows/docker.yml
+    secrets:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  sdks:
+    needs: images
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/sdk-publish.yml
+    secrets:
+      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
   github-release:
+    needs: sdks
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -48,64 +85,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTES: ${{ steps.notes.outputs.file }}
         run: |
+          reports=(website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip)
           if [ -n "$NOTES" ] && [ -s "$NOTES" ]; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$NOTES"
+            gh release create "$GITHUB_REF_NAME" "${reports[@]}" --title "$GITHUB_REF_NAME" --notes-file "$NOTES"
           else
-            gh release create "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$GITHUB_REF_NAME" "${reports[@]}" --generate-notes
           fi
-
-  python:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: sdk/python
-    env:
-      PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.11"
-      - run: |
-          python -m pip install --upgrade build
-          python -m build
-      - name: publish to PyPI
-        if: env.PYPI_API_TOKEN != ''
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
-          packages-dir: sdk/python/dist
-          skip-existing: true
-
-  node:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        working-directory: sdk/node
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          registry-url: "https://registry.npmjs.org"
-      - run: npm ci
-      - run: npm test
-      - name: publish to npm
-        run: |
-          version=$(node -p "require('./package.json').version")
-          if npm view "runbox-sdk@$version" version >/dev/null 2>&1; then
-            echo "runbox-sdk@$version is already published"
-            exit 0
-          fi
-          out=$(npm publish --access public 2>&1) && { echo "$out"; exit 0; }
-          echo "$out"
-          if echo "$out" | grep -q "previously staged version"; then
-            echo "::warning::runbox-sdk@$version is staged and awaits approval: npm stage approve <stage-id> --otp <code>"
-            exit 0
-          fi
-          exit 1
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

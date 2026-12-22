@@ -51,7 +51,7 @@ func newTestRunnerAt(t *testing.T, root string, mutate func(*config.Runner)) *Ru
 	return executor
 }
 
-func testID(id string) sandbox.Identity { return sandbox.TokenIdentity(id) }
+func testID(id string) sandbox.Identity { return sandbox.NewIdentity(id) }
 
 func testKey(t *testing.T, id string) string {
 	t.Helper()

@@ -6,102 +6,50 @@ import (
 	"strings"
 )
 
-const identityVersion = "v1"
-
-// Identity is the caller identity. Exactly one mode is used:
-//
-//   - Token: a single opaque identifier, for callers that already have one;
-//   - Scoped: Namespace + Principal, for tenant/user models.
-//
-// The canonical storage key is derived from the mode and is deliberately not
-// reversible. Namespace and Principal are kept as metadata for tenant-level
-// operations; Token is never persisted.
+// Identity selects a workspace independently of the bearer credential.
 type Identity struct {
-	Token     string `json:"token,omitempty"`
+	ID        string `json:"identity"`
 	Namespace string `json:"namespace,omitempty"`
-	Principal string `json:"principal,omitempty"`
 }
 
-// TokenIdentity builds a single-token identity.
-func TokenIdentity(token string) Identity {
-	return Identity{Token: strings.TrimSpace(token)}
-}
+func NewIdentity(id string) Identity               { return Identity{ID: id} }
+func ScopedIdentity(namespace, id string) Identity { return Identity{ID: id, Namespace: namespace} }
 
-// ScopedIdentity builds a namespace + principal identity.
-func ScopedIdentity(namespace, principal string) Identity {
-	return Identity{
-		Namespace: strings.TrimSpace(namespace),
-		Principal: strings.TrimSpace(principal),
-	}
-}
-
-// Mode reports "token", "scoped", or "" for an unset identity.
-func (i Identity) Mode() string {
-	switch {
-	case strings.TrimSpace(i.Token) != "":
-		return "token"
-	case strings.TrimSpace(i.Namespace) != "" || strings.TrimSpace(i.Principal) != "":
-		return "scoped"
-	default:
-		return ""
-	}
-}
-
-// Validate enforces exactly one identity mode and the per-mode charset.
 func (i Identity) Validate() *Error {
-	token := strings.TrimSpace(i.Token)
-	namespace := strings.TrimSpace(i.Namespace)
-	principal := strings.TrimSpace(i.Principal)
-
-	if token != "" && (namespace != "" || principal != "") {
-		return BadRequest("ambiguous identity: use either a token or namespace + principal, not both")
+	if !ValidIdentity(i.ID) {
+		return BadRequest("identity must contain 1-256 visible ASCII characters without spaces")
 	}
-	if token != "" {
-		if !validToken(token) {
-			return BadRequest("invalid identity token: use 1-256 visible ASCII characters without spaces")
-		}
-		return nil
-	}
-	if namespace == "" || principal == "" {
-		return BadRequest("missing identity: use a token or both namespace and principal")
-	}
-	if !ValidIdentity(namespace) || !ValidIdentity(principal) {
-		return BadRequest("invalid namespace or principal: use 1-128 characters from [A-Za-z0-9._-]")
+	if i.Namespace != "" && !ValidNamespace(i.Namespace) {
+		return BadRequest("invalid namespace")
 	}
 	return nil
 }
 
-// CanonicalKey returns the fixed-length, path-safe storage key. The encoding is
-// versioned and NUL-delimited; identity parts cannot contain NUL.
+// CanonicalKey hashes the exact identity bytes. NUL cannot occur in either field.
 func (i Identity) CanonicalKey() (string, error) {
 	if err := i.Validate(); err != nil {
 		return "", err
 	}
-	hash := sha256.New()
-	hash.Write([]byte("runbox.identity." + identityVersion + "\x00"))
-	if token := strings.TrimSpace(i.Token); token != "" {
-		hash.Write([]byte("token\x00"))
-		hash.Write([]byte(token))
-	} else {
-		hash.Write([]byte("scoped\x00"))
-		hash.Write([]byte(strings.TrimSpace(i.Namespace)))
-		hash.Write([]byte{0})
-		hash.Write([]byte(strings.TrimSpace(i.Principal)))
+	input := i.ID
+	if i.Namespace != "" {
+		input = i.Namespace + "\x00" + input
 	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	sum := sha256.Sum256([]byte(input))
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // ValidKey reports whether key is a canonical storage key produced by
 // CanonicalKey.
 func ValidKey(key string) bool {
-	if len(key) != sha256.Size*2 {
+	if len(key) != sha256.Size*2 || strings.ToLower(key) != key {
 		return false
 	}
 	_, err := hex.DecodeString(key)
 	return err == nil
 }
 
-func validToken(token string) bool {
+// ValidIdentity accepts opaque visible ASCII identifiers.
+func ValidIdentity(token string) bool {
 	if token == "" || len(token) > 256 {
 		return false
 	}

@@ -22,7 +22,7 @@ func (s Spec) mirrorEnv() []string {
 }
 
 // commandEnv builds a deliberately small environment. The runner's own
-// environment contains the API key and must never be visible to commands.
+// environment contains the token and must never be visible to commands.
 func commandEnv(dir string, extra []string) []string {
 	values := map[string]string{}
 	for _, entry := range baseEnv(dir) {

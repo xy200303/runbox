@@ -87,7 +87,7 @@ func TestIdentityHeaders(t *testing.T) {
 	if status := exec(canonical); status != http.StatusOK {
 		t.Fatalf("token identity status %d, want 200", status)
 	}
-	scoped := map[string]string{"X-Runbox-Namespace": "tenant-a", "X-Runbox-Principal": "alice"}
+	scoped := map[string]string{"X-Runbox-Namespace": "tenant-a", "X-Runbox-Identity": "alice"}
 	if status := exec(scoped); status != http.StatusOK {
 		t.Fatalf("scoped identity status %d, want 200", status)
 	}
@@ -115,10 +115,10 @@ func TestIdentityHeaders(t *testing.T) {
 
 func TestAnonymousMode(t *testing.T) {
 	ts, _, _, _ := newTestServer(t, func(cfg *config.Config) {
-		cfg.APIKey = ""
+		cfg.Token = ""
 		cfg.AllowAnonymous = true
 	})
-	anonymous, err := sandbox.NewClient(sandbox.ClientOptions{BaseURL: ts.URL, Identity: sandbox.TokenIdentity("alice")})
+	anonymous, err := sandbox.NewClient(sandbox.ClientOptions{BaseURL: ts.URL, Identity: sandbox.NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -128,5 +128,32 @@ func TestAnonymousMode(t *testing.T) {
 	}
 	if !strings.Contains(result.Stdout, "anon") {
 		t.Fatalf("unexpected stdout: %q", result.Stdout)
+	}
+}
+
+func TestDuplicateIdentityOrCredentialHeaders(t *testing.T) {
+	ts, _, _, _ := newTestServer(t, nil)
+	for _, tc := range []struct {
+		header, value string
+		want          int
+	}{
+		{"X-Runbox-Identity", "alice", 400},
+		{"X-Runbox-Namespace", "team", 400},
+		{"X-Runbox-Principal", "", 400},
+		{"Authorization", "Bearer test-key", 401},
+	} {
+		req, _ := http.NewRequest("GET", ts.URL+"/v1/path?path=x", nil)
+		req.Header.Set("Authorization", "Bearer test-key")
+		req.Header.Set("X-Runbox-Identity", "alice")
+		req.Header.Set("X-Runbox-Namespace", "team")
+		req.Header.Add(tc.header, tc.value)
+		res, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.header, res.StatusCode, tc.want)
+		}
 	}
 }

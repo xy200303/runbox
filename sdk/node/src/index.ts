@@ -1,5 +1,8 @@
+import { nodePath, origin, Routes } from './routes.js'
+import type { JoinConfig, NodeStatus, Route } from './routes.js'
+export type { JoinConfig, NodeStatus, Route } from './routes.js'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { Terminal, query } from './operations.js'
@@ -7,17 +10,21 @@ import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRan
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const SCOPED = /^[A-Za-z0-9._-]{1,128}$/
-const TOKEN = /^[\x21-\x7E]{1,256}$/
+const VERSION = '0.4.0'
+const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
+const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 
-export type Identity =
-  | { token: string }
-  | { namespace: string; principal: string }
+export interface Identity {
+  identity: string
+  namespace?: string
+}
 
 export interface ClientOptions {
+  cluster?: boolean
   baseUrl: string
-  apiKey?: string
-  identity?: Identity
+  token?: string
+  identity?: string
+  namespace?: string
   fetch?: typeof fetch
 }
 
@@ -28,9 +35,9 @@ export type ByteStream =
   | AsyncIterable<Uint8Array>
 
 export interface FileUpload {
-  name: string
+  path: string
   data?: Blob | Uint8Array | string
-  path?: string
+  localPath?: string
   /** An incoming request body, a stream from another service, or any async iterable. */
   stream?: ByteStream
   contentType?: string
@@ -46,7 +53,29 @@ export interface PathStream {
   name: string | null
 }
 
+export interface SessionOptions {
+  idleTimeoutSeconds?: number
+  lifetimeSeconds?: number
+  identity?: Identity
+}
+
+export interface Session {
+  id: string
+  runtime: 'shell' | 'python' | 'node'
+  status: 'idle' | 'running' | 'closed'
+  started_at: string
+  last_active_at: string
+  expires_at: string
+  idle_timeout_seconds: number
+}
+
+function sessionPath(id: string): string {
+  if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) throw new TypeError('invalid session ID')
+  return '/v1/sessions/' + id
+}
+
 export interface ExecOptions {
+  skipOutputs?: boolean
   timeoutSeconds?: number
   files?: FileUpload[]
   identity?: Identity
@@ -54,7 +83,6 @@ export interface ExecOptions {
 
 export interface UploadOptions {
   identity?: Identity
-  contentType?: string
 }
 
 export interface UploadedFile {
@@ -68,6 +96,7 @@ export interface ExecResult {
   stdout: string
   files: UploadedFile[]
   duration_ms?: number
+  queue_ms?: number
 }
 
 export interface ListEntry {
@@ -78,13 +107,29 @@ export interface ListEntry {
   modified: string
 }
 
+export interface TransferRequest {
+  method: 'GET' | 'PUT'
+  path: string
+  max_bytes: number
+  origin?: string
+  ttl_seconds?: number
+}
+
+export interface Transfer extends Pick<TransferRequest, 'method' | 'path' | 'max_bytes'> {
+  token: string
+  expires_at: string
+}
+
 type StreamInit = RequestInit & { duplex?: 'half' }
 
 export class RunboxError extends Error {
   readonly status: number
   readonly code: string
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number, code: string, message: string,
+    readonly completed: UploadedFile[] = [], readonly failedIndex?: number,
+  ) {
     super(message)
     this.name = 'RunboxError'
     this.status = status
@@ -92,63 +137,122 @@ export class RunboxError extends Error {
   }
 }
 
-export function identityHeaders(identity?: Identity): Record<string, string> {
-  if (!identity) return {}
-  if ('token' in identity) {
-    if ('namespace' in identity || 'principal' in identity) {
-      throw new Error('use either token or namespace+principal, not both')
+export function identityHeaders(selector?: Identity): Record<string, string> {
+  if (selector === undefined) return {}
+  const { identity, namespace } = selector
+  if (typeof identity !== 'string' || !IDENTIFIER.test(identity)) {
+    throw new Error('identity must contain 1-256 visible ASCII characters')
+  }
+  const headers: Record<string, string> = { 'X-Runbox-Identity': identity }
+  if (namespace !== undefined) {
+    if (typeof namespace !== 'string' || !NAMESPACE.test(namespace) || namespace === '.' || namespace === '..') {
+      throw new Error('invalid namespace')
     }
-    if (!TOKEN.test(identity.token)) {
-      throw new Error('token must be 1-256 visible ASCII characters without spaces')
-    }
-    return { 'X-Runbox-Identity': identity.token }
+    headers['X-Runbox-Namespace'] = namespace
   }
-  if (!SCOPED.test(identity.namespace) || !SCOPED.test(identity.principal)) {
-    throw new Error('namespace and principal must match [A-Za-z0-9._-]{1,128}')
-  }
-  return {
-    'X-Runbox-Namespace': identity.namespace,
-    'X-Runbox-Principal': identity.principal,
-  }
+  return headers
 }
 
-export class Client {
-  private readonly baseUrl: string
-  private readonly apiKey: string
-  private readonly identity?: Identity
-  private readonly fetchImpl: typeof fetch
+export function canonicalKey(selector: Identity): string {
+  identityHeaders(selector)
+  const hash = createHash('sha256')
+  if (selector.namespace !== undefined) hash.update(selector.namespace).update('\0')
+  return hash.update(selector.identity).digest('hex')
+}
+
+class HttpClient {
+  private readonly routes?: Routes
+  protected readonly baseUrl: string
+  protected readonly token: string
+  protected readonly identity?: Identity
+  protected readonly fetchImpl: typeof fetch
 
   constructor(options: ClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     if (!/^https?:\/\//.test(this.baseUrl)) {
       throw new Error('baseUrl must be an absolute http(s) URL')
     }
-    this.apiKey = options.apiKey ?? ''
-    this.identity = options.identity
-    this.fetchImpl = options.fetch ?? globalThis.fetch
+    this.token = options.token ?? ''
+    if (options.identity !== undefined) {
+      this.identity = { identity: options.identity, namespace: options.namespace }
+      identityHeaders(this.identity)
+    } else if (options.namespace !== undefined) {
+      throw new Error('namespace requires an identity')
+    }
+    if (options.cluster) {
+      if (!this.token.trim()) throw new Error('cluster requires a token')
+      this.routes = new Routes(origin(this.baseUrl))
+    }
+    const send = options.fetch ?? globalThis.fetch
+    this.fetchImpl = (url, init) => send(url, { ...init, redirect: 'error' })
   }
 
-  private headers(identity?: Identity, extra?: Record<string, string>): Headers {
+  protected headers(identity?: Identity, extra?: Record<string, string>): Headers {
     const headers = new Headers({
       Accept: 'application/json',
-      'User-Agent': 'runbox-node/0.3.0',
+      'User-Agent': `runbox-node/${VERSION}`,
     })
     for (const [key, value] of Object.entries(identityHeaders(identity ?? this.identity))) {
       headers.set(key, value)
     }
-    if (this.apiKey) headers.set('Authorization', `Bearer ${this.apiKey}`)
+    if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
     for (const [key, value] of Object.entries(extra ?? {})) {
       headers.set(key, value)
     }
     return headers
   }
 
-  private url(path: string): string {
+  protected url(path: string): string {
     return this.baseUrl + path
   }
 
-  private async json<T>(method: string, path: string, body?: unknown, identity?: Identity): Promise<T> {
-    const response = await this.fetchImpl(this.url(path), {
+  protected async route(identity = this.identity): Promise<Route> {
+    if (!identity || !this.routes) throw new Error('cluster mode and identity required')
+    return this.routes.resolve(canonicalKey(identity), async () => {
+      const response = await this.fetchImpl(this.url('/v1/routes/resolve'), {
+        method: 'POST', headers: this.headers(identity), signal: AbortSignal.timeout(15000),
+      })
+      return this.parse<Route>(response)
+    })
+  }
+
+  protected async target(path: string, headers: Headers) {
+    if (!this.routes) return { url: this.url(path), headers }
+    const identity = {
+      identity: headers.get('X-Runbox-Identity') ?? '',
+      namespace: headers.get('X-Runbox-Namespace') ?? undefined,
+    }
+    const route = await this.route(identity)
+    headers.delete('X-Runbox-Identity')
+    headers.delete('X-Runbox-Namespace')
+    headers.set('Authorization', 'Bearer ' + route.access_token)
+    return { url: route.endpoint + path, headers, key: canonicalKey(identity), token: route.access_token }
+  }
+
+  protected async request(path: string, init: RequestInit): Promise<Response> {
+    if (!this.routes || !path.startsWith('/v1/') || path === '/v1/capabilities') {
+      return this.fetchImpl(this.url(path), init)
+    }
+    for (let attempt = 0; ; attempt++) {
+      const { url, headers, key, token } = await this.target(path, new Headers(init.headers))
+      const replay = !attempt && !init.body && (init.method ?? 'GET') === 'GET'
+      let response: Response
+      try {
+        response = await this.fetchImpl(url, { ...init, headers })
+      } catch (error) {
+        this.routes.forget(key!, token!)
+        if (replay && !init.signal?.aborted) continue
+        throw error
+      }
+      if (response.status !== 401 && response.status !== 503) return response
+      this.routes.forget(key!, token!)
+      if (!replay) return response
+      await response.body?.cancel()
+    }
+  }
+
+  protected async json<T>(method: string, path: string, body?: unknown, identity?: Identity): Promise<T> {
+    const response = await this.request(path, {
       method,
       headers: this.headers(identity, body === undefined ? undefined : { 'Content-Type': 'application/json' }),
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -156,16 +260,351 @@ export class Client {
     return this.parse<T>(response)
   }
 
-  private async text(path: string, identity?: Identity): Promise<string> {
-    const response = await this.fetchImpl(this.url(path), { headers: this.headers(identity) })
+  protected async text(path: string, identity?: Identity): Promise<string> {
+    const response = await this.request(path, { headers: this.headers(identity) })
     if (!response.ok) throw await toError(response)
     return response.text()
   }
 
-  private async parse<T>(response: Response): Promise<T> {
+  protected async parse<T>(response: Response): Promise<T> {
     if (!response.ok) throw await toError(response)
     if (response.status === 204) return undefined as T
     return (await response.json()) as T
+  }
+
+}
+
+export interface AdminClientOptions {
+  baseUrl: string
+  token: string
+  fetch?: typeof fetch
+}
+
+export interface TokenGrant {
+  purpose: 'admin' | 'business'
+  permissions: string[]
+  namespaces?: string[]
+  expires_at?: string
+}
+
+export interface TokenInfo extends TokenGrant {
+  id: string
+  created_at: string
+  last_used_at?: string
+  revoked_at?: string
+  revocation?: { access_until: string; workers: number; confirmed: number }
+}
+
+export interface IssuedToken extends TokenInfo {
+  token: string
+}
+
+export interface AuditEvent {
+  id: number
+  created_at: string
+  request_id: string
+  actor: string
+  action: string
+  target: string
+  changes?: string
+  replacement?: string
+  namespaces?: string[]
+}
+
+export interface Workload {
+  running: number
+  queued: number
+}
+
+export const NetworkMode = { Open: 0, Deny: 1, Allowlist: 2, Public: 3 } as const
+export interface NetworkUsage {
+  mode: number
+  ingress_bytes_per_second: number
+  egress_bytes_per_second: number
+  ingress_bytes: number
+  egress_bytes: number
+  ingress_dropped_bytes: number
+  egress_dropped_bytes: number
+  ingress_throttled_bytes: number
+  egress_throttled_bytes: number
+}
+export interface GatewayStats {
+  admitted: number
+  rejected: number
+  waited: number
+  wait_us: number
+}
+
+export interface Overview extends Workload {
+  partial?: boolean
+  observed_at: string
+  active_identities: number
+  running_jobs: number
+  node?: {
+    gateway: GatewayStats
+    volume: VolumeStatus
+    rejected: number
+    canceled: number
+    allocation_rejected: number
+    upload_bytes: number
+    download_bytes: number
+    container?: Partial<Record<'memory_bytes' | 'memory_limit' | 'memory_peak' | 'oom_kills' |
+      'pids' | 'pid_limit' | 'cpu_usage_us' | 'cpu_throttled_us' | 'cpu_cores' |
+      'memory_high_events' | 'memory_max_events' | 'pid_limit_events', number>> & { network?: NetworkUsage }
+  }
+}
+
+export interface NamespaceInfo extends Workload {
+  namespace: string
+  identities: number
+  usage: {
+    active: number
+    sampled: number
+    network_sampled: number
+    memory_bytes?: number
+    pids?: number
+    cpu_usage_us?: number
+    ingress_bytes?: number
+    egress_bytes?: number
+  }
+}
+
+export interface IdentityInfo extends Workload {
+  node_id?: string
+  unavailable?: boolean
+  identity_hash: string
+  namespace: string
+  created_at: string
+  last_seen_at?: string
+}
+
+export interface IdentityPage {
+  partial?: boolean
+  identities: IdentityInfo[]
+  next?: string
+}
+
+export interface TaskInfo {
+  node_id?: string
+  job_id?: string
+  policy_changed?: boolean
+  id: string
+  namespace: string
+  identity_hash: string
+  started_at: string
+  finished_at?: string
+  status: string
+}
+
+export interface AdmissionLimits {
+  min_free_bytes: number
+  min_free_inodes: number
+  max_concurrency: number
+  max_identity_concurrency: number
+  max_queue: number
+  retention_seconds: number
+  sweep_interval_seconds: number
+}
+
+export interface VolumeStatus {
+  available: boolean
+  bytes_free: number
+  bytes_total: number
+  inodes_free: number
+  inodes_total: number
+  allocation_blocked: boolean
+  reason?: string
+}
+
+export interface CleanupPreview {
+  retention_seconds: number
+  eligible: number
+  active: number
+  partial: boolean
+}
+
+export interface Settings {
+  volume: VolumeStatus
+  defaults: AdmissionLimits
+  overrides: Partial<AdmissionLimits>
+  effective: AdmissionLimits & GatewayStats & { running: number; queued: number; rejected: number; canceled: number; allocation_rejected: number }
+}
+
+export type PolicyField = 'max_identity_concurrency' | 'max_upload_bytes' | 'max_stdout_bytes'
+  | 'max_timeout_seconds' | 'memory_high_bytes' | 'memory_max_bytes' | 'memory_swap_max_bytes'
+  | 'cpu_millis' | 'cpu_weight' | 'pids_max'
+  | 'max_session_idle_seconds' | 'max_session_lifetime_seconds'
+  | 'network_mode' | 'network_ingress_bytes_per_second' | 'network_egress_bytes_per_second'
+
+export type PolicyPatch = Partial<Record<PolicyField, number | null>>
+export type PolicyTarget = 'default' | { namespace: string } | { identityHash: string }
+
+export interface ResourcePolicy {
+  scope: 'default' | 'namespace' | 'identity'
+  namespace?: string
+  identity_hash?: string
+  overrides: Partial<Record<PolicyField, number>>
+  effective: Partial<Record<PolicyField, number>>
+  sources: Partial<Record<PolicyField, 'gateway' | 'default' | 'namespace' | 'identity'>>
+  kernel_available: boolean
+  network_available: boolean
+  usage?: NonNullable<Overview['node']>['container']
+}
+
+function policyPath(target: PolicyTarget): string {
+  if (target === 'default') return '/admin/v1/policies/default'
+  if (typeof target === 'object' && target && Object.keys(target).length === 1) {
+    if ('identityHash' in target && /^[0-9a-f]{64}$/.test(target.identityHash)) {
+      return '/admin/v1/identities/' + target.identityHash + '/policy'
+    }
+    if ('namespace' in target && /^[a-zA-Z0-9_.-]{1,128}$/.test(target.namespace) &&
+        target.namespace !== '.' && target.namespace !== '..') {
+      return '/admin/v1/namespaces/' + target.namespace + '/policy'
+    }
+  }
+  throw new Error('expected a valid resource policy target')
+}
+
+export type SettingsPatch = { [K in keyof AdmissionLimits]?: number | null }
+
+function monitorQuery(filters: Record<string, string | number | undefined>): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined) params.set(key, String(value))
+  }
+  const encoded = params.toString()
+  return encoded ? '?' + encoded : ''
+}
+
+function tokenPath(id: string): string {
+  if (!/^tok_[a-zA-Z0-9_.-]{1,124}$/.test(id)) throw new Error('invalid token id')
+  return '/admin/v1/tokens/' + id
+}
+
+/** A separate credential and connection endpoint for management requests. */
+export class AdminClient extends HttpClient {
+  constructor({ baseUrl, token, fetch }: AdminClientOptions) {
+    if (!token?.trim()) throw new Error('management token required')
+    super({ baseUrl, token, fetch })
+  }
+
+  openAPI(): Promise<Record<string, unknown>> {
+    return this.json('GET', '/admin/v1/openapi.json')
+  }
+
+  getJoin(): Promise<JoinConfig> {
+    return this.json('GET', '/admin/v1/cluster/join')
+  }
+
+  updateJoin(patch: Partial<Pick<JoinConfig, 'approval' | 'enabled'>>): Promise<JoinConfig> {
+    return this.json('PATCH', '/admin/v1/cluster/join', patch)
+  }
+
+  revealJoin(): Promise<{ token_id: string; join_token: string }> {
+    return this.json('POST', '/admin/v1/cluster/join/reveal')
+  }
+
+  rotateJoin(): Promise<JoinConfig> {
+    return this.json('POST', '/admin/v1/cluster/join/rotate')
+  }
+
+  async listNodes(): Promise<NodeStatus[]> {
+    return (await this.json<{ nodes: NodeStatus[] }>('GET', '/admin/v1/nodes')).nodes
+  }
+
+  approveNode(id: string): Promise<void> {
+    return this.json('POST', nodePath(id) + '/approve')
+  }
+
+  drainNode(id: string): Promise<void> {
+    return this.json('POST', nodePath(id) + '/drain')
+  }
+
+  resumeNode(id: string): Promise<void> {
+    return this.json('POST', nodePath(id) + '/resume')
+  }
+
+  relocateNode(
+    id: string, options: { volume_id: string; endpoint: string; source_fenced: boolean }
+  ): Promise<{ restore_token: string; expires_at: string }> {
+    return this.json('POST', nodePath(id) + '/relocate', options)
+  }
+
+  removeNode(id: string): Promise<void> {
+    return this.json('DELETE', nodePath(id))
+  }
+
+  async listTokens(): Promise<TokenInfo[]> {
+    return (await this.json<{ tokens: TokenInfo[] }>('GET', '/admin/v1/tokens')).tokens
+  }
+
+  createToken(grant: TokenGrant): Promise<IssuedToken> {
+    return this.json('POST', '/admin/v1/tokens', grant)
+  }
+
+  rotateToken(id: string): Promise<IssuedToken> {
+    return this.json('POST', tokenPath(id) + '/rotate')
+  }
+
+  revokeToken(id: string): Promise<void> {
+    return this.json('DELETE', tokenPath(id))
+  }
+
+  overview(namespace?: string): Promise<Overview> {
+    return this.json('GET', '/admin/v1/overview' + monitorQuery({ namespace }))
+  }
+
+  async listNamespaces(): Promise<NamespaceInfo[]> {
+    const result = await this.json<{ namespaces: NamespaceInfo[], partial?: boolean }>('GET', '/admin/v1/namespaces')
+    if (result.partial) throw new RunboxError(503, 'partial_result', 'one or more workers did not report')
+    return result.namespaces
+  }
+
+  listIdentities(options: { namespace?: string; after?: string; limit?: number } = {}): Promise<IdentityPage> {
+    return this.json('GET', '/admin/v1/identities' + monitorQuery(options))
+  }
+
+  async listTasks(namespace?: string): Promise<TaskInfo[]> {
+    const url = '/admin/v1/tasks' + monitorQuery({ namespace })
+    const result = await this.json<{ tasks: TaskInfo[], partial?: boolean }>('GET', url)
+    if (result.partial) throw new RunboxError(503, 'partial_result', 'one or more workers did not report')
+    return result.tasks
+  }
+
+  stopTask(id: string): Promise<TaskInfo> {
+    if (!/^(?:node_[a-zA-Z0-9_-]{1,123}\.[0-9a-f]{64}\.)?[a-f0-9]{32}$/.test(id)) throw new Error('invalid task id')
+    return this.json('POST', '/admin/v1/tasks/' + id + '/stop')
+  }
+
+  getPolicy(target: PolicyTarget = 'default'): Promise<ResourcePolicy> {
+    return this.json('GET', policyPath(target))
+  }
+
+  updatePolicy(target: PolicyTarget, patch: PolicyPatch): Promise<ResourcePolicy> {
+    return this.json('PATCH', policyPath(target), patch)
+  }
+
+  previewCleanup(retentionSeconds: number): Promise<CleanupPreview> {
+    return this.json('POST', '/admin/v1/settings/preview', { retention_seconds: retentionSeconds })
+  }
+
+  getSettings(): Promise<Settings> {
+    return this.json('GET', '/admin/v1/settings')
+  }
+
+  updateSettings(patch: SettingsPatch): Promise<Settings> {
+    return this.json('PATCH', '/admin/v1/settings', patch)
+  }
+
+  async listAudit(): Promise<AuditEvent[]> {
+    return (await this.json<{ events: AuditEvent[] }>('GET', '/admin/v1/audit')).events
+  }
+}
+
+export class Client extends HttpClient {
+  /** Short-lived credentials for backends only. Never send access_token to browsers. */
+  resolve(identity?: Identity): Promise<Route> {
+    return this.route(identity)
   }
 
   health(): Promise<Record<string, unknown>> {
@@ -208,10 +647,13 @@ export class Client {
       return this.json<ExecResult>('POST', '/v1/exec', {
         command,
         timeout_seconds: timeout,
+        skip_outputs: options.skipOutputs,
       }, options.identity)
     }
-    const multipart = multipartBody({ command, timeout_seconds: String(timeout) }, files, 'files')
-    const response = await this.fetchImpl(this.url('/v1/exec'), {
+    const fields: Record<string, string> = { command, timeout_seconds: String(timeout) }
+    if (options.skipOutputs) fields.skip_outputs = 'true'
+    const multipart = multipartBody(fields, files, 'files')
+    const response = await this.request('/v1/exec', {
       method: 'POST',
       headers: this.headers(options.identity, { 'Content-Type': multipart.contentType }),
       body: multipart.body,
@@ -225,7 +667,7 @@ export class Client {
   }
 
   async writeText(path: string, content: string, identity?: Identity): Promise<void> {
-    const response = await this.fetchImpl(this.url('/v1/text?' + query({ path })), {
+    const response = await this.request('/v1/text?' + query({ path }), {
       method: 'PUT', headers: this.headers(identity, { 'Content-Type': 'text/plain; charset=utf-8' }),
       body: content,
     })
@@ -240,7 +682,33 @@ export class Client {
     return this.json('POST', '/v1/patch', { diff, check }, identity)
   }
 
-  startJob(command: string, options: Omit<ExecOptions, 'files'> = {}): Promise<Job> {
+  createTransfer(request: TransferRequest, identity?: Identity): Promise<Transfer> {
+    return this.json('POST', '/v1/transfers', request, identity)
+  }
+
+  createSession(runtime: Session['runtime'], options: SessionOptions = {}): Promise<Session> {
+    return this.json('POST', '/v1/sessions', {
+      runtime, idle_timeout_seconds: options.idleTimeoutSeconds, lifetime_seconds: options.lifetimeSeconds,
+    }, options.identity)
+  }
+
+  async sessions(identity?: Identity): Promise<Session[]> {
+    return (await this.json<{ sessions: Session[] }>('GET', '/v1/sessions', undefined, identity)).sessions
+  }
+
+  session(id: string, identity?: Identity): Promise<Session> {
+    return this.json('GET', sessionPath(id), undefined, identity)
+  }
+
+  execSession(id: string, code: string, options: Pick<ExecOptions, 'timeoutSeconds' | 'identity'> = {}): Promise<ExecResult> {
+    return this.json('POST', sessionPath(id) + '/exec', { code, timeout_seconds: options.timeoutSeconds }, options.identity)
+  }
+
+  closeSession(id: string, identity?: Identity): Promise<Session> {
+    return this.json('DELETE', sessionPath(id), undefined, identity)
+  }
+
+  startJob(command: string, options: Omit<ExecOptions, 'files' | 'skipOutputs'> = {}): Promise<Job> {
     return this.json('POST', '/v1/jobs', { command, timeout_seconds: options.timeoutSeconds }, options.identity)
   }
 
@@ -261,10 +729,10 @@ export class Client {
   }
 
   async *execStream(command: string, options: Omit<ExecOptions, 'files'> & { signal?: AbortSignal } = {}): AsyncGenerator<RunEvent> {
-    const response = await this.fetchImpl(this.url('/v1/exec/stream'), {
+    const response = await this.request('/v1/exec/stream', {
       method: 'POST', signal: options.signal,
       headers: this.headers(options.identity, { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ command, timeout_seconds: options.timeoutSeconds }),
+      body: JSON.stringify({ command, timeout_seconds: options.timeoutSeconds, skip_outputs: options.skipOutputs }),
     })
     if (!response.ok) throw await toError(response)
     if (!response.body) throw new Error('Missing command stream')
@@ -290,26 +758,26 @@ export class Client {
     }
   }
 
-  openTerminal(options: TerminalOptions = {}, identity?: Identity): Promise<Terminal> {
-    return Terminal.open(this.url('/v1/terminal'), this.headers(identity), options)
+  async openTerminal(options: TerminalOptions = {}, identity?: Identity): Promise<Terminal> {
+    const { url, headers } = await this.target('/v1/terminal', this.headers(identity))
+    return Terminal.open(url, headers, options)
   }
 
   async connectMCP(identity?: Identity) {
     const { Client: MCPClient } = await import('@modelcontextprotocol/sdk/client/index.js')
     const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js')
-    const headers = this.headers(identity)
+    const { url, headers } = await this.target('/mcp', this.headers(identity))
     headers.delete('Accept')
-    const transport = new StreamableHTTPClientTransport(new URL(this.url('/mcp')), {
+    const transport = new StreamableHTTPClientTransport(new URL(url), {
       requestInit: { headers, redirect: 'error' }, fetch: this.fetchImpl,
     })
-    const client = new MCPClient({ name: 'runbox-node', version: '0.3.0' })
+    const client = new MCPClient({ name: 'runbox-node', version: VERSION })
     await client.connect(transport)
     return client
   }
 
   async upload(name: string, data: Uint8Array | string): Promise<UploadedFile> {
-    const [uploaded] = await this.uploadBatch([{ name, data }])
-    return uploaded
+    return this.uploadStream(name, Readable.from([data]))
   }
 
   /**
@@ -324,15 +792,12 @@ export class Client {
     stream: ByteStream,
     options: UploadOptions = {},
   ): Promise<UploadedFile> {
-    const multipart = multipartBody(
-      {},
-      [{ name, stream, contentType: options.contentType }],
-      'file',
-    )
-    const response = await this.fetchImpl(this.url('/v1/files'), {
-      method: 'POST',
-      headers: this.headers(options.identity ?? this.identity, { 'Content-Type': multipart.contentType }),
-      body: multipart.body,
+    const body = Readable.toWeb(Readable.from(chunksOf({ path: name, stream })))
+    const response = await this.request('/v1/path?' + new URLSearchParams({ path: name }), {
+      method: 'PUT',
+      headers: this.headers(options.identity, { 'Content-Type': 'application/octet-stream' }),
+      body,
+      redirect: 'error',
       duplex: 'half',
     } as StreamInit)
     return this.parse<UploadedFile>(response)
@@ -341,7 +806,7 @@ export class Client {
   async uploadBatch(files: FileUpload[], identity?: Identity): Promise<UploadedFile[]> {
     if (files.length === 0) throw new Error('at least one file is required')
     const multipart = multipartBody({}, files, 'files')
-    const response = await this.fetchImpl(this.url('/v1/files/batch'), {
+    const response = await this.request('/v1/files/batch', {
       method: 'POST',
       headers: this.headers(identity, { 'Content-Type': multipart.contentType }),
       body: multipart.body,
@@ -379,7 +844,7 @@ export class Client {
     path: string,
     options: { identity?: Identity; range?: string } = {},
   ): Promise<PathStream> {
-    const response = await this.fetchImpl(this.url(`/v1/path?path=${encodeURIComponent(path)}`), {
+    const response = await this.request(`/v1/path?path=${encodeURIComponent(path)}`, {
       headers: this.headers(options.identity, options.range ? { Range: options.range } : undefined),
     })
     if (!response.ok) throw await toError(response)
@@ -400,7 +865,7 @@ export class Client {
   ): Promise<Readable> {
     if (paths.length === 0) throw new Error('at least one path is required')
     const query = paths.map((path) => `path=${encodeURIComponent(path)}`).join('&')
-    const response = await this.fetchImpl(this.url(`/v1/archive?${query}`), {
+    const response = await this.request(`/v1/archive?${query}`, {
       headers: this.headers(options.identity),
     })
     if (!response.ok) throw await toError(response)
@@ -452,15 +917,17 @@ function multipartBody(
   const encoder = new TextEncoder()
 
   async function* frames(): AsyncGenerator<Uint8Array> {
-    for (const [name, value] of Object.entries(fields)) {
+    const manifest = JSON.stringify(files.map(({ path }) => ({ path })))
+    for (const [name, value] of Object.entries({ ...fields, manifest })) {
       yield encoder.encode(
         `--${boundary}\r\nContent-Disposition: form-data; name="${escapeName(name)}"\r\n\r\n${value}\r\n`,
       )
     }
     for (const file of files) {
       const contentType = file.contentType ?? 'application/octet-stream'
+      if (/[\r\n]/.test(contentType)) throw new Error('invalid content type')
       yield encoder.encode(
-        `--${boundary}\r\nContent-Disposition: form-data; name="${fileField}"; filename="${escapeName(file.name)}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+        `--${boundary}\r\nContent-Disposition: form-data; name="${fileField}"; filename="blob"\r\nContent-Type: ${contentType}\r\n\r\n`,
       )
       for await (const chunk of chunksOf(file)) yield chunk
       yield encoder.encode('\r\n')
@@ -473,9 +940,9 @@ function multipartBody(
 }
 
 async function* chunksOf(file: FileUpload): AsyncGenerator<Uint8Array> {
-  const given = [file.data !== undefined, file.path !== undefined, file.stream !== undefined]
+  const given = [file.data !== undefined, file.localPath !== undefined, file.stream !== undefined]
   if (given.filter(Boolean).length !== 1) {
-    throw new Error('file must have exactly one of data, path or stream')
+    throw new Error('file must have exactly one of data, localPath or stream')
   }
   if (file.data !== undefined) {
     if (file.data instanceof Blob) {
@@ -489,8 +956,8 @@ async function* chunksOf(file: FileUpload): AsyncGenerator<Uint8Array> {
     yield file.data
     return
   }
-  if (file.path !== undefined) {
-    for await (const chunk of createReadStream(file.path)) yield toBytes(chunk)
+  if (file.localPath !== undefined) {
+    for await (const chunk of createReadStream(file.localPath)) yield toBytes(chunk)
     return
   }
   const stream = file.stream as ByteStream
@@ -537,13 +1004,17 @@ async function toError(response: Response): Promise<RunboxError> {
   const text = await response.text()
   let code = `http_${response.status}`
   let message = text.trim()
+  let completed: UploadedFile[] = []
+  let failedIndex: number | undefined
   try {
-    const payload = JSON.parse(text) as { code?: string; message?: string }
+    const payload = JSON.parse(text) as { code?: string; message?: string; completed?: UploadedFile[]; failed_index?: number }
+    completed = payload.completed ?? []
+    failedIndex = payload.failed_index
     code = payload.code ?? code
     message = payload.message ?? message
   } catch {
     // keep the raw body
   }
   if (!message || message.startsWith('<')) message = `HTTP ${response.status}`
-  return new RunboxError(response.status, code, message.slice(0, 2048))
+  return new RunboxError(response.status, code, message.slice(0, 2048), completed, failedIndex)
 }

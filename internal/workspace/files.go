@@ -8,42 +8,66 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-// SaveFile writes an upload into files/. The destination name is flattened to
-// one path segment; content is copied through a limit reader so an oversized
-// body cannot fill the disk.
-func SaveFile(workspace string, uid int, name string, reader io.Reader, limit int64) (string, error) {
-	root, err := os.OpenRoot(workspace)
+// WritePath streams into a temporary file in the requested parent directory.
+func WritePath(dir, rel string, reader io.Reader, limit int64, restricted bool) (bool, error) {
+	root, name, err := fileParent(dir, rel, true)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer root.Close()
-	files, err := root.OpenRoot(sandbox.KindFiles)
+	info, err := fileInfo(root, name, true)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	defer files.Close()
-	name = sandbox.SanitizeFileName(name)
-	if err := storeFile(files, name, reader, limit, 0o640, uid); err != nil {
-		return "", err
-	}
-	return path.Join(sandbox.KindFiles, name), nil
+	return info == nil, storeFile(root, name, reader, limit, info, restricted)
 }
 
-// Use the open directory for both temporary and final names. Change owner
-// and mode on the open descriptor before publishing a complete file.
-func storeFile(root *os.Root, name string, reader io.Reader, limit int64, mode fs.FileMode, uid int) error {
+// Validate access to whichever regular file is currently at the destination.
+// The caller decides write ordering. A concurrent replacement does not turn
+// this operation into a compare-and-swap.
+func checkWritable(root *os.Root, name string, dst *os.File, restricted bool) error {
+	f, err := openChild(root, name, os.O_WRONLY|nonblock)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return sandbox.BadRequest("path must be a regular file")
+	}
+	if restricted && !NoOtherLinks(f, info) {
+		return sandbox.Forbidden("multiple hard links not allowed")
+	}
+	if dst != nil {
+		return preservePermissions(f, dst, info.Mode().Perm())
+	}
+	return nil
+}
+
+// Create and commit relative to the same directory under the workspace UID.
+func storeFile(root *os.Root, name string, reader io.Reader, limit int64, existing fs.FileInfo, restricted bool) error {
+	if existing != nil {
+		if err := checkWritable(root, name, nil, restricted); err != nil {
+			return err
+		}
+	}
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	tmp := ".upload-" + hex.EncodeToString(nonce[:])
-	file, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	mode := fs.FileMode(0640)
+	if existing != nil {
+		mode = 0600
+	}
+	file, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
@@ -52,11 +76,20 @@ func storeFile(root *os.Root, name string, reader io.Reader, limit int64, mode f
 	if err == nil && written > limit {
 		err = sandbox.TooLarge(fmt.Sprintf("file exceeds the %d byte upload limit", limit))
 	}
-	if err == nil && uid > 0 {
-		err = file.Chown(uid, uid)
-	}
 	if err == nil {
-		err = file.Chmod(mode)
+		var current fs.FileInfo
+		current, err = fileInfo(root, name, true)
+		if err == nil && current != nil {
+			err = checkWritable(root, name, file, restricted)
+		}
+	}
+	// Verify our private staging file, never the version of the destination.
+	if err == nil {
+		staged, statErr := file.Stat()
+		named, nameErr := root.Lstat(tmp)
+		if statErr != nil || nameErr != nil || !os.SameFile(staged, named) || (restricted && !NoOtherLinks(file, staged)) {
+			err = sandbox.Forbidden("invalid staging file")
+		}
 	}
 	closeErr := file.Close()
 	if err != nil {
@@ -68,36 +101,23 @@ func storeFile(root *os.Root, name string, reader io.Reader, limit int64, mode f
 	return root.Rename(tmp, name)
 }
 
-// OpenPath serves a file by workspace-relative path, which is what an agent
-// sees when it runs `ls` in the sandbox.
-func OpenPath(workspace, relPath string) (io.ReadCloser, string, error) {
-	rel, err := resolvedPath(workspace, relPath)
+// OpenRegular checks the opened descriptor as well as the directory entry.
+func OpenRegular(dir, rel string) (*os.File, error) {
+	root, name, err := fileParent(dir, rel, false)
 	if err != nil {
-		return nil, "", err
-	}
-	file, err := openRegular(workspace, rel)
-	if err != nil {
-		return nil, "", err
-	}
-	return file, filepath.Base(rel), nil
-}
-
-func openRegular(dir, rel string) (*os.File, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, sandbox.NotFound("workspace not found")
+		return nil, err
 	}
 	defer root.Close()
-	info, err := root.Lstat(rel)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, sandbox.NotFound("file not found")
-	}
-	file, err := root.OpenFile(rel, os.O_RDONLY|nonblock, 0)
+	_, err = fileInfo(root, name, false)
 	if err != nil {
-		return nil, sandbox.NotFound("file not found")
+		return nil, err
+	}
+	file, err := openChild(root, name, os.O_RDONLY|nonblock)
+	if err != nil {
+		return nil, err
 	}
 	current, err := file.Stat()
-	if err != nil || !os.SameFile(info, current) {
+	if err != nil || !current.Mode().IsRegular() {
 		file.Close()
 		return nil, sandbox.NotFound("file not found")
 	}
@@ -107,36 +127,30 @@ func openRegular(dir, rel string) (*os.File, error) {
 // List returns one directory level of the workspace.
 func List(workspace, relPath string) ([]sandbox.ListEntry, error) {
 	cleanPath := "."
-	if strings.TrimSpace(relPath) != "" {
+	if relPath != "" {
 		normalized, err := sandbox.NormalizeRel(relPath)
 		if err != nil {
 			return nil, err
 		}
 		cleanPath = normalized
 	}
-	rel, err := resolvedPath(workspace, cleanPath)
+	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
-		return nil, sandbox.NotFound("workspace not found")
-	}
 	defer root.Close()
-	info, err := root.Stat(rel)
+	folder, err := childDir(root, cleanPath)
 	if err != nil {
-		return nil, sandbox.NotFound("directory not found")
+		return nil, err
 	}
-	if !info.IsDir() {
-		return nil, sandbox.BadRequest("path is not a directory")
-	}
-	entries, err := fs.ReadDir(root.FS(), rel)
+	defer folder.Close()
+	entries, err := fs.ReadDir(folder.FS(), ".")
 	if err != nil {
-		return nil, sandbox.Internal("read directory: " + err.Error())
+		return nil, err
 	}
 	result := make([]sandbox.ListEntry, 0, len(entries))
 	for _, entry := range entries {
-		entryInfo, err := entry.Info()
+		entryInfo, err := folder.Lstat(entry.Name())
 		if err != nil {
 			continue
 		}
@@ -156,36 +170,27 @@ func List(workspace, relPath string) ([]sandbox.ListEntry, error) {
 	return result, nil
 }
 
-// Remove deletes one workspace path. It is the escape hatch for a workspace
-// that is over quota: no command can run, so the caller frees space directly.
-func Remove(workspace, relPath string) error {
-	if strings.TrimSpace(relPath) == "" {
-		return sandbox.BadRequest("path is required")
-	}
-	rel, err := resolvedPath(workspace, relPath)
+// Remove deletes one workspace path.
+func Remove(dir, rel string) error {
+	root, name, err := fileParent(dir, rel, false)
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
-		return sandbox.NotFound("workspace not found")
-	}
 	defer root.Close()
-	info, err := root.Lstat(rel)
+	info, err := root.Lstat(name)
 	if err != nil {
-		return sandbox.NotFound("path not found: " + relPath)
+		return err
 	}
 	if info.IsDir() {
-		if rel == "." {
-			return sandbox.BadRequest("use DELETE /v1/workspace to remove the whole workspace")
+		child, err := childDir(root, name)
+		if err != nil {
+			return err
 		}
-		if err := root.RemoveAll(rel); err != nil {
-			return sandbox.Internal("remove path: " + err.Error())
-		}
-		return nil
+		child.Close()
+		return root.RemoveAll(name)
 	}
-	if err := root.Remove(rel); err != nil {
-		return sandbox.Internal("remove path: " + err.Error())
+	if !info.Mode().IsRegular() {
+		return sandbox.BadRequest("expected a regular file or directory")
 	}
-	return nil
+	return root.Remove(name)
 }

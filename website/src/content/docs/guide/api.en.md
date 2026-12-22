@@ -1,60 +1,47 @@
 ---
-icon: Braces
+icon: Code
 title: HTTP API
-description: Look up Runbox HTTP routes, authentication, multipart uploads, range requests, tar downloads, background jobs and recovery from quota errors.
+description: Runbox v0.4 routes for execution, sessions, patches, transfers, authorization and administration.
 ---
 
-Send `Authorization: Bearer <RUNBOX_API_KEY>` and one [identity](/en/guide/identity) on workspace requests. The default port is `8099`. Check `GET /health` and `GET /ready` without authentication. Use authenticated `GET /metrics` for Prometheus and `GET /v1/capabilities` for limits, features and detected tools.
+## Request routing
 
-## Commands and tools
+Standalone requests send a business token and [identity headers](/en/guide/identity). In a cluster the SDK resolves a route and sends only the access token to the Worker. [Management](/en/guide/operations) has a separate listener.
 
-| Method | Path | Result |
-| --- | --- | --- |
-| POST | `/v1/exec` | One JSON response with exit code, output and files |
-| POST | `/v1/exec/stream` | Newline-delimited JSON events |
-| POST / GET | `/v1/jobs` | Start or list jobs |
-| GET / DELETE | `/v1/jobs/{id}` | Inspect or stop one job |
-| GET | `/v1/jobs/{id}/output` | Read output from a byte offset |
-| GET | `/v1/terminal` | WebSocket upgrade for a Linux PTY |
-| POST | `/mcp` | MCP Streamable HTTP |
+## Commands and files
 
-```bash
-curl -fsS http://127.0.0.1:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
-  -H "X-Runbox-Identity: alice" \
-  -H "Content-Type: application/json" \
-  -d '{"command":"python3 -c \"print(6*7)\"","timeout_seconds":10}'
-```
+| HTTP | Endpoint |
+| --- | --- |
+| GET | `/health` · `/ready` · `/metrics` · `/v1/capabilities` |
+| POST | `/v1/exec` · `/v1/exec/stream` · `/v1/patch` |
+| GET / POST | `/v1/jobs` · `/v1/sessions` |
+| GET / DELETE | `/v1/jobs/{id}` · `/v1/sessions/{id}` |
+| GET | `/v1/jobs/{id}/output` · `/v1/terminal` (WebSocket) |
+| POST | `/v1/sessions/{id}/exec` |
+| GET / PUT / PATCH | `/v1/text?path=src/main.py` |
+| GET / HEAD / PUT / DELETE | `/v1/path?path=src/main.py` |
+| GET | `/v1/list` · `/v1/archive?path=out` |
+| POST | `/v1/files/batch` · `/v1/transfers` |
+| DELETE | `/v1/workspace` |
+| GET / POST / DELETE | `/mcp` (Streamable HTTP) |
 
-Read `exit_code` even on HTTP success. For a single command with attachments, post multipart fields `command` and repeated `files`. Each input is available at `files/<name>`.
+## Upload and download
 
-## Files and text
-
-| Method | Path | Action |
-| --- | --- | --- |
-| POST | `/v1/files` | Upload multipart field `file` |
-| POST | `/v1/files/batch` | Upload repeated `files` fields |
-| GET / DELETE | `/v1/path?path=out/report.pdf` | Stream or remove a path |
-| GET | `/v1/list?path=out` | List a directory |
-| GET | `/v1/archive?path=out&path=src` | Stream multiple paths as tar |
-| GET / PUT / PATCH | `/v1/text` | Read lines, overwrite UTF-8 or replace exact text |
-| POST | `/v1/patch` | Check or apply a unified diff |
-| DELETE | `/v1/workspace` | Remove all files and reclaim the UID |
-
-Use the returned path directly. A gateway can pipe both streams without a temporary file. For partial downloads, send a `Range` header on `GET /v1/path`.
+Specify a workspace-relative path using forward slashes. Missing parent directories are created automatically. A new file returns 201, a replacement returns 200. Downloads support `Range`.
 
 ```bash
-curl -fsS http://127.0.0.1:8099/v1/files \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
-  -H "X-Runbox-Identity: alice" -F "file=@./report.pdf"
-
-curl -fsS "http://127.0.0.1:8099/v1/path?path=files/report.pdf" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
-  -H "X-Runbox-Identity: alice" -o copy.pdf
+url=http://127.0.0.1:8099
+headers=(-H "Authorization: Bearer $RUNBOX_TOKEN" -H 'X-Runbox-Identity: alice')
+curl -fsS "$url/v1/path?path=project/report.tex" "${headers[@]}" \
+  -H 'Content-Type: application/octet-stream' -T report.tex
+curl -fsS "$url/v1/path?path=project/report.tex" "${headers[@]}" -o copy.tex
+curl -fsS "$url/v1/files/batch" "${headers[@]}" \
+  -F 'manifest=[{"path":"a/report.tex"},{"path":"b/report.tex"}]' \
+  -F 'files=@report.tex' -F 'files=@copy.tex'
 ```
 
-## Error handling
+Send `manifest` before `files` for batch uploads and command attachments. Files commit individually in order. Earlier commits survive a later failure. For browser transfers use `POST /v1/transfers` to issue a single-use token bound to method, path, size and origin.
 
-Errors include `code` and `message`. Check credentials for `401`, identity and parameters for `400`, visibility for `404` and size limits for `413`. For `409`, inspect the code. Back off on `busy`. On `quota_exceeded` use `DELETE /v1/path` to free space. Commands including `rm` cannot start while over quota.
+## Handling errors
 
-[Request and response schemas](https://github.com/xy200303/runbox/blob/main/docs/api.md)
+Check credentials on 401, permissions and namespace on 403, resource budgets on 409 `busy` and request size on 413. If a command or mutation loses its response, confirm the outcome before retrying. See the [API reference](https://github.com/xy200303/runbox/blob/main/docs/api.md).

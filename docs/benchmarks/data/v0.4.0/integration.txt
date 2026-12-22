@@ -1,0 +1,21 @@
+test_archive_limits (__main__.RunboxIntegration.test_archive_limits) ... ok
+test_detached_jobs_and_stream_cancellation (__main__.RunboxIntegration.test_detached_jobs_and_stream_cancellation) ... ok
+test_file_credentials_and_links (__main__.RunboxIntegration.test_file_credentials_and_links) ... ok
+test_full_image (__main__.RunboxIntegration.test_full_image) ... ok
+test_identities_survive_restart (__main__.RunboxIntegration.test_identities_survive_restart) ... ok
+test_image_inventory (__main__.RunboxIntegration.test_image_inventory) ... ok
+test_interpreter_sessions (__main__.RunboxIntegration.test_interpreter_sessions) ... ok
+test_live_admission_limits (__main__.RunboxIntegration.test_live_admission_limits) ... ok
+test_management_schema_and_cleanup (__main__.RunboxIntegration.test_management_schema_and_cleanup) ... ok
+test_posix_acl_inheritance_and_replacement (__main__.RunboxIntegration.test_posix_acl_inheritance_and_replacement) ... ok
+test_same_identity_parallel_commands_and_files (__main__.RunboxIntegration.test_same_identity_parallel_commands_and_files) ... ok
+test_shutdown_drains_execution (__main__.RunboxIntegration.test_shutdown_drains_execution) ... ok
+test_standard_file_tools (__main__.RunboxIntegration.test_standard_file_tools) ... ok
+test_text_api (__main__.RunboxIntegration.test_text_api) ... ok
+test_token_lifecycle (__main__.RunboxIntegration.test_token_lifecycle) ... ok
+test_workspace_namespaces (__main__.RunboxIntegration.test_workspace_namespaces) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 15.387s
+
+OK

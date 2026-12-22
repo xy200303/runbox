@@ -1,0 +1,377 @@
+\PassOptionsToPackage{AutoFakeBold}{xeCJK}
+\documentclass[11pt,a4paper]{ctexart}
+
+\usepackage[margin=2.45cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage{setspace}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\setstretch{1.40}
+\raggedbottom
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.78}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{5}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
+\pagestyle{fancy}
+\fancyhf{}
+
+\IfFileExists{report-style.tex}{%
+  \input{report-style.tex}%
+}{%
+  \input{docs/benchmarks/report-style.tex}%
+}
+
+\graphicspath{{docs/benchmarks/figures/}{figures/}}
+
+\newtcolorbox{reportcode}[1]{
+  enhanced jigsaw,
+  breakable,
+  colback=codebg,
+  colframe=mainblue!35,
+  colbacktitle=mainblue!10,
+  coltitle=mainblue,
+  title={#1},
+  fonttitle=\small\heiti,
+  arc=1.5pt,
+  boxrule=0.4pt,
+  left=3.8mm,
+  right=2.6mm,
+  top=0.8mm,
+  bottom=0.8mm,
+  before skip=0.8em,
+  after skip=0.8em
+}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize\color{reportink},
+  commentstyle=\color{codegray},
+  keywordstyle=\bfseries\color{mainblue},
+  stringstyle=\color{codeteal},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=2pt,
+  belowskip=2pt
+}
+
+\renewcommand{\abstractname}{\heiti\large 摘\quad 要}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\secref}[1]{\S\ref{#1}}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks=true,linkcolor=mainblue,urlcolor=mainblue,citecolor=mainblue,
+  bookmarksnumbered=true,
+  pdftitle={Runbox v0.4.0 性能与安全测试报告},
+  pdfauthor={Runbox},
+  pdfsubject={v0.4.0 开发构建，工作区规模、资源控制与多节点联调}
+}
+\title{\vspace{-2.3cm}\bfseries\LARGE Runbox v0.4.0 性能与安全测试报告\\[3pt]
+\large 工作区规模、并发执行、文件传输与多节点恢复}
+\author{\small 开源仓库\quad\url{https://github.com/xy200303/runbox}\qquad 在线文档\quad\url{https://runbox.xyun.dev}\\[1pt]
+\small Go 服务端\quad $\cdot$\quad Linux 沙箱\quad $\cdot$\quad HTTP / WebSocket / MCP\quad $\cdot$\quad Go / Python / Node.js SDK}
+\date{\vspace{-0.4em}\small 2026 年 12 月 22 日}
+
+\setlength{\emergencystretch}{2.2em}
+\clubpenalty=10000
+\widowpenalty=10000
+\setcounter{tocdepth}{2}
+\newcommand{\term}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[1]{\par\medskip{\footnotesize\color{codegray}\noindent 数据来源\quad #1\par}}
+\newcommand{\key}[1]{\textcolor{mainblue}{\textbf{#1}}}
+\newenvironment{reporttable}[1]{\begin{table}[H]\centering\small\caption{#1}\renewcommand{\arraystretch}{1.24}}{\end{table}}
+\makeatletter\let\inputrows\@@input\makeatother
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\vspace{-1.4em}
+\begin{abstract}
+在智能体反复执行短命令的开发流程中，项目包含的源文件数会不会拖慢下一次调用？本次对四档工作区交替采样。在 2 CPU、2 GiB 内存、HTTP 回环长连接及 tmpfs 环境中，1 万个源文件时的短命令中位延迟为 \key{3.61 ms}，30 万个源文件时为 \key{3.78 ms}。各组的产物目录均为空。
+
+双 Worker 联调使用 PostgreSQL、Redis 和独立数据卷。三套 SDK 分别并发上传 12 次，各只解析一次路由。迁移测试在源实例停写、租约失效后用原卷切换地址，验证文件内容不变、原访问凭据失效和恢复调度。
+\end{abstract}
+
+\section*{主要观测}
+\begin{reporttable}{v0.4.0 本地开发构建的测试摘要}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+测试对象 & 本轮结果 \\
+\midrule
+单机与协议 & 17 个有测试的 Linux Go 包、16 项单机集成和 29 项功能与隔离检查通过。\\
+重复执行 & 预热后短命令 P50 为 3.09 ms，4 KiB 文本读取为 0.95 ms，首段流式输出为 3.35 ms。\\
+同一身份 & 默认网关下 8 个并发客户端成功执行 640 次，未出现忙拒绝，五轮成功吞吐中位数为 351.94 次/秒。\\
+直连传输 & 指定传输窗口内，Worker 接收 5,243,904 字节、发送 6,292,480 字节。Controller 的文件计数均为 0。\\
+混合负载 & 45 秒、9 轮、116 次数据请求，两个 Worker 空闲后的文件描述符数均回到 12。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{reportcode}{适用范围}
+使用当前工作区编译的 Linux amd64 服务程序与现有开发工具镜像。结果只适用于本机测试条件。额外在独立 Linux 虚拟机中测试内核策略。三种正式镜像的逐一重建与跨主机网络验收仍待完成。共享内核的隔离边界仍然存在。
+\end{reportcode}
+
+\clearpage
+\section{环境与证据}
+\subsection{测试路径}
+单机测量在 Docker Desktop 的 Linux 容器内完成。测试程序通过 HTTP/1.1 回环连接调用真实服务。为避免覆盖现有实例，每次使用独立临时目录。压测时关闭容器外部网络，根文件系统只读。开发工具镜像内的服务程序由本次构建只读挂载替换。
+
+\begin{reporttable}{实验环境和适用边界}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+项目 & 条件 \\
+\midrule
+编译与内核 & Go 1.26.0，Linux amd64，WSL2 内核 6.6.87.2。\\
+单机性能测试 & 2 CPU、2 GiB，工作目录在 1 GiB tmpfs，最多 600,000 个 inode。\\
+工具环境 & Python 3.11.2、Node.js 18.20.4、ripgrep 13.0.0、TeX Live 2022。\\
+集群 & 1 个 Controller、2 个 Worker、PostgreSQL 17、Redis 7，使用临时测试证书和独立卷。每个 Runbox 容器限制为 1 CPU、384 MiB、160 个进程。\\
+管理端 & 管理监听与业务监听分离，实际浏览器验证登录、权限、策略与节点管理。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{度量口径}
+\begin{itemize}
+\item P50 取中位数。P95 和 P99 对升序样本取第 $\lceil pn\rceil$ 项，$p$ 分别为 0.95 和 0.99。小样本的 P99 可能等于最大值。
+\item 单机指标包含客户端和本机请求处理的时间。网络、外部存储、生产镜像和业务负载不同，部署方需要在目标环境重新标定。
+\item 并发测试记录每轮首个请求开始到最后一个客户端结束的墙钟时间。成功吞吐为每轮成功数除以该轮耗时，再取五轮中位数。忙拒绝率按五轮请求总数计算。延迟仅统计成功样本。
+\item 测试单位分别为包、用例、请求与轮次。相同业务路径可能跨组重复出现，报告分别列示。
+\end{itemize}
+
+\begin{reportcode}{二进制与原始数据}
+服务程序 SHA-256\par
+{\footnotesize\ttfamily fd34f8601c8c9e7d97a45465eb7229f2c41f25ce11b426affa6304412f144f9d}\par
+原始数据位于 \term{docs/benchmarks/data/v0.4.0/}，镜像摘要见 \term{environment.json}。所有统计表可运行 \term{summarize_v040.py} 重新生成。
+\end{reportcode}
+
+\clearpage
+\section{单次操作延迟}
+\subsection{从请求到结果}
+每次操作前复用客户端连接。短命令运行 \term{printf ok}，文本接口操作同一份 4 KiB 文件，搜索要求命中最后一行。Python 与 Node.js 各次独立启动解释器。常规操作预热 5 次，中文编译预热 1 次。
+
+\begin{reporttable}{单次操作的样本数与端到端耗时，单位 ms}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+操作 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.4.0/latencies.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{解释各类任务的耗时}
+流式命令先打印 A，等待 100 ms 后再打印 B。首段输出衡量调用方第一次拿到内容的时间。完整耗时包含主动等待。后台任务使用同一条短命令，完成时间包括提交和增量获取最终输出。
+
+中文编译输入为含中文和公式的单页文档。每次运行 XeLaTeX，关闭外部命令执行，再用 \term{pdfinfo} 校验输出为 1 页。报告计入了这些检查和服务端收集产物的耗时。
+
+\begin{reportcode}{对智能体的建议}
+需要精确读写时使用文本接口，已知目录的搜索通过命令调用 \term{rg}。频繁使用同一语言、需要保留变量或导入包的场景可复用解释器会话。本轮已验证会话状态保持，未单独测量会话加速比。
+\end{reportcode}
+\src{report\_probe.json 中的 latency\_ms，测量脚本为 validation/report\_probe.py。}
+
+\clearpage
+\section{大型工作区与文件传输}
+\subsection{工作区规模}
+使用四个独立身份，在各自的 \term{src/} 目录创建空文件，保持 \term{out/} 为空。每轮轮换起始身份，依次执行短命令并覆盖写入 4 字节文件。每组预热 5 轮后采集 100 轮。网关设置 4 个槽位，客户端逐次提交请求。
+
+\begin{reporttable}{工作区规模与定点操作延迟，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{3}{c}{短命令}&\multicolumn{3}{c}{覆盖写入}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+源文件数 & P50 & P95 & P99 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.4.0/sizes.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+1 万文件的短命令 P50 低于本轮设定的 10 ms 目标。四组中位数的差距小于 0.2 ms。移除命令前的整目录用量统计后，本轮未观察到随源文件数增加而持续上升的延迟。需要自动发现产物时仍会遍历 \term{out/}。本组结果不能外推到同样数量的产物。
+
+\subsection{完整性与分段下载}
+每种大小生成 12 份内容不同的文件，前两份用于预热。客户端核对上传返回的长度、完整下载的 SHA-256 以及末尾 1 MiB 的 Range 响应。30 组正式记录均通过校验。摘要计算位于计时区间外。
+
+\begin{reporttable}{单文件上传、下载与末尾 1 MiB 分段请求，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{2}{c}{上传}&\multicolumn{2}{c}{下载}&\multicolumn{2}{c}{分段读取}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+大小（MiB） & P50 & P95 & P50 & P95 & P50 & P95\\
+\midrule
+\inputrows data/v0.4.0/files.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+分段请求的返回量固定。仅需查看尾部时可直接发出 Range 请求。单机上传、下载与集群中控制面的流量计数使用不同的测量窗口。
+
+\src{workspace\_scale.json 和 report\_probe.json 中的 transfers。}
+
+\clearpage
+\section{并发能力与网关限制}
+\subsection{不同槽位下的独立身份}
+每个客户端复用一个 HTTP 连接，并在同步起跑后顺序提交 16 次短命令。每个配置独立运行 5 轮。第一组显式设置节点槽位为 2 或 8，等待队列为 0，槽位耗尽时返回 \term{409 busy}。
+
+\begin{reporttable}{成功吞吐量（次/秒）、拒绝率（百分比）及成功请求 P95（ms）}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{3}{c}{2 槽位}&\multicolumn{3}{c}{8 槽位}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+客户端 & 吞吐量 & 拒绝率 & P95 & 吞吐量 & 拒绝率 & P95 \\
+\midrule
+\inputrows data/v0.4.0/capacity.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+当 16 个客户端竞争 8 个槽位时，拒绝率为 61.72\%。压测循环在一次拒绝后立即开始下一次请求，成功吞吐会受到拒绝处理成本和负载波动影响。客户端应根据任务特征安排并行度，必要时在网关启用有界等待。
+
+\subsection{同一身份的并发操作}
+第二组固定 8 个客户端，对比共享和独立工作区。默认网关不设并发上限。最后两行使用 \term{skip_outputs=true} 跳过产物发现。各配置分时运行，未控制宿主机瞬时负载。
+
+\begin{reporttable}{8 客户端对照，每行 640 次请求，延迟单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+场景 & 成功 & 拒绝 & 次/秒 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.4.0/parallel.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+功能联调还让同一身份的 6 条命令分别写入就绪标记，再由一次 HTTP 写入解除等待。所有命令均成功读到文件。调用方应为独立任务分配不同的产物路径，并处理同一文件的写入次序。
+\src{report\_probe.json、gateway\_parallel.json 和 integration.txt。}
+
+\clearpage
+\section{隔离、授权与管理端}
+\subsection{功能回归}
+\begin{reporttable}{不同层次的验证记录}
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+测试组 & 结果 & 主要覆盖 \\
+\midrule
+Linux Go 包 & 17 包通过 & 服务、存储、执行器、调度、权限、SDK 和控制台嵌入。\\
+单机集成 & 16 项通过 & 真实进程、权限继承、重启、同身份并发、会话、清理预览、工具清单及中文编译。\\
+SDK 单元 & 17 / 13 & Python 17 项与 Node.js 13 项通过。\\
+SDK 联调 & 三种语言 & Go、Python、Node.js 实际执行命令、编辑文件、操作会话及调用管理 API。\\
+控制台 & 3 项单元通过 & 另用浏览器核对单机与集群的登录、事件流、权限切换、任务终止、策略回滚与加入命令。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{访问控制与操作完整性}
+独立探针记录 29 项预期值与实际值，全部一致。覆盖缺少授权、缺少身份、旧身份头拒绝、不同身份的非特权 UID、文件隔离、编辑歧义、越权读取任务状态和日志、并发槽位、超时取消、输出截断与清理。复核结论时可按 \term{controls} 中的名称逐项查阅。
+
+单机测试核对了命令和文件进程的权限、POSIX ACL 继承及替换，解释器测试核对了 Bash、Python 和 Node.js 的状态保持、跨身份拒绝、主动关闭与超时回收。MCP 额外验证了用工具调用创建 Shell 会话并跨请求读取变量。
+
+\subsection{资源策略}
+单机与双 Worker 均验证了全局、命名空间和身份三级继承，覆盖上传超限时原文件保留、并发准入、清除覆盖、重启持久化以及审计范围。未委派内核能力时，要求相应能力的配置会被拒绝。
+
+在 QEMU 的 Linux 6.8.0-155 虚拟机中，两个 UID 分别绑定到独立 cgroup v2 叶组。第一个身份的 CPU 节流计时为 34,243 微秒，超出进程上限的创建被拒绝。单独施加 16 MiB 内存上限后，32 MiB 读取触发一次 OOM 终止。另一个身份仍可执行命令，OOM 计数为 0。
+
+\begin{reportcode}{网络策略实测}
+同一 eBPF 对象在来宾内核加载并挂接。128 个 UDP 报文发往虚拟机内的文档保留地址。开放和允许列表模式放行，禁网和仅公网模式拒绝。分别以 512 B/s 和 64 KiB 突发额度测试入站、出站限速，受限方向均放行 65,084 字节，丢弃 92,100 字节。该实验验证策略生效，不衡量物理网络吞吐。记录见 \term{kernel.txt}。
+\end{reportcode}
+
+\clearpage
+\section{多节点路由与恢复}
+\subsection{数据流向}
+\begin{center}
+\begin{tikzpicture}
+\node[flowbox,text width=2.7cm] (client) at (0,0) {业务后端与 SDK};
+\node[flowviolet,text width=3.1cm] (ctrl) at (9,0) {Controller};
+\node[flowteal,text width=3.1cm] (worker) at (9,-2.1) {归属 Worker};
+\node[flowbox,text width=2.7cm] (disk) at (0,-2.1) {独占数据卷};
+\draw[flowarrow] (client) -- node[above,flownote]{首次路由解析与授权} (ctrl);
+\draw[flowarrow] (client.south east) -- node[sloped,above,flownote]{直连命令、文件和终端} (worker.north west);
+\draw[flowarrow] (worker) -- node[above,flownote]{按身份 UID 读写} (disk);
+\draw[flowarrow] (worker) -- node[right,flownote]{心跳} (ctrl);
+\end{tikzpicture}
+\end{center}
+12 路首次解析产生同一归属。三套 SDK 各发起 12 次并发上传，各自只解析 1 次。数据面测试在 Controller 记录到 0 次命令执行、0 字节文件传输。此处计量的是应用文件正文，控制面仍处理路由、凭据、策略和心跳。
+
+\subsection{路由与首次执行}
+单独新建双 Worker 集群，从创建临时资源到两台就绪耗时 10.60 秒。Python SDK 依次为 32 个新身份解析路由并执行 \term{printf ok}，再按相同顺序重复调用。每台 Worker 获分 16 个身份。第二轮控制面新增解析次数为 0。命令计时从显式解析结束后开始。
+
+\begin{reporttable}{同机 HTTPS 调用和 SDK 本地查找，单位 ms}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+操作 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.4.0/routes.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\subsection{故障与迁移}
+\begin{enumerate}
+\item 清空本次测试专用 Redis 后，已签发凭据仍可访问 Worker。新心跳恢复后，PostgreSQL 中的归属保持不变。
+\item 轮换签名密钥后，新旧短期授权在重叠期内都可读取原文件。撤销另一个业务 Token 后，两个节点确认新撤销清单，相关短期授权停止生效。
+\item Controller 重启与 Worker 原卷重连后文件内容一致。排空限制新增分配，断联期间未将已有身份改派到空卷。
+\item 停止源节点后，在新的回环端口重新挂载原卷并使用一次性恢复授权。旧租约凭据和重复使用的恢复凭据均被拒绝。恢复调度前，重新取得的访问 Token 能读到原文件。
+\end{enumerate}
+本轮模拟的是同一 Docker 主机上原卷换地址。跨主机存储复制、物理隔离旧写入者和异地备份恢复需要部署方另行验证。
+\src{route\_latency.json、sdk-cluster.txt、browser.txt 与 policy.txt。}
+
+\clearpage
+\section{短时混合负载与结论}
+\subsection{采样窗口}
+在配置 TLS 的双 Worker 集群运行 45 秒混合负载。两个命名空间共有四个身份，按 5 秒周期执行。共完成 9 轮、116 次数据请求，其中上传、命令和下载各 36 次，后台任务创建与取消各 4 次。另有 12 次路由解析。资源采集覆盖开始、负载中、结束与停止提交后的空闲窗口。
+
+\begin{reporttable}{进程常驻内存（KiB）与打开的文件描述符数量}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+&\multicolumn{3}{c}{常驻内存}&\multicolumn{3}{c}{文件描述符}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+进程 & 开始 & 采样最大值 & 空闲后 & 开始 & 采样最大值 & 空闲后\\
+\midrule
+Controller & 27,904 & 30,208 & 30,208 & 13 & 15 & 15\\
+Worker A & 30,848 & 31,976 & 31,976 & 12 & 18 & 12\\
+Worker B & 30,720 & 31,872 & 31,872 & 12 & 18 & 12\\
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+两个 Worker 的文件描述符在空闲后回到基线。Controller 比开始时多 2 个描述符，三个进程的常驻内存均有增长。采样窗口内未记录 OOM 终止或残留用户进程。短测无法判断长时间运行的内存变化趋势。
+
+\subsection{部署建议}
+\begin{itemize}
+\item 大型项目可保留源文件和包缓存。集中清理历史产物，纯命令任务按需跳过自动产物发现。对于大规模持久卷应单独测量冷启动和写入延迟。
+\item 由调用方组织可并行的任务。设置网关预算时应同时观察成功吞吐、排队等待和拒绝率。避免自动重放结果未知的写入和命令。
+\item 管理监听使用独立权限和网络入口。新节点接入前核对地址、卷标识与资源能力。对强制内核限制，在目标 Linux 环境完成实际负载验收后再投用。
+\end{itemize}
+
+\begin{reportcode}{复核入口}
+\term{tests/integration/verify_soak.py} 核对短测记录。\par
+\term{docs/benchmarks/data/v0.4.0/} 保留样本与联调摘要。\par
+\url{https://github.com/xy200303/runbox/tree/main/docs/benchmarks}
+\end{reportcode}
+\end{document}

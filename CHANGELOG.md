@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 — Unreleased
+
+This release requires matching SDKs, a new database and a fresh data volume. Back up your instance and export files before switching.
+
+- Replace API keys with business and management tokens. Keep one stable identity, with an optional namespace, across token rotations.
+- Upload to an exact relative path with `PUT /v1/path`. Batch uploads and command attachments use an ordered path manifest. Linux file operations run under the workspace UID.
+- Run concurrent commands and transfers by default. Configure resource budgets, cleanup, queueing and volume thresholds in the embedded console. Delegated Linux hosts can enforce identity cgroup and network policies.
+- Reuse shell, Python or Node interpreter sessions through HTTP, MCP or any SDK.
+- Deploy a Controller with PostgreSQL and Redis. Enroll Workers using a shared join token, route SDK traffic directly and recover an offline volume with a single-use grant.
+- Integrate the management listener through OpenAPI or the Go, Python and Node management clients.
+
 ## 0.3.0 — 2026-12-21
 
 Runbox now supports interactive agent workflows across the Go, Python and

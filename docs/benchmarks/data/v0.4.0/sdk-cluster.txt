@@ -1,0 +1,15 @@
+concurrent join, approval, heartbeat and local TLS probes passed
+12-way first placement, two workers, scoped JWT, 1 MiB upload, command and download passed
+Controller file bytes 0, Worker upload 5243904.0 download 6292480.0
+two-worker monitoring, scoped pagination, three namespaces, stop receipts and audit passed
+Python SDK: 12 concurrent uploads, 72.0 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+Node SDK: 12 concurrent uploads, 48.0 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+ok  	github.com/xy200303/runbox/tests/integration	0.306s
+Go SDK: 12 concurrent uploads, 24.0 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+Docker image health checks passed on Controller and both Workers over TLS
+signing key overlap, revocation receipts, administrative OpenAPI and cleanup preview passed
+live gateway update, same directory under two tokens, scoped access and revocation passed
+ephemeral Redis loss, continued local access and routing recovery passed
+rotation, controller loss, missing key and worker restart with original volume passed
+drain, active ownership removal refusal and no silent failover passed
+offline volume relocation, grant consumption, lease fencing and resume passed

@@ -15,7 +15,7 @@ import (
 )
 
 // In the container the runner starts as root so it can hand each identity its
-// own UID. Outside such a container it degrades to running as the caller.
+// own UID. Running as the caller requires explicit development mode.
 func CanDropPrivileges() bool { return os.Geteuid() == 0 }
 
 func isWindows() bool { return false }

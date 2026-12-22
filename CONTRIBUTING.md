@@ -55,8 +55,8 @@ Security-sensitive paths have tests; please add one when you change:
   `config.Defaults()`. Use the same configuration in production and tests.
 - Never let a symlink escape the workspace when serving, archiving or
   collecting files.
-- Commands run with a minimal environment. Never pass the server's environment
-  through: it contains the API key.
+- Commands run with a minimal environment. Keep tokens, database credentials and
+  other service settings out of the command environment.
 - Timeouts must actually terminate the command; deployments grant `CAP_KILL`.
 - Do not add backward-compatibility shims. Break the contract cleanly, update
   the client and server together, and document breaking changes.
@@ -69,13 +69,8 @@ body explaining the why when the change is not obvious.
 
 ## Releases
 
-1. Update `CHANGELOG.md`.
-2. Tag the release (`vX.Y.Z`) and push the tag.
-3. `docker.yml` publishes multi-arch images to Docker Hub, `release.yml`
-   creates the GitHub release, and the Python/npm jobs publish when
-   `PYPI_API_TOKEN` and `NPM_TOKEN` are configured. Docker Hub publishing needs
-   `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets; the token is a
-   Docker Hub access token with read/write scope.
-4. The website deploys from `main` through `pages.yml`.
-5. To publish the Python/npm packages independently, add `PYPI_API_TOKEN` and
-   `NPM_TOKEN` repository secrets and run the `sdk-publish` workflow.
+1. Set the Go, Python, Node, console and website versions together. Add the version section to `CHANGELOG.md`. Run `python validation/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
+2. Push a verification branch first. Branch CI builds the three Linux images, checks each binary version and runs the matching inventory. The full image must compile a Chinese LaTeX document. Review the isolated kernel test and two-Worker checks as well.
+3. Publish a `vX.Y.Z` tag only after approval. The tag workflow validates the version and runs CI on that commit. After CI passes it calls `docker.yml` for the three multi-architecture images, then `sdk-publish.yml` for Python and Node. The final GitHub Release includes the changelog, PDF and report sources. Go consumers use the repository tag directly.
+4. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun failed jobs. Registries publish independently and cannot roll back together.
+5. The website deploys from `main` through `pages.yml`. Coordinate the main branch update with the release. A verification branch does not deploy the site. Manual Docker and SDK workflows remain available for maintenance.

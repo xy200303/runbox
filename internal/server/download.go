@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/xy200303/runbox/internal/fileops"
 )
 
 // rfc5987 encodes a filename for the filename* parameter. Unlike
@@ -42,23 +43,19 @@ func attachmentHeader(name string) string {
 	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", fallback, rfc5987(name))
 }
 
-// serveDownload streams a file and supports Range and HEAD when the runner
-// returns an *os.File. The fallback path remains a plain stream.
+// ServeContent seeks through the unprivileged child for Range and HEAD requests.
 func (s *Server) serveDownload(c *gin.Context, name string, reader io.ReadCloser) {
 	defer reader.Close()
 	c.Header("Content-Type", "application/octet-stream")
 	c.Header("Content-Disposition", attachmentHeader(name))
 
-	if file, ok := reader.(*os.File); ok {
-		if info, err := file.Stat(); err == nil {
-			http.ServeContent(c.Writer, c.Request, name, info.ModTime(), file)
-			if size := c.Writer.Size(); size > 0 {
-				s.metrics.downloadBytes.Add(int64(size))
-			}
-			return
+	if file, ok := reader.(*fileops.Download); ok {
+		http.ServeContent(c.Writer, c.Request, name, file.Modified, file)
+		if size := c.Writer.Size(); size > 0 {
+			s.metrics.downloadBytes.Add(int64(size))
 		}
+		return
 	}
-
 	c.Status(http.StatusOK)
 	written, err := io.Copy(c.Writer, reader)
 	if err != nil {

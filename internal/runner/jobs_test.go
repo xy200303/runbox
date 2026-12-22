@@ -19,7 +19,7 @@ func TestJobLogWrapAndExpiry(t *testing.T) {
 	r.work.add(j)
 	j.Write([]byte("discarded:"))
 	j.Write([]byte("hello世界!"))
-	j.finish(&executor.Result{}, nil)
+	r.work.finish(j, &executor.Result{}, nil)
 	var all strings.Builder
 	var offset int64
 	for {
@@ -81,16 +81,16 @@ func TestActiveWorkspaceSurvivesSweep(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := testKey(t, "active")
-	backdate(t, r.workspace(key), time.Now().Add(-2*time.Hour))
+	later := time.Now().Add(2 * time.Hour)
 	if !r.work.pin(key) {
 		t.Fatal("pin failed")
 	}
-	n, err := r.Sweep(ctx)
+	n, err := r.sweepAt(ctx, later)
 	r.work.unpin(key)
 	if err != nil || n != 0 {
 		t.Fatalf("swept pinned workspace: %d %v", n, err)
 	}
-	if n, err = r.Sweep(ctx); err != nil || n != 1 {
+	if n, err = r.sweepAt(ctx, later); err != nil || n != 1 {
 		t.Fatalf("cleanup: %d %v", n, err)
 	}
 }

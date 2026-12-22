@@ -4,7 +4,7 @@ title: Agent integration
 description: Connect to Runbox with HTTP, MCP or WebSocket. Edit text by line, stream command output, follow background jobs and control an interactive terminal.
 ---
 
-Use Runbox 0.3.0 or later. Check `GET /v1/capabilities` and configure a [client](/en/guide/quickstart#connect-an-sdk) for each workspace. Go, Python and Node.js support the same operations. The examples below use the Python client.
+Use Runbox 0.4.0 or later. Check `GET /v1/capabilities` and configure a [client](/en/guide/quickstart#connect-an-sdk) for each workspace. Go, Python and Node.js support the same operations. The examples below use the Python client.
 
 ## Search and edit
 
@@ -84,3 +84,18 @@ async def inspect(client):
 ```
 
 [SDK method names and protocol details](https://github.com/xy200303/runbox/blob/main/docs/agent-api.md)
+
+## Reuse a process
+
+Create a `shell`, `python` or `node` session to keep imports and variables across calls. Print each result. Calls on the same interpreter run in order. Separate sessions and ordinary commands share the resource gateway. A timeout closes the interpreter. Use a job for work that must survive a dropped request.
+
+```python
+session = client.create_session("python", idle_timeout_seconds=30, lifetime_seconds=120)
+try:
+    client.exec_session(session["id"], "values = [12, 30]")
+    print(client.exec_session(session["id"], "print(sum(values))")["stdout"])
+finally:
+    client.close_session(session["id"])
+```
+
+MCP · `create_session`, `list_sessions`, `get_session`, `exec_session`, `close_session`.

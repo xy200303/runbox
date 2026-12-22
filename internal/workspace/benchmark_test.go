@@ -13,7 +13,7 @@ func BenchmarkWorkspaceScans(b *testing.B) {
 	for _, count := range []int{100, 10000} {
 		b.Run(fmt.Sprintf("%d_files", count), func(b *testing.B) {
 			root := b.TempDir()
-			if err := Ensure(root, 0); err != nil {
+			if err := InitDirs(root); err != nil {
 				b.Fatal(err)
 			}
 			for i := 0; i < count; i++ {
@@ -22,12 +22,9 @@ func BenchmarkWorkspaceScans(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			b.Run("quota_and_unchanged_outputs", func(b *testing.B) {
+			b.Run("unchanged_outputs", func(b *testing.B) {
 				for i := 0; i < b.N; i++ {
-					snapshot, err := Scan(root, 1<<30)
-					if err != nil {
-						b.Fatal(err)
-					}
+					snapshot := SnapshotOutputs(root)
 					if got := snapshot.Collect(20, 200<<20); len(got) != 0 {
 						b.Fatalf("reported %d unchanged files", len(got))
 					}

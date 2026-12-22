@@ -20,8 +20,8 @@ func TestBatchUploadAndArchive(t *testing.T) {
 	ctx := context.Background()
 
 	uploaded, err := client.UploadBatch(ctx, []sandbox.FileUpload{
-		{Name: "alpha.txt", Reader: strings.NewReader("alpha")},
-		{Name: "beta.txt", Reader: strings.NewReader("beta")},
+		{Path: "a/alpha.txt", Reader: strings.NewReader("alpha")},
+		{Path: "b/alpha.txt", Reader: strings.NewReader("beta")},
 	})
 	if err != nil {
 		t.Fatalf("batch upload: %v", err)
@@ -60,7 +60,7 @@ func TestBatchUploadAndArchive(t *testing.T) {
 		t.Fatalf("unexpected archive: %+v", entries)
 	}
 
-	bob := client.WithIdentity(sandbox.TokenIdentity("bob"))
+	bob := client.WithIdentity(sandbox.NewIdentity("bob"))
 	_, err = bob.DownloadArchive(ctx, sandbox.Identity{}, []string{"out"}, io.Discard)
 	var apiErr *sandbox.Error
 	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
@@ -110,7 +110,7 @@ func TestArchiveHonorsAdvertisedLimits(t *testing.T) {
 		t.Fatalf("limits: %+v", caps.Limits)
 	}
 	for name, contents := range map[string]string{"a": "ab", "b": "cd", "exact": "1234", "large": "12345"} {
-		if _, err := client.Upload(ctx, name, strings.NewReader(contents), int64(len(contents))); err != nil {
+		if _, err := client.Upload(ctx, "files/"+name, strings.NewReader(contents), int64(len(contents))); err != nil {
 			t.Fatal(err)
 		}
 	}

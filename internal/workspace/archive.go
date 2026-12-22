@@ -21,7 +21,7 @@ type BatchFile struct {
 }
 
 // Open streams the selected file without exposing its host path to HTTP handlers.
-func (f BatchFile) Open() (io.ReadCloser, error) { return openRegular(f.root, f.Path) }
+func (f BatchFile) Open() (io.ReadCloser, error) { return OpenRegular(f.root, f.Path) }
 
 // BatchFiles resolves relative paths inside the identity workspace and returns
 // the regular files they contain. Directories are walked without following
@@ -48,7 +48,7 @@ func BatchFiles(ctx context.Context, workspace string, paths []string, maxFiles 
 		if len(files) >= maxFiles {
 			return sandbox.BadRequest(fmt.Sprintf("batch exceeds %d files", maxFiles))
 		}
-		if total+info.Size() > maxBytes {
+		if info.Size() > maxBytes-total {
 			return sandbox.BadRequest(fmt.Sprintf("batch exceeds %d bytes", maxBytes))
 		}
 		seen[relative] = true

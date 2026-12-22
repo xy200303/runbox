@@ -1,0 +1,37 @@
+b705c5e268ef70eba41dd45612731b5fd568a4324d44fa0870f1e74e2cf2c3ff  resource.test
+17507d2efd64fc31bd05918cfaf53a739f8e9be90d885e9ca10d8bf36a5bd250  policy.bpf.o
+dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14  bin/busybox
+83c9ad01c3198d234cdf451e416bb10f969c369b04855be1b5bcf9133b0c13cd  vmlinuz
+QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)
+Linux 6.8.0-155-generic x86_64
+Controllers cpuset cpu io memory hugetlb pids rdma misc
+local 192.0.2.1 dev lo  src 192.0.2.1
+=== RUN   TestDelegatedIdentityGroup
+--- PASS: TestDelegatedIdentityGroup (0.20s)
+=== RUN   TestDelegatedResourcePressure
+    guest_linux_test.go:93: limited identity: cpu throttled 34243 us, PID limit events 1; peer command succeeded
+    guest_linux_test.go:127: limited identity: memory.max events 35, OOM kills 1; peer command succeeded, peer OOM kills 0
+--- PASS: TestDelegatedResourcePressure (0.47s)
+=== RUN   TestDelegatedNetwork
+=== RUN   TestDelegatedNetwork/open
+    guest_linux_test.go:188: bytes in/out 157184/157184, rejected 0/0, throttled 0/0
+=== RUN   TestDelegatedNetwork/disabled
+    guest_linux_test.go:188: bytes in/out 0/0, rejected 0/157184, throttled 0/0
+=== RUN   TestDelegatedNetwork/allowlist
+    guest_linux_test.go:188: bytes in/out 157184/157184, rejected 0/0, throttled 0/0
+=== RUN   TestDelegatedNetwork/public-only
+    guest_linux_test.go:188: bytes in/out 0/0, rejected 0/157184, throttled 0/0
+=== RUN   TestDelegatedNetwork/ingress
+    guest_linux_test.go:188: bytes in/out 65084/157184, rejected 92100/0, throttled 92100/0
+=== RUN   TestDelegatedNetwork/egress
+    guest_linux_test.go:188: bytes in/out 65084/65084, rejected 0/92100, throttled 0/92100
+--- PASS: TestDelegatedNetwork (2.87s)
+    --- PASS: TestDelegatedNetwork/open (0.33s)
+    --- PASS: TestDelegatedNetwork/disabled (0.75s)
+    --- PASS: TestDelegatedNetwork/allowlist (0.25s)
+    --- PASS: TestDelegatedNetwork/public-only (0.74s)
+    --- PASS: TestDelegatedNetwork/ingress (0.23s)
+    --- PASS: TestDelegatedNetwork/egress (0.24s)
+PASS
+RUNBOX_KERNEL_OK
+[    8.639868] reboot: Power down

@@ -19,7 +19,7 @@
 
 # Runbox
 
-Runbox gives AI agents **persistent Linux workspaces** in one self-hosted Docker container. An agent can write a script, run tests, reconnect later and download a PDF from the same workspace. Each identity gets a Linux UID, private files, package directories and a usage quota. SQLite and the workspaces live on a single volume.
+Runbox gives AI agents **persistent Linux workspaces** in one self-hosted Docker container. An agent can write a script, run tests, reconnect later and download a PDF from the same workspace. Each identity gets a Linux UID, private files and its own package directories. Start on one host with SQLite or route clients directly to multiple Workers.
 
 Use it for internal coding assistants, document pipelines and semi-trusted automation. **Identities share the host kernel and container namespaces.** Put hostile workloads behind a stronger isolation boundary. [Security model](docs/security.md)
 
@@ -28,7 +28,7 @@ Use it for internal coding assistants, document pipelines and semi-trusted autom
 Start the full image on loopback using Docker with Linux containers, Bash, OpenSSL and curl. Keep the shell open for the next two requests.
 
 ```bash
-export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+export RUNBOX_TOKEN="$(openssl rand -hex 32)"
 
 docker run -d --name runbox \
   --read-only \
@@ -38,9 +38,10 @@ docker run -d --name runbox \
   --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8099:8099 \
-  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
-  -v runbox-data:/workspace \
-  xy200303/runbox:v0.3.0
+  --cpus 2 --memory 2g --pids-limit 256 \
+  -e RUNBOX_TOKEN \
+  -v runbox-040-data:/workspace \
+  xy200303/runbox:v0.4.0
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -49,17 +50,17 @@ Run Python as `alice`, then read its output in a separate request. Expect `exit_
 
 ```bash
 curl -fsS http://127.0.0.1:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: application/json" \
   -d '{"command":"mkdir -p out && python3 -c \"print(6 * 7)\" > out/answer.txt"}'
 
 curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```
 
-Keep `RUNBOX_API_KEY` on your server. Anyone who holds it can select any identity. A trusted gateway should strip client-supplied identity headers and set the identity from its authenticated session. [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
+Keep `RUNBOX_TOKEN` on your server. A business token can select identities within its authorized namespaces. A trusted gateway should strip client-supplied identity headers and set the identity from its authenticated session. [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
 ## Connect an agent
 
@@ -88,8 +89,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("hello.py", "print('hello')\n")
 client.edit_text("hello.py", [
@@ -104,17 +105,21 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. Use `G
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.3.0-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.3.0-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.3.0` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.4.0-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.4.0-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.4.0` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an API. Rolling tags are `latest-minimal`, `latest-toolbox` and `latest`. See [installed tools](docs/toolchain.md) or [build from source](docs/deployment.md).
 
+## Operate Runbox
+
+Run `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` with a private `.env`. Use a fresh v0.4 volume. The [console](https://runbox.xyun.dev/en/guide/operations) and management API use a separate listener and admin token. Configure the gateway, create scoped tokens, approve Workers and copy a join command. [Cluster routing](https://runbox.xyun.dev/en/guide/cluster) keeps commands and files on the assigned Worker.
+
 ## Performance and limits
 
-On a Linux container with 2 CPUs, 2 GiB RAM, loopback and tmpfs, the median short command took **3.99 ms** over 60 warm samples. With 10,000 additional empty files it took **75.51 ms**. Reading 4 KiB directly in that larger workspace took **0.63 ms**.
+In a Linux development container with 2 CPUs, 2 GiB RAM, loopback and tmpfs, the median short command took **3.09 ms** over 60 warm samples. A separate scale test measured **3.61 ms** with 10,000 source files and **3.78 ms** with 300,000. Both scale tests kept the output directory empty.
 
-The execution quota is a preflight check. A running command can exceed it. Set hard disk limits on the volume and control outbound traffic at the network layer. Jobs and their log buffers are held in memory and end on restart.
+The gateway defaults to caller-controlled parallelism. Configure node or identity budgets and low-space thresholds online. Filesystem limits belong on the volume. Jobs and interpreter sessions end on restart.
 
 [Results and limitations](https://runbox.xyun.dev/en/validation) · [PDF in Chinese](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) · [Raw data and reproduction](docs/benchmarks/) · [Production checklist](docs/production.md)
 

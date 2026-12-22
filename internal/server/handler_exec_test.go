@@ -65,7 +65,7 @@ func TestUploadExec(t *testing.T) {
 	// Attachments can also be streamed with the exec request itself.
 	result, err = client.Run(ctx, sandbox.ExecRequest{
 		Command: catCommand("files/inline.txt"),
-		Files:   []sandbox.FileUpload{{Name: "inline.txt", Reader: strings.NewReader("inline-data")}},
+		Files:   []sandbox.FileUpload{{Path: "files/inline.txt", Reader: strings.NewReader("inline-data")}},
 		Timeout: 5 * time.Second,
 	})
 	if err != nil {
@@ -128,7 +128,7 @@ func TestUploadExec(t *testing.T) {
 		t.Fatalf("workspace root listing missing out/: %+v", rootEntries)
 	}
 
-	key, _ := sandbox.TokenIdentity("alice").CanonicalKey()
+	key, _ := sandbox.NewIdentity("alice").CanonicalKey()
 	if err := client.DeleteWorkspace(ctx, sandbox.Identity{}); err != nil {
 		t.Fatalf("delete workspace: %v", err)
 	}
@@ -192,4 +192,24 @@ func TestExecRejectsDuplicateCommandField(t *testing.T) {
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", response.StatusCode)
 	}
+}
+
+func TestSkipOutputsLeavesFilesAndStreamsUnchanged(t *testing.T) {
+	_, client, _, _ := newTestServer(t, nil)
+	ctx := t.Context()
+	path := "out/unlisted.txt"
+	cmd := writeCommand(path, "unlisted")
+	check := func(result *sandbox.Result, err error) {
+		t.Helper()
+		if err != nil || result.ExitCode != 0 || result.Files == nil || len(result.Files) != 0 {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+		data, err := client.ReadPath(ctx, sandbox.Identity{}, path)
+		if err != nil || strings.TrimSpace(string(data)) != "unlisted" {
+			t.Fatalf("artifact=%q err=%v", data, err)
+		}
+	}
+	check(client.Run(ctx, sandbox.ExecRequest{Command: cmd, SkipOutputs: true}))
+	check(client.Run(ctx, sandbox.ExecRequest{Command: cmd, SkipOutputs: true, Files: []sandbox.FileUpload{{Path: "in/a", Reader: strings.NewReader("abc")}}}))
+	check(client.Stream(ctx, sandbox.Command{Command: cmd, SkipOutputs: true}, func(sandbox.Event) error { return nil }))
 }

@@ -1,25 +1,41 @@
 """Exercise published client surfaces against a fresh local Linux runner."""
 
 import asyncio
+import json
 import os
 from pathlib import Path
 import secrets
 import subprocess
+import urllib.parse
+import urllib.request
 
-from runbox import Client, Identity, RunboxError
+from runbox import AdminClient, Client, FileUpload, Identity, RunboxError
 
 
 async def verify_mcp(client):
     async with client.mcp() as session:
         tools = await session.list_tools()
-        assert "execute_command" in {tool.name for tool in tools.tools}
+        assert {"execute_command", "create_session", "exec_session", "close_session"} <= {tool.name for tool in tools.tools}
+        started = await session.call_tool("create_session", {"runtime": "shell"})
+        sid = json.loads(started.content[0].text)["id"]
+        wrote = await session.call_tool("exec_session", {"id": sid, "code": "n=42"})
+        assert json.loads(wrote.content[0].text)["exit_code"] == 0
+        read = await session.call_tool("exec_session", {"id": sid, "code": "echo $n"})
+        assert json.loads(read.content[0].text)["stdout"] == "42\n"
+        await session.call_tool("close_session", {"id": sid})
         result = await session.call_tool("read_file", {"path": "code/a.py"})
         assert "modern" in result.content[0].text, result
 
 
 def verify_python(base, token):
-    with Client(base, token, Identity(token="python"), timeout=12) as client:
+    with Client(base, token, "python", timeout=12) as client:
         client.wait_ready()
+        sid = client.create_session("python")["id"]
+        assert client.session(sid)["status"] == "idle"
+        client.exec_session(sid, "n = 41")
+        assert client.exec_session(sid, "print(n+1)")["stdout"] == "42\n"
+        assert client.close_session(sid)["status"] == "closed"
+        assert not client.sessions()
         client.write_text("code/a.py", "first\nsecond\n")
         client.edit_text("code/a.py", [{"old_text": "second", "new_text": "modern"}])
         assert client.read_text("code/a.py", start_line=2)["content"] == "modern\n"
@@ -29,8 +45,18 @@ def verify_python(base, token):
         assert not client.apply_patch(diff, check=True)["applied"]
         assert client.apply_patch(diff)["applied"]
         assert client.read_text("code/a.py")["content"] == "updated\nmodern\n"
-        client.upload("input.txt", b"round trip")
-        assert b"".join(client.iter_path("files/input.txt")) == b"round trip"
+        files = [FileUpload("a/in.txt", data=b"a"), FileUpload("b/in.txt", data=b"b")]
+        assert client.exec("cat a/in.txt b/in.txt", files=files)["stdout"] == "ab"
+        client.upload("data/输入 文件.txt", b"round trip")
+        assert b"".join(client.iter_path("data/输入 文件.txt")) == b"round trip"
+        transfer = client.create_transfer("GET", "data/输入 文件.txt", max_bytes=10)
+        url = base + "/v1/path?" + urllib.parse.urlencode({"path": transfer["path"]})
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + transfer["token"]})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.read() == b"round trip"
+        plain = client.exec("echo check > out/probe", skip_outputs=True, files=[FileUpload("extra", data=b"x")])
+        assert plain["exit_code"] == 0 and not plain.get("files")
+        assert client.read_text("out/probe")["content"] == "check\n"
         job_id = client.start_job("echo start; sleep 8")["id"]
         assert client.jobs()[0]["id"] == job_id
         assert client.job(job_id)["status"] == "running"
@@ -58,7 +84,7 @@ def verify_python(base, token):
                 output += event["data"]
         asyncio.run(verify_mcp(client))
         try:
-            client.read_text("code/a.py", identity=Identity(token="node"))
+            client.read_text("code/a.py", identity=Identity("node"))
         except RunboxError as exc:
             assert exc.status == 404
         else:
@@ -66,19 +92,62 @@ def verify_python(base, token):
         print("Python SDK passed", flush=True)
 
 
+def verify_admin(base, env):
+    with AdminClient(env["RUNBOX_ADMIN_URL"], env["RUNBOX_ADMIN_TOKEN"]) as admin:
+        assert admin.openapi()["openapi"] == "3.1.0"
+        assert admin.preview_cleanup(600)["eligible"] == 0
+        assert admin.overview()["node"]["volume"]["available"]
+        assert "node" not in admin.overview(namespace="sdk")
+        assert any(ns["namespace"] == "sdk" for ns in admin.list_namespaces())
+        assert admin.list_tasks("sdk")
+        page = admin.list_identities(limit=1)
+        assert len(page["identities"]) == 1 and page["next"]
+        assert page["identities"] != admin.list_identities(after=page["next"])["identities"]
+        assert admin.get_settings()["effective"]["max_queue"] == 2
+        assert admin.update_settings(max_queue=3)["effective"]["max_queue"] == 3
+        grant = admin.create_token("business", ["files.read"], namespaces=["sdk"])
+        token = admin.rotate_token(grant["id"])
+        with Client(base, token["token"], "go", namespace="sdk") as client:
+            assert client.read_text("目录/输入 file")["content"] == "go"
+            admin.revoke_token(token["id"])
+            try:
+                client.read_text("目录/输入 file")
+            except RunboxError as exc:
+                assert exc.status == 401
+            else:
+                raise AssertionError("revocation failed")
+        assert any(row["id"] == grant["id"] and row["revoked_at"] for row in admin.list_tokens())
+        assert admin.list_audit()[0]["target"] == token["id"]
+    print("Python management SDK passed", flush=True)
+
+
 def main():
-    env = dict(os.environ, RUNBOX_API_KEY=secrets.token_hex(24))
+    env = dict(os.environ, RUNBOX_TOKEN=secrets.token_hex(24), RUNBOX_ADMIN_TOKEN=secrets.token_hex(24))
     image = os.environ.get("TEST_IMAGE", "runbox:ci")
     args = ["docker", "run", "--rm", "--pull=never", "-d", "--read-only",
             "--tmpfs", "/tmp:rw,exec,nosuid,size=128m", "--cap-drop=ALL",
             "--security-opt", "no-new-privileges:true", "-p", "127.0.0.1::8099",
-            "-e", "RUNBOX_ROOT=/tmp/runbox", "-e", "RUNBOX_API_KEY"]
+            "-p", "127.0.0.1::8100", "-e", "RUNBOX_ADMIN_ADDR=:8100",
+            "-e", "RUNBOX_ADMIN_ENABLED=1", "-e", "RUNBOX_ADMIN_TOKEN",
+            "-e", "RUNBOX_ROOT=/tmp/runbox", "-e", "RUNBOX_TOKEN"]
     args += ["--cap-add=" + cap for cap in ("CHOWN","FOWNER","DAC_OVERRIDE","SETUID","SETGID","KILL")]
+    if os.getenv("RUNBOX_TEST_BINARY"):
+        binary = Path(os.environ["RUNBOX_TEST_BINARY"]).resolve(strict=True)
+        args.extend(["--mount", f"type=bind,source={binary},target=/usr/local/bin/runboxd,readonly"])
     container = subprocess.check_output([*args, image], env=env, text=True).strip()
     try:
         address = subprocess.check_output(["docker", "port", container, "8099/tcp"], text=True).strip()
         base = "http://" + address
-        verify_python(base, env["RUNBOX_API_KEY"])
+        verify_python(base, env["RUNBOX_TOKEN"])
+        env["RUNBOX_URL"] = base
+        env["RUNBOX_ADMIN_URL"] = "http://" + subprocess.check_output(
+            ["docker", "port", container, "8100/tcp"], text=True).strip()
+        go_env = dict(env)
+        for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
+            go_env.pop(key, None)
+        subprocess.run(["go", "test", "-tags=integration", "-count=1", "./tests/integration"],
+                       env=go_env, check=True, timeout=160)
+        verify_admin(base, env)
         script = Path(__file__).with_name("node_sdk.mjs")
         subprocess.run(["node", str(script)], env=dict(env, RUNBOX_URL=base), check=True, timeout=60)
     finally:

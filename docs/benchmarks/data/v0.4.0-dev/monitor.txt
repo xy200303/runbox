@@ -1,0 +1,95 @@
+Runbox v0.4.0 development snapshot, multi-Worker administration
+Local Linux amd64 containers, PostgreSQL 17 Alpine and Redis 7 Alpine
+Go 1.26.0 on Windows, Node 24.15.0, Docker 29.7.2
+Embedded console and Go server binary sha256:0d842354feeb417c31657a01116fa621ce8c276b6d59b4b71c00a59f4f97bc56
+Development base runbox:agent-dev. These are not the release images.
+
+TEST_IMAGE=runbox:monitor-check RUNBOX_CHECK_IMAGE_HEALTH=1 RUNBOX_TEST_SDKS=1 PYTHONPATH=sdk/python/src python tests/integration/test_cluster.py
+Image sha256:52a46e45c17a8008748eaeebe50a9712ecd7448675249353ce2c8253c71438ef
+Local binary plus deploy/healthcheck.sh as the Docker HEALTHCHECK
+Exit status 0
+concurrent join, approval, heartbeat and local TLS probes passed
+12-way first placement, two workers, scoped JWT, 1 MiB upload, command and download passed
+Controller file bytes 0, Worker upload 5243904 download 6292480
+two-worker monitoring, scoped pagination, three namespaces, stop receipts and audit passed
+Python SDK: 12 concurrent uploads, 72 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring and stop passed
+Node SDK: 12 concurrent uploads, 48 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring and stop passed
+ok  	github.com/xy200303/runbox/tests/integration	0.435s
+Go SDK: 12 concurrent uploads, 24 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring and stop passed
+Docker image health checks passed on Controller and both Workers over TLS
+live gateway update, same directory under two tokens, scoped access and revocation passed
+ephemeral Redis loss, continued local access and routing recovery passed
+rotation, controller loss, missing key and worker restart with original volume passed
+drain, active ownership removal refusal and no silent failover passed
+
+The monitoring scenario creates four concurrent jobs. It checks an unscoped
+identity and the same identity in two namespaces plus another identity in acme.
+The two acme jobs run on different Workers. Six simultaneous scoped queries
+cover overview, identities, counts and tasks. The test checks a two-page cursor,
+cross-scope rejection, wrong node and job references, cancellation observed
+directly on each Worker and scoped audit history. After one Worker stops,
+partial observation and per-identity unavailability are checked explicitly.
+Controller byte counts cover the SDK routing and transfer fixture, not the
+control messages used by the monitoring requests.
+
+TEST_IMAGE=runbox:monitor-check python tests/integration/test_console.py
+Same development image and binary, temporary HTTPS endpoints with local Chrome
+Exit status 0
+controller login, SSE and session restoration passed
+controller tenant view, Worker ownership and remote task stop passed
+generated native command joined third Worker, tracked and approved
+controller approval, join commands, copy and cross-tab rotation passed
+controller token create/revoke, audit, dark mode, English, mobile and sign-out passed
+controller read-only login after account switch and permission-based navigation passed
+tenant observer SSE, scoped job list and restricted controls passed
+docker-inline registered, approved and ready with the same rotated Join Token
+docker-env registered, approved and ready with the same rotated Join Token
+native-env registered, approved and ready with the same rotated Join Token
+standalone login, SSE and session restoration passed
+standalone namespace, task stop, settings and rollback passed
+standalone token create/revoke, audit, dark mode, English, mobile and sign-out passed
+standalone read-only login after account switch and permission-based navigation passed
+
+The administrator sees five jobs across two namespaces, cancels an acme job
+and signs out. The acme observer sees four jobs, including a running job, no
+rows from the other tenant and no stop or node management controls.
+Screenshots in console/controller-overview.png, console/controller-identities.png
+and console/controller-tasks.png show this fixture's administrator view.
+
+Linux amd64 Go test binaries in a read-only Docker container with networking disabled
+./console PASS
+./cmd/runboxd PASS
+./internal/node PASS
+./internal/runner PASS
+./internal/server PASS
+./sdk/go PASS
+npm --prefix sdk/node test 13 passed
+PYTHONPATH=sdk/python/src python -m unittest discover -s sdk/python/tests 17 passed
+
+Windows amd64, isolated build cache, Go 1.26.0
+go test -race -p=1 -ldflags="-s -w" -count=1 -timeout=240s ./...
+Exit status 0
+ok github.com/xy200303/runbox/cmd/runboxd 1.261s
+ok github.com/xy200303/runbox/console 2.732s
+? github.com/xy200303/runbox/examples/go [no test files]
+? github.com/xy200303/runbox/internal/audit [no test files]
+ok github.com/xy200303/runbox/internal/auth 1.563s
+ok github.com/xy200303/runbox/internal/config 1.156s
+ok github.com/xy200303/runbox/internal/executor 1.095s
+ok github.com/xy200303/runbox/internal/fileops 1.213s
+ok github.com/xy200303/runbox/internal/identity 1.207s
+ok github.com/xy200303/runbox/internal/infrastructure/cache 1.097s
+ok github.com/xy200303/runbox/internal/node 2.269s
+ok github.com/xy200303/runbox/internal/resource 1.212s
+ok github.com/xy200303/runbox/internal/runner 8.699s
+ok github.com/xy200303/runbox/internal/scheduler 1.134s
+ok github.com/xy200303/runbox/internal/server 42.259s
+ok github.com/xy200303/runbox/internal/settings 1.251s
+ok github.com/xy200303/runbox/internal/store 1.420s
+ok github.com/xy200303/runbox/internal/workspace 4.360s
+ok github.com/xy200303/runbox/sdk/go 2.924s
+go vet -race -p=1 ./...  PASS
+go mod tidy -diff  PASS
+git diff --check  PASS
+npm --prefix console run format:check  PASS
+npm --prefix console test  3 passed

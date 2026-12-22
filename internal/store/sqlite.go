@@ -1,4 +1,4 @@
-// Package store persists identity metadata and UID assignments in SQLite.
+// Package store persists identity metadata and UID assignments.
 package store
 
 import (
@@ -12,15 +12,21 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Store wraps the SQLite database.
+// Store owns the SQL connection pool and optional local volume lock.
 type Store struct {
 	db        *gorm.DB
+	lock      *os.File
+	volumeID  string
 	closeOnce sync.Once
 	closeErr  error
 }
 
 // Open creates or opens the database at path and applies the schema.
 func Open(path string) (*Store, error) {
+	return openSQLite(path, "")
+}
+
+func openSQLite(path, expectedVolume string) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("store path is required")
 	}
@@ -36,6 +42,13 @@ func Open(path string) (*Store, error) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
+	if expectedVolume != "" {
+		var binding volumeBinding
+		if err := db.Where("slot = ?", 1).First(&binding).Error; err != nil || binding.VolumeID != expectedVolume {
+			_ = sqlDB.Close()
+			return nil, fmt.Errorf("state database does not match this volume")
+		}
+	}
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA synchronous=NORMAL",
@@ -47,7 +60,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("%s: %w", pragma, err)
 		}
 	}
-	if err := db.AutoMigrate(&Identity{}); err != nil {
+	if err := db.AutoMigrate(&Identity{}, &volumeBinding{}); err != nil {
 		sqlDB.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -62,12 +75,18 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// DB is shared by the domain repositories wired together at startup.
+func (s *Store) DB() *gorm.DB { return s.db }
+
 // Close closes the underlying database.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
 	s.closeOnce.Do(func() {
+		if s.lock != nil {
+			defer s.lock.Close()
+		}
 		sqlDB, err := s.db.DB()
 		if err != nil {
 			s.closeErr = err

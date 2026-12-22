@@ -9,20 +9,31 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/xy200303/runbox/internal/auth"
 	"github.com/xy200303/runbox/internal/config"
+	"github.com/xy200303/runbox/internal/infrastructure/cache"
+	"github.com/xy200303/runbox/internal/node"
 	"github.com/xy200303/runbox/internal/runner"
+	"github.com/xy200303/runbox/internal/settings"
+	"github.com/xy200303/runbox/internal/store"
 	"github.com/xy200303/runbox/sdk/go"
 )
 
 // Server binds a runner and configuration to HTTP handlers.
 type Server struct {
-	cfg      config.Config
-	runner   *runner.Runner
-	log      *slog.Logger
-	handler  http.Handler
-	started  time.Time
-	features map[string]bool
-	metrics  *metrics
+	cfg        config.Config
+	state      *store.Store
+	policy     *settings.Service
+	controller *node.Controller
+	worker     *node.Worker
+	tokens     *auth.Service
+	cache      cache.Cache
+	runner     *runner.Runner
+	log        *slog.Logger
+	handler    http.Handler
+	started    time.Time
+	features   map[string]bool
+	metrics    *metrics
 
 	readyMu  sync.Mutex
 	readyAt  time.Time
@@ -30,11 +41,16 @@ type Server struct {
 }
 
 // New builds the HTTP handler. The returned Server is safe for concurrent use.
-func New(cfg config.Config, r *runner.Runner, logger *slog.Logger) *Server {
+func New(cfg config.Config, r *runner.Runner, tokens *auth.Service, ephemeral cache.Cache, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	cfg.Token, cfg.AdminToken = "", ""
+	cfg.RestoreToken = ""
+	cfg.JoinKey, cfg.JoinToken, cfg.DBDSN, cfg.RedisURL = "", "", "", ""
 	s := &Server{
+		tokens:   tokens,
+		cache:    ephemeral,
 		cfg:      cfg,
 		runner:   r,
 		log:      logger,
@@ -43,6 +59,16 @@ func New(cfg config.Config, r *runner.Runner, logger *slog.Logger) *Server {
 		metrics:  &metrics{},
 	}
 
+	s.features["transfers"] = !cfg.AllowAnonymous
+	if r != nil {
+		s.features["identity_cgroup_v2"] = r.HasGroups()
+		s.features["identity_network"] = r.ResourceCapabilities().Network
+		s.policy = r.Settings()
+		s.state = r.State()
+	}
+	if cfg.Role == config.Controller {
+		s.features = map[string]bool{"routes": true}
+	}
 	s.handler = s.routes()
 	return s
 }

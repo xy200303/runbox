@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
@@ -29,10 +30,10 @@ func TestIdentityLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
-	if got.UID != 20001 || got.Namespace != "tenant-a" || got.Principal != "alice" {
+	if got.UID != 20001 || got.Namespace == nil || *got.Namespace != "tenant-a" {
 		t.Fatalf("unexpected record: %+v", got)
 	}
-	if err := st.Touch(key); err != nil {
+	if err := st.TouchBatch(map[string]time.Time{key: time.Now().UTC()}); err != nil {
 		t.Fatalf("touch: %v", err)
 	}
 	all, err := st.All()
@@ -65,8 +66,8 @@ func TestUniqueUID(t *testing.T) {
 	}
 	defer st.Close()
 
-	a := FromSandbox(sandbox.TokenIdentity("a"), 20000, "a")
-	b := FromSandbox(sandbox.TokenIdentity("b"), 20000, "b")
+	a := FromSandbox(sandbox.NewIdentity("a"), 20000, "a")
+	b := FromSandbox(sandbox.NewIdentity("b"), 20000, "b")
 	if err := st.Create(a); err != nil {
 		t.Fatalf("create a: %v", err)
 	}

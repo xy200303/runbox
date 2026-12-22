@@ -1,63 +1,104 @@
 package server
 
 import (
-	"crypto/subtle"
-	"strings"
+	"context"
+
+	"github.com/xy200303/runbox/internal/auth"
+	"github.com/xy200303/runbox/internal/identity"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
 
-func (s *Server) requireAuth() gin.HandlerFunc {
+const tokenKey = "runbox.token"
+
+func caller(c *gin.Context) auth.Token { return c.MustGet(tokenKey).(auth.Token) }
+
+func (s *Server) requireAuth(permission string) gin.HandlerFunc {
+	return s.authorize(auth.Business, permission)
+}
+
+func (s *Server) authorize(purpose, permission string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if s.cfg.AllowAnonymous {
-			c.Next()
-			return
+		var token auth.Token
+		if s.cfg.AllowAnonymous && purpose == auth.Business {
+			token = auth.Token{Grant: auth.Grant{Purpose: auth.Business, Permissions: []string{auth.Read, auth.Write, auth.Execute, auth.DeleteWorkspace, auth.Metrics}}}
+		} else if purpose == auth.Admin && s.cfg.ConsoleEnabled && len(c.Request.Header.Values("Authorization")) == 0 {
+			var err error
+			token, _, _, err = s.session(c)
+			if err != nil {
+				s.fail(c, err)
+				c.Abort()
+				return
+			}
+		} else {
+			raw, err := bearer(c)
+			if err != nil {
+				s.fail(c, err)
+				c.Abort()
+				return
+			}
+			if s.worker != nil {
+				h := c.Request.Header
+				q := c.Request.URL.Query()
+				if len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Principal")) != 0 || q.Has("identity") || q.Has("namespace") || q.Has("identity_hash") {
+					s.fail(c, sandbox.Forbidden("cannot override delegated identity"))
+					c.Abort()
+					return
+				}
+				var ctx context.Context
+				ctx, token, err = s.worker.Authorize(c.Request.Context(), raw)
+				if err == nil {
+					ctx, cancel := context.WithDeadline(ctx, *token.ExpiresAt)
+					defer cancel()
+					c.Request = c.Request.WithContext(ctx)
+				}
+			} else {
+				token, err = s.tokens.Authenticate(raw, purpose)
+			}
+			if err != nil {
+				s.fail(c, err)
+				c.Abort()
+				return
+			}
 		}
-		if s.cfg.APIKey == "" {
-			s.fail(c, sandbox.Unauthorized("runner API key is not configured"))
+		if permission != "" && !token.Has(permission) {
+			s.fail(c, sandbox.Forbidden("insufficient permissions"))
 			c.Abort()
 			return
 		}
-		parts := strings.Fields(c.GetHeader("Authorization"))
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
-			s.fail(c, sandbox.Unauthorized("missing or invalid Authorization: Bearer token"))
-			c.Abort()
-			return
-		}
-		if subtle.ConstantTimeCompare([]byte(parts[1]), []byte(s.cfg.APIKey)) != 1 {
-			s.fail(c, sandbox.Unauthorized("invalid bearer token"))
-			c.Abort()
-			return
-		}
+		c.Set(tokenKey, token)
 		c.Next()
 	}
 }
 
-// identity reads the two supported identity forms. Supplying both forms, or
-// only half of namespace+principal, is rejected instead of merged.
+// Never infer a global identity from malformed or ambiguous tenant headers.
 func (s *Server) identity(c *gin.Context) (sandbox.Identity, error) {
-	token := strings.TrimSpace(c.GetHeader("X-Runbox-Identity"))
-	namespace := strings.TrimSpace(c.GetHeader("X-Runbox-Namespace"))
-	principal := strings.TrimSpace(c.GetHeader("X-Runbox-Principal"))
-
-	if token != "" && (namespace != "" || principal != "") {
-		return sandbox.Identity{}, sandbox.BadRequest("ambiguous identity: send either X-Runbox-Identity or X-Runbox-Namespace + X-Runbox-Principal")
-	}
-	if token != "" {
-		identity := sandbox.TokenIdentity(token)
-		if err := identity.Validate(); err != nil {
-			return sandbox.Identity{}, err
+	h := c.Request.Header
+	ids := h.Values("X-Runbox-Identity")
+	ns := h.Values("X-Runbox-Namespace")
+	if subject, ok := identity.Verified(c.Request.Context()); ok {
+		if len(ids)+len(ns)+len(h.Values("X-Runbox-Principal")) != 0 || !caller(c).Allows(subject.Namespace()) {
+			return sandbox.Identity{}, sandbox.Forbidden("cannot override delegated identity")
 		}
-		return identity, nil
+		return sandbox.Identity{Namespace: subject.Namespace()}, nil
 	}
-	if namespace == "" || principal == "" {
-		return sandbox.Identity{}, sandbox.BadRequest("missing identity: send X-Runbox-Identity or X-Runbox-Namespace + X-Runbox-Principal")
+	if len(ids) != 1 || len(ns) > 1 || len(h.Values("X-Runbox-Principal")) != 0 {
+		return sandbox.Identity{}, sandbox.BadRequest("expected one X-Runbox-Identity and optional X-Runbox-Namespace")
 	}
-	identity := sandbox.ScopedIdentity(namespace, principal)
-	if err := identity.Validate(); err != nil {
+	id := sandbox.NewIdentity(ids[0])
+	if len(ns) == 1 {
+		if ns[0] == "" {
+			return sandbox.Identity{}, sandbox.BadRequest("empty namespace")
+		}
+		id.Namespace = ns[0]
+	}
+	if err := id.Validate(); err != nil {
 		return sandbox.Identity{}, err
 	}
-	return identity, nil
+	if !caller(c).Allows(id.Namespace) {
+		return sandbox.Identity{}, sandbox.Forbidden("namespace is outside the granted scope")
+	}
+	return id, nil
 }

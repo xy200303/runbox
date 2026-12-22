@@ -6,7 +6,7 @@ import (
 )
 
 func TestCommandEnvDoesNotLeakServerSecrets(t *testing.T) {
-	t.Setenv("RUNBOX_API_KEY", "super-secret")
+	t.Setenv("RUNBOX_TOKEN", "super-secret")
 	t.Setenv("DATABASE_URL", "postgres://secret")
 	env := commandEnv(t.TempDir(), nil)
 	for _, entry := range env {
@@ -30,7 +30,7 @@ func TestCommandEnvInjectsConfiguredMirrors(t *testing.T) {
 	if !strings.Contains(joined, "NPM_CONFIG_REGISTRY=https://npm.example") {
 		t.Fatalf("npm registry missing from command env:\n%s", joined)
 	}
-	if strings.Contains(joined, "RUNBOX_API_KEY") {
+	if strings.Contains(joined, "RUNBOX_TOKEN") {
 		t.Fatal("runner secrets must never reach commands")
 	}
 }

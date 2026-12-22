@@ -3,6 +3,7 @@ package executor
 import (
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -54,6 +55,9 @@ func parseMissingCapabilities(status string) []string {
 // CheckCapabilities enforces the startup policy before creating any workspace.
 func CheckCapabilities(allowMissing bool, log *slog.Logger) error {
 	if !CanDropPrivileges() {
+		if runtime.GOOS == "linux" && !allowMissing {
+			return fmt.Errorf("Linux requires per-identity UID switching; start with the required capabilities or opt into development mode with RUNBOX_ALLOW_MISSING_CAPS=1")
+		}
 		return nil
 	}
 	missing := missingCapabilities()

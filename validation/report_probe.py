@@ -77,7 +77,7 @@ class Client:
 @contextlib.contextmanager
 def runner(slots, **extra):
     with tempfile.TemporaryDirectory() as root:
-        env = dict(os.environ, RUNBOX_ROOT=root, RUNBOX_API_KEY=TOKEN, RUNBOX_ADDR=ADDR,
+        env = dict(os.environ, RUNBOX_ROOT=root, RUNBOX_TOKEN=TOKEN, RUNBOX_ADDR=ADDR,
                    RUNBOX_MAX_CONCURRENCY=str(slots), **extra)
         proc = sp.Popen(["/usr/local/bin/runboxd"], env=env, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         try:
@@ -144,9 +144,9 @@ def controls():
     RESULT["bounded_bytes"] = len(output)
     check("bounded_output", True, len(output) < 1200 and "truncat" in output.lower())
     a.run("head -c 131072 /dev/zero > big")
-    reject(a, "true", "quota_exceeded")
+    check("exec_after_growth", "ok", a.run("printf ok")[0])
     a.ok("DELETE", "/v1/path?path=big", statuses=(200, 204))
-    check("quota_recovered", "ok", a.run("printf ok")[0])
+    check("exec_after_delete", "ok", a.run("printf ok")[0])
     a.ok("DELETE", "/v1/workspace", statuses=(200, 204))
     check("cleanup", 404, a.request("GET", TEXT)[0])
     check("other_preserved", "two", b.ok("GET", TEXT)[0]["content"])
@@ -207,9 +207,6 @@ def timings():
 
 def files():
     c = Client("relay")
-    boundary = "runbox-bench-3986"
-    prefix = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="file.bin"\r\n'
-              "Content-Type: application/octet-stream\r\n\r\n").encode()
     url = "/v1/path?path=files/file.bin"
     mib = 1 << 20
     for size in (1, 8, 16):
@@ -217,9 +214,8 @@ def files():
             # Alternate payloads to detect a stale read. Hash outside the timed region.
             payload = hashlib.shake_256(f"{size}_{i}".encode()).digest(size * mib)
             digest = hashlib.sha256(payload).hexdigest()
-            body = prefix + payload + f"\r\n--{boundary}--\r\n".encode()
-            result, upload = c.ok("POST", "/v1/files", body,
-                                  {"Content-Type": "multipart/form-data; boundary=" + boundary}, statuses=(200, 201))
+            result, upload = c.ok("PUT", url, payload, {"Content-Type": "application/octet-stream"},
+                                  statuses=(200, 201))
             require(result["size"] == len(payload), "file size")
             received, download = c.ok("GET", url)
             require(hashlib.sha256(received).hexdigest() == digest, "hash")
@@ -250,10 +246,13 @@ def typesetting():
     print("Typesetting done", file=sys.stderr)
 
 
-def workers(slots, clients, shared=False):
+def workers(slots, clients, shared=False, *, skip_outputs=False):
     # Match each worker to one persistent HTTP connection. Include the slowest
     # worker in elapsed wall time, and keep rejection latencies separate.
     pool = [Client("worker" + str(0 if shared else i)) for i in range(clients)]
+    request = {"command": "printf ok"}
+    if skip_outputs:
+        request["skip_outputs"] = True
     for c in pool:
         c.run("printf ok")
     for trial in range(5):
@@ -263,7 +262,7 @@ def workers(slots, clients, shared=False):
             good, busy = [], []
             barrier.wait(timeout=15)
             for _ in range(16):
-                status, body, t = c.request("POST", "/v1/exec", {"command": "printf ok"})
+                status, body, t = c.request("POST", "/v1/exec", request)
                 if status == 409 and body["code"] == "busy":
                     busy.append(t)
                 else:
@@ -277,6 +276,7 @@ def workers(slots, clients, shared=False):
         success = [t for r in results for t in r[0]]
         rejected = [t for r in results for t in r[1]]
         RESULT["concurrency"].append(dict(slots=slots, clients=clients, shared=shared, trial=trial + 1,
+                                          skip_outputs=skip_outputs,
                                           elapsed_s=elapsed, success_ms=success, busy_ms=rejected))
     for c in pool:
         c.conn.close()
@@ -287,7 +287,7 @@ if __name__ == "__main__":
     RESULT["started"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     RESULT["software"] = {name: sp.check_output([name, "--version"], text=True).splitlines()[0]
                           for name in ("python3", "node", "rg", "xelatex")}
-    with runner(2, RUNBOX_MAX_STDOUT_BYTES="1024", RUNBOX_QUOTA_BYTES="65536"):
+    with runner(2, RUNBOX_MAX_STDOUT_BYTES="1024"):
         controls()
     with runner(2):
         RESULT["limits"] = Client().ok("GET", "/v1/capabilities")[0]["limits"]

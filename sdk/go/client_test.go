@@ -47,7 +47,7 @@ func TestClientErrorMapping(t *testing.T) {
 		_, _ = io.WriteString(w, `{"code":"busy","message":"runner is at capacity"}`)
 	}))
 	defer server.Close()
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, APIKey: "k", Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Token: "k", Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -69,7 +69,7 @@ func TestClientSendsBearerToken(t *testing.T) {
 		_, _ = io.WriteString(w, `{"exit_code":0,"stdout":"","files":[]}`)
 	}))
 	defer server.Close()
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, APIKey: "secret", Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Token: "secret", Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestClientDecodesRFC5987Filename(t *testing.T) {
 		_, _ = io.WriteString(w, "data")
 	}))
 	defer server.Close()
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
@@ -102,12 +102,12 @@ func TestClientDecodesRFC5987Filename(t *testing.T) {
 }
 
 func TestWithIdentityCopiesClient(t *testing.T) {
-	base := &Client{baseURL: "http://example.com", identity: TokenIdentity("b")}
-	copied := base.WithIdentity(TokenIdentity("c"))
-	if copied.identity != TokenIdentity("c") {
+	base := &Client{baseURL: "http://example.com", identity: NewIdentity("b")}
+	copied := base.WithIdentity(NewIdentity("c"))
+	if copied.identity != NewIdentity("c") {
 		t.Fatalf("copy identity = %+v", copied.identity)
 	}
-	if base.identity != TokenIdentity("b") {
+	if base.identity != NewIdentity("b") {
 		t.Fatal("WithIdentity mutated the original client")
 	}
 	if !strings.HasPrefix(base.baseURL, "http://") {
@@ -127,12 +127,12 @@ func TestOpenPathWithOptionsForwardsRange(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, APIKey: "k", Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Token: "k", Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
 
-	reader, meta, err := client.OpenPathWithOptions(context.Background(), TokenIdentity("alice"), "out/report.pdf", PathOptions{Range: "bytes=0-3"})
+	reader, meta, err := client.OpenPathWithOptions(context.Background(), NewIdentity("alice"), "out/report.pdf", PathOptions{Range: "bytes=0-3"})
 	if err != nil {
 		t.Fatalf("open range: %v", err)
 	}
@@ -165,12 +165,12 @@ func TestOpenPathKeepsWholeFileMode(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: TokenIdentity("alice")})
+	client, err := NewClient(ClientOptions{BaseURL: server.URL, Identity: NewIdentity("alice")})
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
 
-	reader, name, err := client.OpenPath(context.Background(), TokenIdentity("alice"), "out/data.csv")
+	reader, name, err := client.OpenPath(context.Background(), NewIdentity("alice"), "out/data.csv")
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -181,5 +181,38 @@ func TestOpenPathKeepsWholeFileMode(t *testing.T) {
 	body, _ := io.ReadAll(reader)
 	if string(body) != "csv" {
 		t.Fatalf("body = %q", body)
+	}
+}
+
+func TestAdminClientDoesNotRedirectOrSendIdentity(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Header.Get("Authorization") != "Bearer admin" || r.Header.Get("X-Runbox-Identity") != "" || r.Header.Get("X-Runbox-Namespace") != "" {
+			t.Error("incorrect management headers")
+		}
+		if r.URL.Path != "/admin/v1/tokens" {
+			t.Error("followed credential redirect")
+			return
+		}
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	transport := srv.Client()
+	a, err := NewAdminClient(AdminClientOptions{BaseURL: srv.URL, Token: "admin", HTTPClient: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.CreateToken(t.Context(), TokenGrant{Purpose: "business", Permissions: []string{"files.read"}}); err == nil {
+		t.Fatal("redirect succeeded")
+	}
+	if transport.CheckRedirect != nil {
+		t.Fatal("changed caller-owned HTTP client")
+	}
+	if err := a.RevokeToken(t.Context(), "../../tokens"); err == nil {
+		t.Fatal("invalid token ID accepted")
+	}
+	if calls != 1 {
+		t.Fatalf("%d requests for one mutation", calls)
 	}
 }

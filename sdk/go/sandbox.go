@@ -14,17 +14,15 @@ import (
 
 const (
 	// Version is the SDK version reported in the User-Agent header.
-	Version = "0.3.0"
+	Version = "0.4.0"
 
-	// Kinds accepted in a file reference.
-	KindFiles = "files"
-	KindOut   = "out"
+	// Commands can return artifacts written to this directory.
+	KindOut = "out"
 
 	DefaultMaxUploadBytes = 20 << 20
 	DefaultMaxStdoutBytes = 200 << 10
 	DefaultMaxOutputFiles = 20
 	DefaultMaxOutputBytes = 200 << 20
-	DefaultQuotaBytes     = 1 << 30
 	DefaultRetention      = 7 * 24 * time.Hour
 	DefaultTimeout        = 60 * time.Second
 	DefaultMaxTimeout     = 300 * time.Second
@@ -36,6 +34,7 @@ type Result struct {
 	ExitCode   int      `json:"exit_code"`
 	Stdout     string   `json:"stdout"`
 	Files      []Output `json:"files"`
+	QueueMS    int64    `json:"queue_ms"`
 	DurationMS int64    `json:"duration_ms,omitempty"`
 }
 
@@ -53,17 +52,19 @@ type UploadedFile struct {
 	Size int64  `json:"size"`
 }
 
-// FileUpload is one in-memory attachment sent with ExecRequest.
+// FileUpload pairs a workspace-relative destination with a source stream.
 type FileUpload struct {
-	Name   string
+	Path   string
 	Reader io.Reader
 	Size   int64
 }
 
 // ExecRequest describes one command execution.
 type ExecRequest struct {
-	Command string
-	Timeout time.Duration
+	// SkipOutputs avoids scanning out/ before and after the command.
+	SkipOutputs bool
+	Command     string
+	Timeout     time.Duration
 	// Files are uploaded immediately before the command runs.
 	Files []FileUpload
 }
@@ -87,7 +88,6 @@ type Limits struct {
 	MaxOutputBytes   int64 `json:"max_output_bytes"`
 	MaxBatchFiles    int   `json:"max_batch_files"`
 	MaxBatchBytes    int64 `json:"max_batch_bytes"`
-	QuotaBytes       int64 `json:"quota_bytes"`
 	RetentionSeconds int64 `json:"retention_seconds"`
 	DefaultTimeout   int64 `json:"default_timeout_seconds"`
 	MaxTimeout       int64 `json:"max_timeout_seconds"`
@@ -95,6 +95,7 @@ type Limits struct {
 
 // Capabilities describes a runner and the tooling detected in its image.
 type Capabilities struct {
+	Role     string          `json:"role"`
 	Version  string          `json:"version"`
 	OS       string          `json:"os"`
 	Arch     string          `json:"arch"`

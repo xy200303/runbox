@@ -24,10 +24,11 @@ docker build -f deploy/Dockerfile.full -t runbox:full .
 
 ## 数据卷
 
-把 `RUNBOX_ROOT` 挂成一个卷，里面只有两类东西：
+每个实例独占一个 `RUNBOX_ROOT` 数据卷。单机默认布局如下。
 
 ```text
 /workspace/
+├── .runbox-volume               卷标识
 ├── workspaces/<identity-key>/   各身份的工作区
 └── state/
     ├── runbox.db                身份、UID、元数据（SQLite，WAL）
@@ -35,7 +36,7 @@ docker build -f deploy/Dockerfile.full -t runbox:full .
     └── runbox.db-shm
 ```
 
-备份两者即可。SQLite 在 WAL 模式，运行中直接拷主文件可能拿到不一致的快照——停容器，或用 SQLite 的备份接口复制。
+一起备份卷标记、工作区和状态。SQLite 在 WAL 模式，运行中直接拷主文件可能拿到不一致的快照——停容器，或用 SQLite 的备份接口复制。
 
 ## 包管理器镜像
 
@@ -83,54 +84,14 @@ security_opt:
 
 ## 资源上限
 
-| 项 | 起点 | 说明 |
-| --- | --- | --- |
-| CPU | 2 核 | 每次执行是一个 shell 加它的子进程 |
-| 内存 | 2 GiB | 两个小 Python 任务或一次 LibreOffice 转换 |
-| pids | 256 | 早拦截 fork 炸弹，同时容得下 LibreOffice 的辅助进程 |
-| 并发 | `RUNBOX_MAX_CONCURRENCY=2` | 超出返回 `409 busy`，先加副本再谈调高 |
-
-一个身份可以吃满整个容器的资源，目前没有按身份的 cgroup。需要严格公平就按信任域拆容器。
+默认 Compose 为整个容器设置 2 CPU、2 GiB 内存和 256 个进程。`RUNBOX_MAX_CONCURRENCY`、`RUNBOX_MAX_IDENTITY_CONCURRENCY` 和 `RUNBOX_MAX_QUEUE` 默认均为 0。调用方自行协调并行度。启用限制后，无法排队的请求返回 `409 busy`。在[控制台](/guide/operations)设置身份预算和卷低水位，新身份分配可在空间不足时暂停。
 
 ## 反向代理
 
-- 为 `/v1/terminal` 允许 WebSocket 升级。转发 `/v1/exec/stream` 时关闭响应缓冲。
+- 为 `/v1/terminal` 允许 WebSocket 升级。关闭 `/v1/exec/stream`、管理事件流和 tar 下载的响应缓冲。允许上传流通过。
+- 业务网关从已认证会话生成身份头，剥离客户端自行提供的身份和认证头。管理端单独限制访问。容器内 TLS 可使用 `RUNBOX_TLS_CERT` 和 `RUNBOX_TLS_KEY`。
+- 在宿主机或网络层限制出站流量，并在卷上设置磁盘硬上限。支持委派的节点还可在身份资源组上配置内存、CPU、进程数和 IP 网络规则。
 
-- 身份头必须由网关注入：剥掉客户端自带的 `X-Runbox-Identity`、`X-Runbox-Namespace`、`X-Runbox-Principal`，再按会话写入唯一一种写法。
-- 否则任何持有 bearer token 的调用方都能声明任意身份。
-- 上传下载是流式的，代理的超时要按大文件留足；`/v1/archive` 是流式 tar，不要开响应缓冲。
-- 容器内也能直接开 TLS：`RUNBOX_TLS_CERT` / `RUNBOX_TLS_KEY`。
+## 版本升级
 
-## egress 与磁盘配额
-
-这两件事不属于 runner，属于拥有主机的那一层：
-
-**egress**：单机上在网络层收敛——从容器所在网桥丢弃出站流量，只放行工具链需要的包镜像；或者强制走代理（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）。Kubernetes 上用 `NetworkPolicy`。按身份做 egress 规则做不到：所有身份共用一个 network namespace，容器是 egress 控制的单位。
-
-**磁盘**：把专用卷挂在 `RUNBOX_ROOT`，按 `RUNBOX_QUOTA_BYTES × 活跃身份数` 规划容量。`RUNBOX_QUOTA_BYTES` 是执行前的软校验，超了返回 `409 quota_exceeded`，它不会打断正在运行的命令。要硬限额，在主机文件系统上开项目配额（例如 XFS 的 `prjquota`），给每个身份的子目录分配一个 project。
-
-监控上至少盯住：磁盘使用、内存压力、容器重启次数，以及 `409 busy` 的速率。
-
-## 多副本
-
-工作区是本地的。一个负载均衡后面挂多个 runner 时，只有三种选择：
-
-1. 按规范化身份 key 做粘性路由，固定落到同一卷；
-2. 每个副本一个卷，按身份亲和；
-3. 接受一个身份可能落到空工作区。
-
-不要把同一个 `/workspace` 读写挂给两个 runner：UID 映射、清理任务和 SQLite 写都假设只有一个写者。
-
-## 观测与升级
-
-```bash
-curl -fsS http://localhost:8099/ready      # 就绪
-curl -fsS http://localhost:8099/metrics \
-  -H "Authorization: Bearer $RUNBOX_API_KEY"
-```
-
-- `GET /health` 返回版本与运行时长；`/metrics` 是 Prometheus 文本格式。
-- `RUNBOX_LOG_FORMAT=json` 时每条请求日志带 `request_id`、方法、路径、状态、字节数和耗时。
-- 升级就是换镜像重建容器：停服务时最多等在途请求完成，数据卷中的工作区与 UID 映射会保留。内存中的后台任务和日志会随进程结束而清除。
-
-更细的运维清单见仓库里的 `docs/production.md` 与 `docs/deployment.md`。
+v0.4 需要新的数据卷与数据库。先备份旧实例，再通过文件接口按新身份导入所需数据。扩展到多个 Worker 时参阅[集群部署](/guide/cluster)。

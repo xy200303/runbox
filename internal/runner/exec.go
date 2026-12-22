@@ -9,27 +9,22 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/executor"
-	"github.com/xy200303/runbox/internal/workspace"
+	"github.com/xy200303/runbox/internal/fileops"
+	"github.com/xy200303/runbox/internal/resource"
 	"github.com/xy200303/runbox/sdk/go"
 )
 
 type execution struct {
+	budget  resource.Budget
+	upload  int64
 	key     string
 	spec    executor.Spec
-	outputs workspace.OutputSnapshot
+	wait    time.Duration
 	release func()
 }
 
-type executionMode int
-
-const (
-	foreground executionMode = iota
-	background
-)
-
-// reserve acquires one global execution slot and prepares the workspace.
-// Background commands and terminals pin the UID but let the caller keep working.
-func (r *Runner) reserve(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, mode executionMode) (*execution, error) {
+// reserve uses the same resource gateway as file operations.
+func (r *Runner) reserve(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*execution, error) {
 	caller, err := resolve(ctx, id)
 	if err != nil {
 		return nil, err
@@ -45,39 +40,9 @@ func (r *Runner) reserve(ctx context.Context, id sandbox.Identity, command strin
 		return nil, sandbox.BadRequest(fmt.Sprintf("command exceeds the %d byte limit", r.opts.MaxCommandBytes))
 	}
 
-	lock := r.lockFor(caller.Key())
-	lock.Lock()
-
-	keep := false
-	detached := mode == background
-	defer func() {
-		if !keep || detached {
-			lock.Unlock()
-		}
-	}()
-	if ctx.Err() != nil {
-		return nil, sandbox.NewError(408, "canceled", "request canceled")
-	}
-	select {
-	case r.sem <- struct{}{}:
-		defer func() {
-			if !keep {
-				<-r.sem
-			}
-		}()
-	default:
-		return nil, sandbox.Conflict("busy", "runner is at capacity, try again shortly")
-	}
-	dir, uid, err := r.prepare(caller)
+	use, err := r.acquire(ctx, caller, true)
 	if err != nil {
 		return nil, err
-	}
-	outputs, err := workspace.Scan(dir, r.opts.QuotaBytes)
-	if err != nil {
-		return nil, err
-	}
-	if err := workspace.RepairOwnership(dir, uid); err != nil {
-		return nil, sandbox.Internal("prepare workspace ownership: " + err.Error())
 	}
 	if timeout <= 0 {
 		timeout = r.opts.DefaultTimeout
@@ -86,22 +51,14 @@ func (r *Runner) reserve(ctx context.Context, id sandbox.Identity, command strin
 		timeout = r.opts.MaxTimeout
 	}
 
-	key := caller.Key()
-	if detached && !r.work.pin(key) {
-		return nil, sandbox.Conflict("busy", "runner is shutting down")
+	if limit := use.budget.TimeoutSeconds; limit > 0 {
+		timeout = min(timeout, time.Duration(limit)*time.Second)
 	}
-	keep = true
-	return &execution{key: key, outputs: outputs, spec: executor.Spec{
-		UID: uid, Dir: dir, Command: command, Timeout: timeout, MaxStdout: r.opts.MaxStdoutBytes,
+	return &execution{budget: use.budget, upload: use.budget.Upload(r.opts.MaxUploadBytes), key: caller.Key(), wait: use.wait, spec: executor.Spec{
+		Group: use.group,
+		UID:   use.uid, Dir: use.dir, Command: command, Timeout: timeout, MaxStdout: use.budget.Stdout(r.opts.MaxStdoutBytes),
 		PipIndex: r.opts.PipIndex, NpmRegistry: r.opts.NpmRegistry,
-	}, release: func() {
-		<-r.sem
-		if detached {
-			r.work.unpin(key)
-		} else {
-			lock.Unlock()
-		}
-	}}, nil
+	}, release: use.release}, nil
 }
 
 func commandTimeout(seconds int) (time.Duration, error) {
@@ -113,32 +70,49 @@ func commandTimeout(seconds int) (time.Duration, error) {
 
 // Exec runs a command synchronously. Request cancellation stops its process group.
 func (r *Runner) Exec(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*sandbox.Result, error) {
-	return r.Stream(ctx, id, command, timeout, nil, nil)
+	return r.execute(ctx, id, command, timeout, false, nil, nil)
 }
 
-func (r *Runner) Stream(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, stdout, stderr io.Writer) (*sandbox.Result, error) {
-	run, err := r.reserve(ctx, id, command, timeout, foreground)
+// RunCommand shares admission, cancellation and timeouts for HTTP, streams and MCP.
+func (r *Runner) RunCommand(ctx context.Context, id sandbox.Identity, req sandbox.Command, stdout, stderr io.Writer) (*sandbox.Result, error) {
+	timeout, err := commandTimeout(req.TimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	return r.execute(ctx, id, req.Command, timeout, req.SkipOutputs, stdout, stderr)
+}
+
+func (r *Runner) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, stdout, stderr io.Writer) (*sandbox.Result, error) {
+	run, err := r.reserve(ctx, id, command, timeout)
 	if err != nil {
 		return nil, err
 	}
 	defer run.release()
+	var snapshot *fileops.Handle
+	if !skipOutputs {
+		snapshot, err = r.files.Start(ctx, run.spec.Dir, run.spec.UID, fileops.Request{Group: run.spec.Group, Op: fileops.Outputs, Limit: r.opts.MaxOutputBytes, MaxFiles: r.opts.MaxOutputFiles}, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer snapshot.Close()
+	}
 	run.spec.Stdout, run.spec.Stderr = stdout, stderr
 	outcome, err := executor.Run(ctx, run.spec)
 	if err != nil {
 		return nil, executionError(err)
 	}
-	output := outcome.Stdout
-	if outcome.Stderr != "" {
-		if output != "" {
-			output += "\n"
+	files := []sandbox.Output{}
+	if snapshot != nil {
+		files, err = snapshot.Collect()
+		if err != nil {
+			return nil, err
 		}
-		output += outcome.Stderr
 	}
 	return &sandbox.Result{
 		ExitCode:   outcome.ExitCode,
-		Stdout:     sandbox.TruncateTail(output, r.opts.MaxStdoutBytes),
-		Files:      run.outputs.Collect(r.opts.MaxOutputFiles, r.opts.MaxOutputBytes),
-		DurationMS: outcome.Duration.Milliseconds(),
+		Stdout:     outcome.Combined,
+		Files:      files,
+		DurationMS: outcome.Duration.Milliseconds(), QueueMS: run.wait.Milliseconds(),
 	}, nil
 }
 

@@ -2,7 +2,9 @@ name: ci
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -79,32 +81,87 @@ jobs:
           name: runbox-website
           path: website/dist/public
 
+  kernel:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: prepare a disposable Linux guest
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio clang libbpf-dev linux-libc-dev
+          cd "$RUNNER_TEMP"
+          image=$(LC_ALL=C apt-cache depends linux-image-virtual | awk '/Depends: linux-image-[0-9].*-generic$/ {print $2; exit}')
+          test -n "$image"
+          apt-get download "$image"
+          dpkg-deb -x "$image"_*.deb guest-kernel
+          echo "KERNEL_IMAGE=$RUNNER_TEMP/guest-kernel/boot/vmlinuz-${image#linux-image-}" >> "$GITHUB_ENV"
+      - name: verify cgroup v2 and BPF enforcement inside QEMU
+        run: |
+          export BPF_OBJECT="$RUNNER_TEMP/policy.bpf.o"
+          /usr/bin/clang -O2 -g -target bpfel -I/usr/include/$(uname -m)-linux-gnu \
+            -c deploy/network/policy.bpf.c -o "$BPF_OBJECT"
+          sh tests/kernel/run.sh
+
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v4
-      - name: check toolbox and full build definitions
-        run: |
-          docker build --check -f deploy/Dockerfile.toolbox .
-          docker build --check -f deploy/Dockerfile.full .
-      - name: build minimal image
-        run: docker build -f deploy/Dockerfile.minimal -t runbox:ci .
-      - name: test Linux runner in the image
-        run: make test-integration
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+      - name: check matching service, SDK, console and website versions
+        run: |
+          version=$(python validation/verify_release.py)
+          echo "RUNBOX_CI_VERSION=$version" >> "$GITHUB_ENV"
+      - name: check all image definitions
+        run: |
+          docker build --check -f deploy/Dockerfile.minimal .
+          docker build --check -f deploy/Dockerfile.toolbox .
+          docker build --check -f deploy/Dockerfile.full .
+      - name: build minimal image
+        run: |
+          docker build -f deploy/Dockerfile.minimal --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci .
+          test "$(docker run --rm --network none runbox:ci -version)" = "$RUNBOX_CI_VERSION"
+      - name: test Linux runner in the image
+        run: make test-integration TEST_VARIANT=minimal
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - name: exercise real Python and Node clients against the container
+          node-version: "24"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: verify storage, transfers and scoped management
+        run: |
+          docker pull postgres:17-alpine
+          docker pull redis:7-alpine
+          make test-storage
+      - name: exercise Go, Python and Node execution and management clients against the container
         run: |
           python -m pip install './sdk/python[mcp]'
           npm --prefix sdk/node ci
           make test-sdk-integration
-      - name: build and test the complete agent image
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+      - name: verify two-worker HTTPS routing, SDKs, policy changes and recovery
+        run: RUNBOX_CHECK_IMAGE_HEALTH=1 make test-cluster
+      - name: verify layered policies in standalone and cluster modes
+        run: make test-policy
+      - name: exercise the embedded management console in Chrome
         run: |
-          docker build -f deploy/Dockerfile.full -t runbox:ci-full .
-          make test-integration TEST_IMAGE=runbox:ci-full
+          npm --prefix console ci
+          make test-console
+      - name: build and verify the developer toolchain
+        run: |
+          docker build -f deploy/Dockerfile.toolbox --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci-toolbox .
+          test "$(docker run --rm --network none runbox:ci-toolbox -version)" = "$RUNBOX_CI_VERSION"
+          make test-integration TEST_IMAGE=runbox:ci-toolbox TEST_VARIANT=toolbox
+      - name: build and test the complete agent image
+        if: github.event_name == 'push'
+        run: |
+          docker build -f deploy/Dockerfile.full --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci-full .
+          test "$(docker run --rm --network none runbox:ci-full -version)" = "$RUNBOX_CI_VERSION"
+          make test-integration TEST_IMAGE=runbox:ci-full TEST_VARIANT=full

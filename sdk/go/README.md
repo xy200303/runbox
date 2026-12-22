@@ -12,6 +12,13 @@ The import path is `.../sdk/go`, the package name is `sandbox`.
 
 ## Quick start
 
+Use this SDK with the v0.4.0 server and a fresh data volume.
+
+For a cluster, set `Cluster: true` and pass the HTTPS Controller origin as the base URL.
+The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
+Use `Resolve(ctx)` on the backend to get the Worker endpoint. Keep the returned access token private.
+Only bodyless reads can be retried after a route refresh. Coordinate parallel writes in the caller.
+
 ```go
 package main
 
@@ -26,7 +33,7 @@ import (
 func main() {
 	client, err := sandbox.NewClient(sandbox.ClientOptions{
 		BaseURL:  "http://localhost:8099",
-		APIKey:   os.Getenv("RUNBOX_API_KEY"),
+		Token:    os.Getenv("RUNBOX_TOKEN"),
 		Identity: sandbox.ScopedIdentity("team-a", "user-42"),
 	})
 	if err != nil {
@@ -48,20 +55,20 @@ client for an in-process executor without changing its call sites.
 
 ## Identity
 
-Exactly one identity form per request:
+A workspace request includes an identity and an optional namespace.
 
 | Form | Constructor | Headers sent |
 | --- | --- | --- |
-| Opaque token | `sandbox.TokenIdentity("user-42")` | `X-Runbox-Identity` |
-| Tenant + user | `sandbox.ScopedIdentity("team-a", "user-42")` | `X-Runbox-Namespace` + `X-Runbox-Principal` |
+| Single identity | `sandbox.NewIdentity("user-42")` | `X-Runbox-Identity` |
+| Tenant + user | `sandbox.ScopedIdentity("team-a", "user-42")` | `X-Runbox-Namespace` + `X-Runbox-Identity` |
 
 Bind one identity at construction and override it per call:
 
 ```go
-client, _ := sandbox.NewClient(sandbox.ClientOptions{BaseURL: url, APIKey: key})
+client, _ := sandbox.NewClient(sandbox.ClientOptions{BaseURL: url, Token: token})
 
 // per-call identity, same client, safe for concurrent use
-result, err := client.Exec(ctx, sandbox.TokenIdentity("alice"), "ls -la", 30*time.Second)
+result, err := client.Exec(ctx, sandbox.NewIdentity("alice"), "ls -la", 30*time.Second)
 ```
 
 ## Run a command
@@ -73,19 +80,18 @@ result, err := client.Run(ctx, sandbox.ExecRequest{
 	Command: "python3 analyze.py files/input.csv",
 	Timeout: 60 * time.Second,
 	Files: []sandbox.FileUpload{
-		{Name: "input.csv", Reader: f},        // streamed from any io.Reader
+		{Path: "files/input.csv", Reader: f},        // streamed from any io.Reader
 	},
 })
 ```
 
-The runner writes attachments to `files/<name>` inside the caller's workspace,
-so the command refers to them by that relative path. `Result` carries
+The caller sets each attachment's relative path in `FileUpload.Path`. `Result` carries
 `ExitCode`, `Stdout`, `Files` and `DurationMS`; the raw response is in
 `docs/api.md` if you need the untruncated stream.
 
 ## Agent operations
 
-Use a client bound to one identity. These methods require Runbox 0.3.0 or later. The example fits inside the quick start's `main` function.
+Use a client bound to one identity with a matching runner release. The example fits inside the quick start's `main` function.
 
 ```go
 ctx := context.Background()
@@ -223,8 +229,57 @@ if errors.As(err, &apiErr) {
 }
 ```
 
+## Stop a job across Workers
+
+Use the Controller's management origin and a separate token with `monitor.read`
+and `tasks.stop` for the target namespace. The example assumes `jobID` is
+the job ID returned by the execution client for a job you intend to stop.
+The management reference also includes the Worker and identity hash. Pass the
+reference from the task list unchanged. On a standalone server the task ID
+already matches the execution job ID.
+
+```go
+func stopClusterJob(ctx context.Context, jobID string) error {
+    admin, err := sandbox.NewAdminClient(sandbox.AdminClientOptions{
+        BaseURL: os.Getenv("RUNBOX_ADMIN_URL"),
+        Token:   os.Getenv("RUNBOX_ADMIN_TOKEN"),
+    })
+    if err != nil { return err }
+    ns := "acme"
+    tasks, err := admin.ListTasks(ctx, &ns)
+    if err != nil { return err }
+    for _, task := range tasks {
+        if task.JobID == jobID && task.Status == "running" {
+            _, err = admin.StopTask(ctx, task.ID)
+            return err
+        }
+    }
+    return nil
+}
+```
+
+When a Worker does not report, the task and namespace list methods signal
+`partial_result`. The overview and paginated identity responses include a
+partial flag. After an interrupted stop request, check the job status before
+deciding whether to retry. Fetch job output directly from the execution client.
+
 ## Links
 
 - API reference: [docs/api.md](../../docs/api.md)
 - Deployment and hardening: [docs/deployment.md](../../docs/deployment.md)
 - Changelog: [CHANGELOG.md](../../CHANGELOG.md)
+
+### Resource policies
+
+Use the management client with `policies.write` to set a per-identity upload limit
+for the `acme` namespace. In a cluster, the response describes the saved policy.
+Check the affected Workers for pending and failed policies before relying on it.
+
+```go
+target := sandbox.PolicyTarget{Namespace: "acme"}
+limit := int64(4 << 20)
+view, err := admin.UpdatePolicy(ctx, target, sandbox.PolicyPatch{"max_upload_bytes": &limit})
+if err != nil { return err }
+fmt.Println(view.Effective["max_upload_bytes"], view.Sources["max_upload_bytes"])
+// To restore inheritance, pass sandbox.PolicyPatch{"max_upload_bytes": nil}.
+```

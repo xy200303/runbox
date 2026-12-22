@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/xy200303/runbox/internal/resource"
 )
 
 // RunTerminal creates a fresh session with a controlling tty. Retain the
@@ -17,7 +19,12 @@ import (
 func RunTerminal(ctx context.Context, spec Spec, cols, rows uint16, input <-chan TerminalInput, ready func() error, output io.Writer) (int, error) {
 	cmd := commandFor(spec.UID, spec.UID > 0, spec.Dir, spec.Command, append(spec.mirrorEnv(), "TERM=xterm-256color"))
 	cmd.SysProcAttr.Setpgid = false
+	releaseGroup, err := resource.BindGroup(cmd, spec.Group)
+	if err != nil {
+		return 0, err
+	}
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	releaseGroup()
 	if err != nil {
 		return 0, err
 	}

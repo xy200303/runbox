@@ -45,11 +45,20 @@ func (s *Store) Create(identity Identity) error {
 	return s.db.Create(&identity).Error
 }
 
-// Touch updates last_seen_at for one identity.
-func (s *Store) Touch(key string) error {
-	return s.db.Model(&Identity{}).
-		Where("key = ?", key).
-		Update("last_seen_at", time.Now().UTC()).Error
+// TouchBatch ignores stale flushes, including updates for a deleted and
+// recreated identity whose last_seen_at already reflects the new assignment.
+func (s *Store) TouchBatch(changed map[string]time.Time) error {
+	if len(changed) == 0 {
+		return nil
+	}
+	return s.db.Transaction(func(tx *gorm.DB) error {
+		for key, when := range changed {
+			if err := tx.Model(&Identity{}).Where("key = ? AND last_seen_at < ?", key, when).Update("last_seen_at", when).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // ErrNotFound is returned by Get for an unknown identity.

@@ -7,17 +7,13 @@ how, and where the boundary ends.
 
 **Untrusted:** the command string and every file the agent uploads or creates.
 It may try to read other users' files, escape the workspace, exhaust resources,
-steal the API key or attack the host.
+steal a token or attack the host.
 
 **Trusted:** the runner binary, its configuration, the image and the host.
 
-**Semi-trusted:** the caller holding the API key. The key is a single
-deployment-wide secret, not a per-tenant credential. Anyone with it can use any
-identity and consume the runner's capacity. Put Runbox behind
-an authenticating gateway if callers are not all trusted.
+**Application boundary**. A business token grants operations within its scope. The upstream application authenticates end users and supplies `X-Runbox-Identity` and optionally `X-Runbox-Namespace`. Anyone with the token can act within that grant. Never forward identity headers from an untrusted client.
 
-**Assets:** other identities' workspaces, the API key, the host
-and other containers.
+**Credentials**. Keep business, administration, cluster join and node credentials separate. Controller-issued short-lived access tokens bind the Worker and workspace. After revocation, check Worker acknowledgements and outstanding expiry in the console. Keep the management listener and local recovery socket private.
 
 ## Trust boundaries
 
@@ -35,32 +31,29 @@ not replace the container runtime.
 |---|---|---|
 | Per-identity workspace | `<root>/workspaces/<key>` | Prevents one caller from listing another's files by default. |
 | Per-identity UID | Stable UID from `[UID_MIN, UID_MAX)`, `syscall.Credential` | A command cannot `chmod` or overwrite another identity's files even if it guesses paths. Supplementary groups are cleared. |
-| Persistent UID mapping | `state/runbox.db` (`identities.uid`) | A restart must not hand an identity a new UID while its files keep the old owner. |
-| Identity metadata | `state/runbox.db` (`identities`) | Stores mode and scoped namespace/principal for tenant operations; never stores tokens. |
-| Symlink-safe workspace dirs | `ensureSubdir` removes and recreates links or non-directories | The workspace is writable by its identity; `mkdir`/`chmod` as root would otherwise follow a planted `files/` link. |
+| Persistent UID mapping | GORM records and the bound volume | A worker must retain the correct ownership after restart. |
+| Identity addressing | Hash of namespace and identity | Token changes keep the same directory. Knowing a hash gives no grant. |
+| File operations | Linux helper under the workspace UID and GID | Upload, edit and download honor directory permissions and ACLs. |
 | Directory modes | workspace `0750`, home dirs `0700`, files `0640` | Other UIDs in the container cannot traverse. |
 | Root directories | `workspaces/` is `0711`, `state/` is `0700`, `runbox.db*` is `0600` | An identity can reach its own workspace by path but cannot list the other identities or read the identity table. |
 | UID recycling | `DELETE /v1/workspace` and retention expiry delete the identity row | The pool is not a lifetime quota on tenants. |
 | Reap before reuse | `killUIDProcesses` runs before a UID returns to the pool | A recycled UID cannot inherit daemons the previous identity left behind. |
 
-`workspaces/` must stay traversable for other UIDs (`--x`). With `0700` the
-sandbox UID cannot reach its own working directory and every `exec` fails with
-`500 start command: fork/exec /bin/sh: permission denied`; `0711` is the
-minimum that works. Do not "harden" it to `0700` on the host.
-| Minimal environment | `baseEnv` allowlist + explicit overrides | The runner's environment contains `RUNBOX_API_KEY`; commands must not inherit it. |
+| Minimal environment | Explicit child environment | The service's token and database settings stay out of sandbox commands. |
 | Process-group kill | `Setpgid` + `kill(-pid, SIGKILL)` | A timeout kills the shell and its children, not other identities' processes. |
 | Kill capability | `CAP_KILL` in the container | A root runner cannot signal a command running as UID 20000 without it. Without `CAP_KILL`, a timeout returns but leaves the command alive. |
 | Child reaping | tini as PID 1 | Killed command trees are reparented to PID 1; an app that does not reap accumulates zombies. |
 | Bounded output | Head+tail buffer per stream | A `yes` loop cannot exhaust RAM. |
 | Output caps | Count and total bytes | Bounds response size and disk reads. |
-| Path validation | `NormalizeRel`, `resolvedPath` and `os.Root` | Blocks `..`, absolute paths, drive letters and symlink escapes. |
-| Constant-time key check | `subtle.ConstantTimeCompare` | Avoids trivial timing oracles. |
-| Strict identity validation | Token: 1-256 visible ASCII; scoped parts: `[A-Za-z0-9._-]{1,128}` | Sanitizing would merge distinct identities. Supplying both modes is rejected. |
+| Path validation | Workspace-relative paths and descriptor-based traversal | Rejects absolute paths, parent traversal and link jumps. |
+| Identity validation | Case-sensitive identity and optional namespace | Rejects duplicates and malformed headers before selection. |
 | Upload size enforcement | Limit reader, not `Content-Length` | A lying header cannot fill the disk. |
 | Request body cap | `http.MaxBytesReader` | Bounds multipart parsing memory/disk. |
 | Graceful shutdown | `http.Server.Shutdown` | In-flight commands finish or are cut by timeout. |
 | Health without auth | `/health` and `/ready` only | Probes work; no data is exposed. `/ready` checks storage writability. |
 | Metrics authentication | `/metrics` requires `Authorization: Bearer` | Counters are operational data, not public. Labels are bounded. |
+
+Keep `workspaces/` traversable by the assigned UIDs. The parent directory uses `0711` to permit traversal while preventing directory listing.
 
 ## Container hardening
 
@@ -82,8 +75,7 @@ The provided compose file:
 - declares a health check and `restart: unless-stopped`.
 
 The container intentionally runs as root **inside its own namespace**. Without
-that it cannot assign UIDs. This is not host root; Docker's default namespace,
-capability and seccomp configuration still apply.
+that it cannot assign UIDs. Retain the runtime capability restrictions and seccomp profile.
 
 ## What Runbox does not protect against
 
@@ -108,48 +100,19 @@ provided).
 with mode `0600` are not readable by other UIDs, but filenames are visible.
 For strict separation, give each tenant its own container.
 
-### Resource fairness
+### Resource fairness and disk
 
-Timeouts are per command; memory, CPU and pids are per container. One identity
-can consume most of the container's memory or CPU and slow others. There are
-no per-identity cgroups. If fairness matters, cap concurrency at 1 or split
-tenants across containers.
+Default Compose limits the entire container. Optional per-identity CPU, memory and process controls require a delegated cgroup v2 subtree. The [policy guide](resource-policies-v0.4.0.zh-CN.md) explains capability checks. The gateway allows concurrent operations by default. Set admission limits only where the deployment needs them.
 
-### Disk quota is not a hard limit
-
-`RUNBOX_QUOTA_BYTES` is checked **before** a command starts. A single command
-can still write past it until the volume is full. Enforce a real volume quota
-(XFS project quota, Kubernetes `ephemeral-storage`, or a separate volume per
-tenant) when disk exhaustion is a concern.
+Monitor bytes and inodes. Low-space thresholds pause new allocations. Writes already in progress can still fill the volume. Apply hard limits at the storage layer.
 
 ### Network egress
 
-Commands can reach anything the container can reach. There is no built-in
-allowlist. Use a network policy, firewall or an egress proxy; for an air-gapped
-runner, remove the network entirely after pulling the image.
+Without an activated network policy, commands share the container's reachability. Restrict access to the control network at deployment. Per-identity filtering and bandwidth controls require the optional network program and a suitable Linux environment. See [deployment](deployment.md#egress-and-disk-limits).
 
-### Shared API key
+### Concurrent writes and processes
 
-One key authorizes every identity and has no rate limit. Anyone holding it can
-exhaust concurrency. Use a gateway with per-caller auth and quotas, or run one
-runner per trust domain.
-
-### Lingering processes and root-side races
-
-Managed jobs and PTYs retain their UID while allowing concurrent file
-operations. Protect the runner key on a trusted backend. All protocols
-share the same identity and trust model.
-
-A command can leave a background process running (`nohup … &`). It keeps
-running as the identity's UID after the call returns. Runbox serializes its own
-mutations per identity, but does not kill leftover processes at command end
-(only the timed-out process group is killed). A lingering process can race
-root-side file operations — for example, swapping `files/` for a symlink while
-the runner prepares the workspace. UID permissions still stop it from reading
-another identity's files, and path resolution re-checks symlinks, but a hostile
-lingering process is best handled by a stronger boundary (gVisor, one container
-per tenant) or by rebuilding the container between sessions. Do not treat the
-workspace as a trusted directory while a command may still be alive.
+Commands, sessions, jobs and file operations for the same workspace may overlap. Schedule conflicting writes in the calling application. An atomic file replacement cannot resolve competing writers. Background processes may continue modifying workspace contents after a request returns. Keep credentials outside the workspace and use separate isolation domains where required.
 
 ### No custom seccomp profile
 
@@ -158,16 +121,13 @@ possible but not supplied; gVisor is the recommended stronger boundary.
 
 ## Deployment checklist
 
-- [ ] Generate a long random `RUNBOX_API_KEY` (`openssl rand -hex 32`); never
-      commit it.
+- [ ] Inject distinct `RUNBOX_TOKEN` and admin credentials at deployment. Keep them out of image layers, logs and version control.
 - [ ] Bind the port to a private network or put TLS and authentication in front.
 - [ ] Keep `read_only`, `cap_drop`, `no-new-privileges`, and the tmpfs mount.
 - [ ] Set memory, CPU and pid limits appropriate to your workload.
 - [ ] Add a network policy or firewall for egress.
 - [ ] Enforce a real disk quota on the workspace volume.
-- [ ] Rebuild/recreate the container daily to discard runtime state
-      (`docker compose up -d --force-recreate`); the workspace volume survives.
-- [ ] Monitor `/health`, disk usage, `busy` and `quota_exceeded` rates.
+- [ ] Monitor readiness, free bytes, free inodes, memory pressure, task timeouts and gateway rejections.
 - [ ] Patch the host, Docker and the image regularly.
 - [ ] Do not bake application secrets into the image; commands can read any
       world-readable file in it.

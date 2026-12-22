@@ -18,7 +18,7 @@ npm run dev
 
 ## 更新测试报告
 
-首页与报告图表读取 [summary.json](../docs/benchmarks/data/summary.json)。复测后同步更新双语文字、表格及 [public/reports](public/reports/) 中的 PDF 与源码包。复现步骤见[测试报告说明](../docs/benchmarks/README.md)。
+首页与报告图表读取 [summary.json](../docs/benchmarks/data/v0.4.0/summary.json)。复测后同步更新双语文字、表格及 [public/reports](public/reports/) 中的 PDF 与源码包。复现步骤见[测试报告说明](../docs/benchmarks/README.md)。
 
 ## 构建与预览
 

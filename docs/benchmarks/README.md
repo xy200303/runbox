@@ -1,10 +1,62 @@
 # Runbox 性能与安全测试报告
 
+## v0.4.0 测量与复现
+
+2026-12-22 在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。本轮没有发布镜像摘要。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，复用历史报告的 `report-style.tex`。在本目录执行以下命令生成统计与报告。请准备含 ctex、TikZ、tcolorbox 的 XeLaTeX，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。
+
+```powershell
+python -X utf8 summarize_v040.py
+New-Item -ItemType Directory -Force -Path build | Out-Null
+xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v040.tex
+xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v040.tex
+python ../../tests/integration/verify_soak.py data/v0.4.0/soak.jsonl
+```
+
+复跑性能测量时，按[单机指南](../standalone-v0.4.0.zh-CN.md#复现实测)的 Linux 容器参数，使用 tini 启动 `python3 /v/workspace_scale.py`、`python3 /v/report_probe.py` 和 `python3 /v/gateway_parallel.py --clients 8 --compare-outputs`。各脚本标准输出是对应同名 JSON。每次使用新容器，保留 2 CPU、2 GiB、1 GiB tmpfs 和 600000 inode 设置。先另存历史数据。协议、策略、集群和浏览器验证见 `tests/integration`。短测仅用于验证本轮操作的完整性及资源回收。
+
+本轮单机集成在开发镜像上只读挂载服务和 BPF 对象，运行 16 项用例，包含完整工具清单和中文编译。三份 Dockerfile 已用 `docker build --check` 验证。正式镜像构建后，运行 `make test-integration TEST_IMAGE=runbox:ci-full TEST_VARIANT=full` 核对工具清单，并分别替换为相应的 `minimal` 与 `toolbox` 镜像和参数。详情见 [image-checks.txt](data/v0.4.0/image-checks.txt)。
+
+## 冷启动和路由缓存
+
+在仓库根目录安装本地 Python SDK，并按[集群联调指南](../cluster-v0.4.0.zh-CN.md)准备镜像。执行 `TEST_IMAGE=runbox:ci PYTHONPATH=sdk/python/src python tests/integration/route_latency.py`。脚本新建双 Worker 集群并在结束后移除测试资源。以开发镜像复测时可以传入 `RUNBOX_TEST_BINARY` 对应的 Linux 服务程序路径。程序会记录该文件的 SHA-256，使用镜像内程序时该值为空，归档前应核对实际构建产物。
+
+[本轮记录](data/v0.4.0/route_latency.json)包括一次冷启动和四组独立计时，每组 32 次。冷启动从创建集群测试资源开始，包含临时证书、数据库、Redis、Controller 和两台 Worker 的初始化。Python SDK 使用同一连接池，依次解析并访问 32 个新身份，再重复访问相同身份。命令计时从显式解析后开始，包含 Worker 响应。缓存命中耗时只计算 SDK 的本地查找。Controller 的解析计数两轮分别增加 32 和 0。每组 32 个样本的 P99 对应最大值。
+
+## 在独立 Linux 内核复核资源限制
+
+在完整仓库根目录运行下列命令。需要 Linux x86_64、Go 1.26、QEMU、静态 BusyBox、GNU cpio、Clang、libbpf 头文件及支持 cgroup v2 和 BPF 的可读内核镜像。可执行文件均在本地生成，源码压缩包只提供测试和测量材料。`KERNEL_IMAGE` 指向 Linux bzImage 文件，CI 在临时目录解包 Ubuntu 的内核软件包。
+
+```sh
+mkdir -p output/v040-linux
+clang -O2 -g -target bpfel -I/usr/include/$(uname -m)-linux-gnu \
+  -c deploy/network/policy.bpf.c -o output/v040-linux/policy.bpf.o
+BPF_OBJECT="$PWD/output/v040-linux/policy.bpf.o" \
+  KERNEL_IMAGE="$KERNEL_IMAGE" sh tests/kernel/run.sh
+```
+
+[内核记录](data/v0.4.0/kernel.txt)来自 QEMU 8.2.2、Linux 6.8.0-155、2 个虚拟 CPU 和 512 MiB 内存。来宾无外部网卡、宿主机目录和持久磁盘。测试把两个普通 UID 的进程放入独立资源组。先核对 CPU 节流和 PID 拒绝，再单测 16 MiB 硬上限下的 32 MiB 读取。首次试运行叠加了 CPU 与内存软限制，命令先到超时，未用该次退出推断 OOM。最终用例要求实际观测到 `memory.events` 的 OOM 终止，且对照身份命令继续成功。
+
+网络测试将 `192.0.2.1` 路由到来宾回环设备。每项仅发送 128 个 1200 字节的 UDP 载荷。eBPF 计数包含报文头。开放与允许列表放行该地址，禁网与仅公网拒绝该地址。单独对每个方向施加 512 B/s 与 64 KiB 突发额度，校验接收、丢弃及限速计数。每次测量的丢包和 CPU 节流时间会变化。脚本要求全部测试组通过且输出 `RUNBOX_KERNEL_OK`。
+
+## v0.4.0 开发版混合负载
+
+先按[集群联调指南](../cluster-v0.4.0.zh-CN.md)准备 Linux 测试镜像、PostgreSQL 17 与 Redis 7。测试使用独立容器、临时证书和临时卷。每个 Runbox 容器限制为 1 核、384 MiB 和 160 个进程。日志按容器轮转，产物写入仓库的 `output/v040-linux/soak-*.jsonl`。运行期间保持主机唤醒和 Docker 可用。
+
+```sh
+make test-soak TEST_IMAGE=runbox:dev-040
+```
+
+默认运行 45 秒，集群启动和退出检查单独计时。每 5 秒由两个命名空间下的四个身份并发向两个 Worker 发送请求。每轮上传 1、16 或 64 KiB，执行命令核对摘要并逐字节核对下载。按轮次交错创建和取消任务。测试期间重新解析访问凭据，核对归属未变。采样时用管理端检查任务与排队，分别记录进程常驻内存、文件描述符、容器内存峰值、子进程和僵尸进程。窗口时延包括本地 HTTPS 建连。该负载用来发现资源累积问题，吞吐能力需要独立测量。
+
+执行 `python tests/integration/verify_soak.py output/v040-linux/soak-时间戳.jsonl` 核对窗口连续性、请求总数和资源变化。该命令拒绝缺少完成记录、采样缺失或时长未达到请求值的记录。
+
+验收时核对镜像摘要、持续时间和最后一行的 `event=complete`。复查每个采样窗口的延迟与资源变化，比较停止请求 23 秒后的 `drained` 与 `baseline`。测试退出前清理本次创建的容器与卷。进程重启、内存耗尽导致进程被杀、僵尸进程、空闲后残留的用户进程、请求错误或超过 120 秒的轮次间隔都会导致失败。[本轮短测](data/v0.4.0/soak.jsonl)覆盖 9 轮、116 次数据请求。两台 Worker 的文件描述符均从 12 增至 18，空闲后恢复为 12。该结果仅描述短测期间的表现。
+
+## 编译 2026-12-21 的历史报告
+
 2026-12-21 的结果来自含未提交修改的工作区。PDF 使用 XeLaTeX 排版，章节结构和排版样式参照 TideGraph 技术报告。测量值来自 Runbox 自身的测试，未引入其他项目或历史版本的数据。
 
-## 只编译本次报告
-
-在仓库根目录或源码包解压后的根目录中执行以下命令。需要含 ctex、TikZ、tcolorbox 的 XeLaTeX 环境，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。图表已随源码提供。
+旧版资料留在仓库中。请在仓库根目录执行以下命令。需要含 ctex、TikZ、tcolorbox 的 XeLaTeX 环境，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。图表已随源码提供。
 
 ```powershell
 Set-Location docs/benchmarks

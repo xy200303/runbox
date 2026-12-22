@@ -4,7 +4,7 @@ title: Compile LaTeX to PDF
 description: Write a UTF-8 document, compile Chinese text and math with XeLaTeX and latexmk in Runbox, then download the PDF with the Python SDK.
 ---
 
-Start the full image (`xy200303/runbox:v0.3.0`) using the [quick start](/en/guide/quickstart). Run `python -m pip install runbox-sdk` on the calling machine. Run the script below in the same shell. It replaces `report.tex` and `out/report.pdf` in the workspace and `report.pdf` locally.
+Start the full image (`xy200303/runbox:v0.4.0`) using the [quick start](/en/guide/quickstart). Run `python -m pip install runbox-sdk` on the calling machine. Run the script below in the same shell. It replaces `report.tex` and `out/report.pdf` in the workspace and `report.pdf` locally.
 
 ## Build and download
 
@@ -14,8 +14,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("report.tex", r"""
 \documentclass[UTF8,fontset=fandol]{ctexart}

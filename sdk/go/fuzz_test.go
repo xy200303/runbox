@@ -22,7 +22,7 @@ func FuzzNormalizeRel(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if strings.HasPrefix(normalized, "/") {
+		if normalized != input || strings.HasPrefix(normalized, "/") {
 			t.Fatalf("absolute path escaped: %q", normalized)
 		}
 		for _, segment := range strings.Split(normalized, "/") {
@@ -33,28 +33,12 @@ func FuzzNormalizeRel(f *testing.F) {
 	})
 }
 
-func FuzzSanitizeFileName(f *testing.F) {
-	f.Add("report.xlsx")
-	f.Add("../../etc/passwd")
-	f.Add("   ")
-	f.Add(`a/b\c.txt`)
-	f.Fuzz(func(t *testing.T, input string) {
-		name := SanitizeFileName(input)
-		if name == "" {
-			t.Fatal("sanitized name is empty")
-		}
-		if strings.ContainsAny(name, `/\`) {
-			t.Fatalf("sanitized name still has a separator: %q", name)
-		}
-	})
-}
-
-func FuzzValidIdentity(f *testing.F) {
+func FuzzValidNamespace(f *testing.F) {
 	for _, seed := range []string{"ns", "user-1", "a/b", "", "..", strings.Repeat("a", 65)} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, input string) {
-		valid := ValidIdentity(input)
+		valid := ValidNamespace(input)
 		if valid {
 			if input == "" || input == "." || input == ".." {
 				t.Fatalf("accepted special identity %q", input)

@@ -1,0 +1,12 @@
+Debian clang version 14.0.6
+Target: x86_64-pc-linux-gnu
+Thread model: posix
+InstalledDir: /tmp/check-clang/usr/bin
+  Machine:                           Linux BPF
+  [ 3] cgroup_skb/i[...] PROGBITS         0000000000000000  00000040
+  [ 5] cgroup_skb/egress PROGBITS         0000000000000000  00000568
+  [20] .BTF              PROGBITS         0000000000000000  00002130
+  [21] .rel.BTF          REL              0000000000000000  00004f58
+  [22] .BTF.ext          PROGBITS         0000000000000000  00003294
+  [23] .rel.BTF.ext      REL              0000000000000000  00004fb8
+17507d2efd64fc31bd05918cfaf53a739f8e9be90d885e9ca10d8bf36a5bd250  policy.bpf.o

@@ -2,103 +2,74 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"io"
+	"mime"
 	"net/http"
-	"strings"
+	"net/url"
+	"path"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/xy200303/runbox/sdk/go"
 )
 
+func singlePath(c *gin.Context) {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil || len(values["path"]) != 1 {
+		c.AbortWithStatusJSON(400, sandbox.BadRequest("expected exactly one path"))
+		return
+	}
+	if _, err := sandbox.NormalizeRel(values.Get("path")); err != nil {
+		c.AbortWithStatusJSON(400, err)
+		return
+	}
+	c.Next()
+}
+
 func (s *Server) handleUpload(c *gin.Context) {
-	identity, err := s.identity(c)
+	id, err := s.identity(c)
 	if err != nil {
 		s.fail(c, err)
 		return
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxRequestBytes)
-	reader, err := c.Request.MultipartReader()
+	if typ, _, _ := mime.ParseMediaType(c.GetHeader("Content-Type")); typ != "application/octet-stream" {
+		s.fail(c, sandbox.UnsupportedMediaType("expected application/octet-stream"))
+		return
+	}
+	data := http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxRequestBytes)
+	file, created, err := s.writeUpload(c, id, c.Query("path"), data, c.Request.ContentLength)
 	if err != nil {
-		s.fail(c, bodyError(err, "invalid multipart body"))
+		s.fail(c, err)
 		return
 	}
-	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			s.fail(c, bodyError(err, "invalid multipart body"))
-			return
-		}
-		name := part.FormName()
-		filename := part.FileName()
-		if filename != "" && name == "files" {
-			part.Close()
-			s.fail(c, sandbox.BadRequest("use /v1/files/batch for multiple files"))
-			return
-		}
-		if filename == "" || name != "file" {
-			_, _ = io.Copy(io.Discard, part)
-			part.Close()
-			continue
-		}
-		file, saveErr := s.savePart(c, identity, part)
-		if saveErr != nil {
-			s.fail(c, saveErr)
-			return
-		}
-		writeJSON(c, http.StatusOK, file)
-		return
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
 	}
-	s.fail(c, sandbox.BadRequest("missing file field"))
+	writeJSON(c, status, file)
+}
+
+func (s *Server) writeUpload(c *gin.Context, id sandbox.Identity, rel string, body io.Reader, size int64) (sandbox.UploadedFile, bool, error) {
+	counting := &countingReader{reader: body}
+	created, err := s.runner.WritePath(c.Request.Context(), id, rel, counting, size)
+	s.metrics.uploadBytes.Add(counting.n)
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		err = sandbox.TooLarge("request body is too large")
+	}
+	return sandbox.UploadedFile{Path: rel, Name: path.Base(rel), Size: counting.n}, created, err
 }
 
 func (s *Server) handleUploadBatch(c *gin.Context) {
-	identity, err := s.identity(c)
+	id, err := s.identity(c)
 	if err != nil {
 		s.fail(c, err)
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxRequestBytes)
-	reader, err := c.Request.MultipartReader()
+	files, _, err := s.receiveMultipart(c, id, false)
 	if err != nil {
-		s.fail(c, bodyError(err, "invalid multipart body"))
-		return
-	}
-	files := make([]sandbox.UploadedFile, 0)
-	for {
-		part, err := reader.NextPart()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			s.fail(c, bodyError(err, "invalid multipart body"))
-			return
-		}
-		name := part.FormName()
-		filename := part.FileName()
-		if filename == "" || name != "files" {
-			_, _ = io.Copy(io.Discard, part)
-			part.Close()
-			continue
-		}
-		if len(files) >= s.cfg.MaxBatchFiles {
-			part.Close()
-			s.fail(c, sandbox.BadRequest(fmt.Sprintf("batch exceeds %d files", s.cfg.MaxBatchFiles)))
-			return
-		}
-		file, saveErr := s.savePart(c, identity, part)
-		if saveErr != nil {
-			s.fail(c, saveErr)
-			return
-		}
-		files = append(files, file)
-	}
-	if len(files) == 0 {
-		s.fail(c, sandbox.BadRequest("missing files field"))
+		s.fail(c, err)
 		return
 	}
 	writeJSON(c, http.StatusOK, map[string]any{"files": files})
@@ -111,10 +82,6 @@ func (s *Server) handlePath(c *gin.Context) {
 		return
 	}
 	path := c.Query("path")
-	if strings.TrimSpace(path) == "" {
-		s.fail(c, sandbox.BadRequest("path query parameter is required"))
-		return
-	}
 	reader, name, err := s.runner.OpenPath(c.Request.Context(), identity, path)
 	if err != nil {
 		s.fail(c, err)
@@ -123,8 +90,6 @@ func (s *Server) handlePath(c *gin.Context) {
 	s.serveDownload(c, name, reader)
 }
 
-// handleDeletePath removes one workspace path. A workspace over its quota
-// cannot run a cleanup command, so this is the way back under the limit.
 func (s *Server) handleDeletePath(c *gin.Context) {
 	identity, err := s.identity(c)
 	if err != nil {
@@ -132,10 +97,6 @@ func (s *Server) handleDeletePath(c *gin.Context) {
 		return
 	}
 	path := c.Query("path")
-	if strings.TrimSpace(path) == "" {
-		s.fail(c, sandbox.BadRequest("path query parameter is required"))
-		return
-	}
 	if err := s.runner.Remove(c.Request.Context(), identity, path); err != nil {
 		s.fail(c, err)
 		return

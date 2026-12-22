@@ -1,0 +1,13 @@
+docker build --check -f deploy/Dockerfile.minimal .
+Check complete, no warnings found.
+docker build --check -f deploy/Dockerfile.toolbox .
+Check complete, no warnings found.
+docker build --check -f deploy/Dockerfile.full .
+Check complete, no warnings found.
+Both Compose configurations passed config --quiet with .env.example.
+Integration inventory used RUNBOX_TEST_VARIANT=full with read-only service and BPF object mounts over runbox:agent-dev. See ebpf.txt for the object digest. No production images were rebuilt.
+WSL retry with Buildx 0.30.1 resolved the same three image digests at mirror.gcr.io. The bounded build timed out before all layers downloaded.
+debian:bookworm-slim sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
+golang:1.26.10-alpine sha256:87c65a688975c0b1d4585d204874c45ca78354670e3a5f11368c5a492303d696
+node:24-alpine sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
+Local workflow verification: actionlint v1.7.9 passed. The version validator accepted v0.4.0 and rejected v0.4.1. Bash simulation produced v0.4.0, 0.4.0 and latest with the expected suffixes for all three variants. No release job was run.

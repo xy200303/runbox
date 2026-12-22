@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
-	"strings"
 )
 
 // UID isolation requires Linux. Other platforms run commands as the current
@@ -30,18 +29,14 @@ func baseEnv(_ string) []string {
 		}
 	}
 	// cmd.exe needs a handful of Windows variables; everything else in the
-	// runner process (including RUNBOX_API_KEY) stays out of the command.
-	allowed := map[string]bool{
-		"PATH": true, "SystemRoot": true, "SystemDrive": true, "ComSpec": true,
-		"PATHEXT": true, "WINDIR": true, "TEMP": true, "TMP": true,
-		"USERPROFILE": true, "LOCALAPPDATA": true, "APPDATA": true,
-		"NUMBER_OF_PROCESSORS": true, "OS": true, "PROCESSOR_ARCHITECTURE": true,
-	}
+	// runner process (including RUNBOX_TOKEN) stays out of the command.
+	allowed := []string{"PATH", "SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "NUMBER_OF_PROCESSORS", "OS", "PROCESSOR_ARCHITECTURE"}
 	env := make([]string, 0, len(allowed))
-	for _, entry := range os.Environ() {
-		key, _, ok := strings.Cut(entry, "=")
-		if ok && allowed[key] {
-			env = append(env, entry)
+	// Windows environment names are case insensitive. Normalize the keys so
+	// commandEnv can extend PATH even when the shell exports it as Path.
+	for _, key := range allowed {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
 		}
 	}
 	return env

@@ -43,14 +43,14 @@ func TestIdentityMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get scoped metadata: %v", err)
 	}
-	if record.Mode != "scoped" || record.Namespace != "tenant-a" || record.Principal != "alice" {
+	if record.Namespace == nil || *record.Namespace != "tenant-a" {
 		t.Fatalf("unexpected scoped metadata: %+v", record)
 	}
 	if record.UID < int64(executor.opts.UIDMin) || record.UID >= int64(executor.opts.UIDMax) {
 		t.Fatalf("uid %d outside pool", record.UID)
 	}
 
-	token := sandbox.TokenIdentity("01J-token-value")
+	token := sandbox.NewIdentity("01J-token-value")
 	tokenKey, err := token.CanonicalKey()
 	if err != nil {
 		t.Fatalf("token key: %v", err)
@@ -62,7 +62,7 @@ func TestIdentityMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get token metadata: %v", err)
 	}
-	if tokenRecord.Mode != "token" || tokenRecord.Namespace != "" || tokenRecord.Principal != "" {
+	if tokenRecord.Namespace != nil {
 		t.Fatalf("unexpected token metadata: %+v", tokenRecord)
 	}
 	if strings.Contains(fmt.Sprint(tokenRecord), "01J-token-value") {
@@ -71,7 +71,7 @@ func TestIdentityMetadata(t *testing.T) {
 }
 
 func TestUIDMappingPersistsAcrossRestart(t *testing.T) {
-	root := t.TempDir()
+	root := runnerTestRoot(t)
 	first := newTestRunnerAt(t, root, nil)
 	key := testKey(t, "alice")
 	uid, err := assignedUID(t, first, "alice")
@@ -116,7 +116,7 @@ func TestWorkspaceRootsAreNotListable(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("directory permissions are only enforced on Linux")
 	}
-	root := t.TempDir()
+	root := runnerTestRoot(t)
 	newTestRunnerAt(t, root, nil)
 
 	cases := []struct {
@@ -136,5 +136,24 @@ func TestWorkspaceRootsAreNotListable(t *testing.T) {
 		if got := info.Mode().Perm(); got != testCase.mode {
 			t.Fatalf("%s mode = %o, want %o", testCase.path, got, testCase.mode)
 		}
+	}
+}
+
+func TestUnmappedWorkspaceBlocksStartup(t *testing.T) {
+	root := runnerTestRoot(t)
+	first := newTestRunnerAt(t, root, nil)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	stray := filepath.Join(root, "workspaces", testKey(t, "unmapped"))
+	if err := os.Mkdir(stray, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := New(first.opts, nil); err == nil {
+		r.Close()
+		t.Fatal("unmapped workspace accepted")
+	}
+	if _, err := os.Stat(stray); err != nil {
+		t.Fatal("unexpected cleanup")
 	}
 }

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,14 +13,14 @@ func env(values map[string]string) func(string) string {
 }
 
 func TestDefaults(t *testing.T) {
-	cfg, err := FromEnv(env(map[string]string{"RUNBOX_API_KEY": "secret"}))
+	cfg, err := FromEnv(env(map[string]string{"RUNBOX_TOKEN": "secret"}))
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
 	if cfg.Addr != ":8099" || cfg.Root != ".runbox" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.MaxConcurrency != 2 || cfg.MaxUploadBytes != 20<<20 || cfg.QuotaBytes != 1<<30 {
+	if cfg.MaxConcurrency != 0 || cfg.MaxUploadBytes != 20<<20 {
 		t.Fatalf("unexpected limits: %+v", cfg)
 	}
 	if cfg.MaxCommandBytes != 64<<10 || cfg.MaxAttachments != 64 {
@@ -32,9 +34,9 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-func TestAPIKeyRequired(t *testing.T) {
-	if _, err := FromEnv(env(nil)); err == nil || !strings.Contains(err.Error(), "RUNBOX_API_KEY") {
-		t.Fatalf("expected API key error, got %v", err)
+func TestTokenRequired(t *testing.T) {
+	if _, err := FromEnv(env(nil)); err == nil || !strings.Contains(err.Error(), "RUNBOX_TOKEN") {
+		t.Fatalf("expected token error, got %v", err)
 	}
 	cfg, err := FromEnv(env(map[string]string{"RUNBOX_ALLOW_ANONYMOUS": "1"}))
 	if err != nil {
@@ -47,7 +49,7 @@ func TestAPIKeyRequired(t *testing.T) {
 
 func TestForeignEnvIsIgnored(t *testing.T) {
 	cfg, err := FromEnv(env(map[string]string{
-		"RUNBOX_API_KEY":         "real-key",
+		"RUNBOX_TOKEN":           "real-key",
 		"RUNBOX_MAX_CONCURRENCY": "4",
 		"SANDBOX_RUNNER_ADDR":    ":9999",
 		"SANDBOX_RUNNER_KEY":     "foreign-key",
@@ -56,21 +58,20 @@ func TestForeignEnvIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if cfg.Addr != ":8099" || cfg.Root != ".runbox" || cfg.APIKey != "real-key" || cfg.MaxConcurrency != 4 {
+	if cfg.Addr != ":8099" || cfg.Root != ".runbox" || cfg.Token != "real-key" || cfg.MaxConcurrency != 4 {
 		t.Fatalf("foreign environment was not ignored: %+v", cfg)
 	}
 	if _, err := FromEnv(env(map[string]string{"SANDBOX_RUNNER_KEY": "foreign-key"})); err == nil {
-		t.Fatal("a foreign API key must not satisfy RUNBOX_API_KEY")
+		t.Fatal("a foreign token must not satisfy RUNBOX_TOKEN")
 	}
 }
 
 func TestOverrides(t *testing.T) {
 	cfg, err := FromEnv(env(map[string]string{
-		"RUNBOX_API_KEY":            "k",
+		"RUNBOX_TOKEN":              "k",
 		"RUNBOX_MAX_UPLOAD_BYTES":   "1MiB",
 		"RUNBOX_MAX_COMMAND_BYTES":  "1KiB",
 		"RUNBOX_MAX_ATTACHMENTS":    "8",
-		"RUNBOX_QUOTA_BYTES":        "2GiB",
 		"RUNBOX_RETENTION":          "3d",
 		"RUNBOX_MAX_TIMEOUT":        "10m",
 		"RUNBOX_DEFAULT_TIMEOUT":    "30s",
@@ -84,7 +85,7 @@ func TestOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load overrides: %v", err)
 	}
-	if cfg.MaxUploadBytes != 1<<20 || cfg.QuotaBytes != 2<<30 {
+	if cfg.MaxUploadBytes != 1<<20 {
 		t.Fatalf("unexpected sizes: %+v", cfg)
 	}
 	if cfg.MaxCommandBytes != 1<<10 || cfg.MaxAttachments != 8 {
@@ -107,31 +108,31 @@ func TestOverrides(t *testing.T) {
 func TestInvalidCombinations(t *testing.T) {
 	cases := map[string]map[string]string{
 		"small timeout": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_DEFAULT_TIMEOUT": "10m", "RUNBOX_MAX_TIMEOUT": "1m",
+			"RUNBOX_TOKEN": "k", "RUNBOX_DEFAULT_TIMEOUT": "10m", "RUNBOX_MAX_TIMEOUT": "1m",
 		},
 		"bad pip mirror": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_PIP_INDEX": "pypi.example",
+			"RUNBOX_TOKEN": "k", "RUNBOX_PIP_INDEX": "pypi.example",
 		},
 		"bad uid range": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_UID_MIN": "200", "RUNBOX_UID_MAX": "100",
+			"RUNBOX_TOKEN": "k", "RUNBOX_UID_MIN": "200", "RUNBOX_UID_MAX": "100",
 		},
 		"uid zero": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_UID_MIN": "0", "RUNBOX_UID_MAX": "100",
+			"RUNBOX_TOKEN": "k", "RUNBOX_UID_MIN": "0", "RUNBOX_UID_MAX": "100",
 		},
 		"tls pair": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_TLS_CERT": "/tmp/cert",
+			"RUNBOX_TOKEN": "k", "RUNBOX_TLS_CERT": "/tmp/cert",
 		},
 		"log format": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_LOG_FORMAT": "xml",
+			"RUNBOX_TOKEN": "k", "RUNBOX_LOG_FORMAT": "xml",
 		},
 		"request smaller than upload": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_MAX_UPLOAD_BYTES": "20MB", "RUNBOX_MAX_REQUEST_BYTES": "1MB",
+			"RUNBOX_TOKEN": "k", "RUNBOX_MAX_UPLOAD_BYTES": "20MB", "RUNBOX_MAX_REQUEST_BYTES": "1MB",
 		},
 		"allow missing caps": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_ALLOW_MISSING_CAPS": "maybe",
+			"RUNBOX_TOKEN": "k", "RUNBOX_ALLOW_MISSING_CAPS": "maybe",
 		},
 		"zero inputs": {
-			"RUNBOX_API_KEY": "k", "RUNBOX_MAX_ATTACHMENTS": "0",
+			"RUNBOX_TOKEN": "k", "RUNBOX_MAX_ATTACHMENTS": "0",
 		},
 	}
 	for name, values := range cases {
@@ -180,5 +181,75 @@ func TestParseDuration(t *testing.T) {
 	}
 	if _, err := ParseDuration("soon"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestTokenSources(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(p, []byte("test-secret\r\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := FromEnv(env(map[string]string{"RUNBOX_TOKEN_FILE": p}))
+	if err != nil || cfg.Token != "test-secret" {
+		t.Fatalf("token file: %v", err)
+	}
+	for _, values := range []map[string]string{
+		{"RUNBOX_API_KEY": "legacy"},
+		{"RUNBOX_TOKEN": "abc def"},
+		{"RUNBOX_TOKEN": "abc", "RUNBOX_TOKEN_FILE": p},
+		{"RUNBOX_TOKEN_FILE": p + ".missing"},
+	} {
+		if _, err := FromEnv(env(values)); err == nil {
+			t.Fatal("invalid token configuration accepted")
+		}
+	}
+}
+
+func TestManagementBootstrap(t *testing.T) {
+	input := map[string]string{"RUNBOX_TOKEN": "test", "RUNBOX_ADMIN_ENABLED": "1", "RUNBOX_CONSOLE_ENABLED": "false"}
+	cfg, err := FromEnv(env(input))
+	if err != nil || !cfg.AdminEnabled || cfg.ConsoleEnabled || cfg.AdminAddr != "127.0.0.1:8100" {
+		t.Fatalf("unexpected admin settings: %v", err)
+	}
+	input["RUNBOX_ADMIN_TOKEN"] = "test"
+	if _, err := FromEnv(env(input)); err == nil {
+		t.Fatal("accepted shared business and admin credentials")
+	}
+	input["RUNBOX_ADMIN_TOKEN"] = "admin"
+	input["RUNBOX_ADMIN_TOKEN_FILE"] = "also-set"
+	if _, err := FromEnv(env(input)); err == nil {
+		t.Fatal("accepted multiple sources")
+	}
+	delete(input, "RUNBOX_ADMIN_TOKEN_FILE")
+	input["RUNBOX_ADMIN_ADDR"] = ":8099"
+	if _, err := FromEnv(env(input)); err == nil {
+		t.Fatal("allowed shared listener")
+	}
+}
+
+func TestStorageCombinations(t *testing.T) {
+	for _, driver := range []string{"sqlite", "postgres"} {
+		for _, cache := range []string{"memory", "redis"} {
+			values := map[string]string{"RUNBOX_TOKEN": "dev", "RUNBOX_DB_DRIVER": driver, "RUNBOX_CACHE_DRIVER": cache}
+			if driver == "postgres" {
+				values["RUNBOX_DB_DSN"] = "postgres://localhost/test"
+			}
+			if cache == "redis" {
+				values["RUNBOX_REDIS_URL"] = "redis://localhost:6379/0"
+			}
+			if _, err := FromEnv(env(values)); err != nil {
+				t.Fatalf("%s %s: %v", driver, cache, err)
+			}
+		}
+	}
+	for _, values := range []map[string]string{
+		{"RUNBOX_DB_DRIVER": "typo"}, {"RUNBOX_CACHE_DRIVER": "typo"}, {"RUNBOX_DB_DRIVER": "postgres"},
+		{"RUNBOX_DB_DSN": "secret"}, {"RUNBOX_REDIS_URL": "redis://localhost"},
+		{"RUNBOX_CACHE_DRIVER": "redis", "RUNBOX_REDIS_URL": "http://secret"},
+	} {
+		values["RUNBOX_TOKEN"] = "dev"
+		if _, err := FromEnv(env(values)); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatal("invalid storage config or credential disclosure")
+		}
 	}
 }

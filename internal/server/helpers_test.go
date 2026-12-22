@@ -11,7 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/xy200303/runbox/internal/auth"
 	"github.com/xy200303/runbox/internal/config"
+	"github.com/xy200303/runbox/internal/infrastructure/cache"
 	"github.com/xy200303/runbox/internal/runner"
 	"github.com/xy200303/runbox/sdk/go"
 )
@@ -20,7 +22,7 @@ func testConfig(t *testing.T) config.Config {
 	t.Helper()
 	cfg := config.Defaults()
 	cfg.Addr = ":0"
-	cfg.APIKey = "test-key"
+	cfg.Token = "test-key"
 	// A Linux runner started as root drops to the identity UID. A nested
 	// t.TempDir has a private parent which the child cannot traverse.
 	root, err := os.MkdirTemp("", "runbox-server-")
@@ -32,7 +34,6 @@ func testConfig(t *testing.T) config.Config {
 	cfg.MaxRequestBytes = 4 << 20
 	cfg.MaxUploadBytes = 1 << 20
 	cfg.UIDMax = 20100
-	cfg.QuotaBytes = 0
 	cfg.AllowMissingCapabilities = true
 	cfg.Version = "test"
 	return cfg
@@ -50,13 +51,17 @@ func newTestServer(t *testing.T, mutate func(*config.Config)) (*httptest.Server,
 		t.Fatalf("runner: %v", err)
 	}
 	t.Cleanup(func() { _ = executor.Close() })
-	app := New(cfg, executor, logger)
+	tokens, err := auth.Open(executor.State().DB(), auth.Bootstrap{BusinessToken: cfg.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(cfg, executor, tokens, cache.Memory(), logger)
 	ts := httptest.NewServer(app.Handler())
 	t.Cleanup(ts.Close)
 	client, err := sandbox.NewClient(sandbox.ClientOptions{
 		BaseURL:  ts.URL,
-		APIKey:   cfg.APIKey,
-		Identity: sandbox.TokenIdentity("alice"),
+		Token:    cfg.Token,
+		Identity: sandbox.NewIdentity("alice"),
 	})
 	if err != nil {
 		t.Fatalf("client: %v", err)

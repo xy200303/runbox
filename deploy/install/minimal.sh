@@ -9,7 +9,7 @@ fi
 
 apt-get update
 apt-get install -y --no-install-recommends \
-    tini ca-certificates curl wget git openssh-client jq ripgrep fd-find bat tree file less nano \
+    tini ca-certificates openssl curl wget git openssh-client jq ripgrep fd-find bat tree file less nano \
     coreutils findutils grep sed mawk diffutils patch universal-ctags \
     sqlite3 unzip zip xz-utils tar gzip procps psmisc util-linux iproute2 lsof tzdata \
     python3 python-is-python3 python3-pip python3-venv python3-requests python3-yaml python3-chardet \

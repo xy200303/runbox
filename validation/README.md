@@ -1,8 +1,10 @@
 # Validation
 
-Three standard-library scripts that attack a live runner the way an untrusted
-caller would. They are the source of the numbers on
-[runbox.xyun.dev/validation](https://runbox.xyun.dev/validation).
+Use the [v0.4.0 measurement and reproduction guide](../docs/benchmarks/README.md) for current results, source data and the report. The active measurement scripts are `workspace_scale.py`, `report_probe.py` and `gateway_parallel.py`. See [integration tests](../tests/integration/) for current service and SDK checks.
+
+## Historical validation
+
+The remaining notes describe earlier versions. Their configuration, request formats and totals apply only to those historical builds.
 
 | Script | What it does | Checks |
 | --- | --- | --- |

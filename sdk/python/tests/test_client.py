@@ -6,7 +6,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from runbox import Client, FileUpload, Identity, RunboxError
+from runbox import Client, FileUpload, RunboxError
 
 
 class NonSeekable:
@@ -52,6 +52,10 @@ class Handler(BaseHTTPRequestHandler):
         )
         return body
 
+    def do_PUT(self):
+        data = self._record()
+        self._json(201, {"path": "report.csv", "name": "report.csv", "size": len(data)})
+
     def do_POST(self):
         body = self._record()
         if self.path == "/v1/exec":
@@ -61,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(body)
             self._json(200, {"exit_code": 0, "stdout": payload["command"], "files": []})
             return
-        if self.path in ("/v1/files", "/v1/files/batch"):
+        if self.path == "/v1/files/batch":
             self._json(
                 200,
                 {
@@ -128,8 +132,8 @@ class ClientTest(unittest.TestCase):
         host, port = cls.server.server_address
         cls.client = Client(
             f"http://{host}:{port}",
-            api_key="test-key",
-            identity=Identity(namespace="team-a", principal="user-42"),
+            token="test-key",
+            namespace="team-a", identity="user-42",
         )
 
     @classmethod
@@ -146,7 +150,7 @@ class ClientTest(unittest.TestCase):
         request = Handler.requests[0]
         self.assertEqual(request["headers"]["Authorization"], "Bearer test-key")
         self.assertEqual(request["headers"]["X-Runbox-Namespace"], "team-a")
-        self.assertEqual(request["headers"]["X-Runbox-Principal"], "user-42")
+        self.assertEqual(request["headers"]["X-Runbox-Identity"], "user-42")
 
     def test_batch_upload_streams_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -155,24 +159,27 @@ class ClientTest(unittest.TestCase):
             first.write_bytes(b"aaa")
             second.write_bytes(b"bbb")
             uploaded = self.client.upload_batch(
-                [FileUpload("a.txt", path=first), FileUpload("b.txt", path=second)]
+                [FileUpload("files/a.txt", local_path=first), FileUpload("files/b.txt", local_path=second)]
             )
         self.assertEqual([item["path"] for item in uploaded], ["files/a.txt", "files/b.txt"])
         request = Handler.requests[0]
+        self.assertIn(b'name="manifest"', request["body"])
+        self.assertIn(b'"path": "files/a.txt"', request["body"])
         self.assertIn(b"aaa", request["body"])
         self.assertIn(b"bbb", request["body"])
         self.assertEqual(int(request["headers"]["Content-Length"]), len(request["body"]))
 
     def test_upload_stream_without_length_is_chunked(self):
         stream = NonSeekable(b"forwarded-bytes")
-        uploaded = self.client.upload_stream("report.csv", stream, content_type="text/csv")
-        self.assertEqual(uploaded["path"], "files/a.txt")
+        uploaded = self.client.upload_stream("report.csv", stream)
+        self.assertEqual(uploaded["path"], "report.csv")
         request = Handler.requests[0]
         self.assertEqual(request["headers"].get("Transfer-Encoding"), "chunked")
         self.assertNotIn("Content-Length", request["headers"])
-        self.assertIn(b"forwarded-bytes", request["body"])
-        self.assertIn(b'filename="report.csv"', request["body"])
-        self.assertIn(b"Content-Type: text/csv", request["body"])
+        self.assertEqual(request["method"], "PUT")
+        self.assertEqual(request["path"], "/v1/path?path=report.csv")
+        self.assertEqual(request["body"], b"forwarded-bytes")
+        self.assertEqual(request["headers"]["Content-Type"], "application/octet-stream")
 
     def test_upload_stream_with_size_sends_content_length(self):
         stream = io.BytesIO(b"exact-bytes")
@@ -184,7 +191,7 @@ class ClientTest(unittest.TestCase):
     def test_exec_forwards_attachment_stream(self):
         result = self.client.exec(
             "cat files/input.txt",
-            files=[FileUpload("input.txt", stream=NonSeekable(b"stream-body"))],
+            files=[FileUpload("files/input.txt", stream=NonSeekable(b"stream-body"))],
         )
         self.assertEqual(result["stdout"], "multipart")
         request = Handler.requests[0]

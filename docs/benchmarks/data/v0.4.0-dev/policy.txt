@@ -1,0 +1,101 @@
+Runbox v0.4.0 development, layered policies and gateway
+2026-12-22, Linux amd64, local Docker HTTPS endpoints, separate temporary volumes
+Development image runbox:policy-check built with runbox:agent-dev, local runboxd and deploy/healthcheck.sh
+Image sha256:bff48d05424b99791bc273e79f8b684b78b7acdc6218604b563efa377a7da602
+Embedded console and server binary sha256:b0386635c3cc5403f915db6056e4c2ac220a5725dad94d48690f3529fbdf0344
+PostgreSQL 17 Alpine, Redis 7 Alpine and local SQLite
+Production image matrix, delegated kernel controls and full-day stability are outside this record.
+
+TEST_IMAGE=runbox:policy-check python tests/integration/test_policy.py
+Exit status 0
+standalone scope enforcement and unsupported kernel policy rejection passed
+standalone global, namespace and identity upload limits, atomic rejection, stdout and timeout passed
+standalone live admission, explicit zero, inheritance reset and scoped audit passed
+standalone persistent limits after restart passed
+cluster scope enforcement and unsupported kernel policy rejection passed
+cluster global, namespace and identity upload limits, atomic rejection, stdout and timeout passed
+cluster live admission, explicit zero, inheritance reset and scoped audit passed
+cluster persistent limits after restart passed
+
+TEST_IMAGE=runbox:policy-check RUNBOX_CHECK_IMAGE_HEALTH=1 RUNBOX_TEST_SDKS=1 PYTHONPATH=sdk/python/src python tests/integration/test_cluster.py
+Exit status 0
+concurrent join, approval, heartbeat and local TLS probes passed
+12-way first placement, two workers, scoped JWT, 1 MiB upload, command and download passed
+Controller file bytes 0, Worker upload 5243904 download 6292480
+two-worker monitoring, scoped pagination, three namespaces, stop receipts and audit passed
+Python SDK: 12 concurrent uploads, 72 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+Node SDK: 12 concurrent uploads, 48 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+ok  	github.com/xy200303/runbox/tests/integration	0.876s
+Go SDK: 12 concurrent uploads, 24 Worker bytes, 1 resolution, exec, WS, MCP, cross-node monitoring, policy and stop passed
+Docker image health checks passed on Controller and both Workers over TLS
+live gateway update, same directory under two tokens, scoped access and revocation passed
+ephemeral Redis loss, continued local access and routing recovery passed
+rotation, controller loss, missing key and worker restart with original volume passed
+drain, active ownership removal refusal and no silent failover passed
+
+TEST_IMAGE=runbox:policy-check python tests/integration/test_console.py
+Exit status 0
+controller login, SSE and session restoration passed
+controller namespace policy, identity inheritance and restoration passed
+controller tenant view, Worker ownership and remote task stop passed
+generated native command joined third Worker, tracked and approved
+controller approval, join commands, copy and cross-tab rotation passed
+controller token create/revoke, audit, dark mode, English, mobile and sign-out passed
+controller read-only login after account switch and permission-based navigation passed
+tenant observer SSE, scoped job list and restricted controls passed
+docker-inline registered, approved and ready with the same rotated Join Token
+docker-env registered, approved and ready with the same rotated Join Token
+native-env registered, approved and ready with the same rotated Join Token
+standalone login, SSE and session restoration passed
+standalone namespace, task stop, settings and rollback passed
+standalone token create/revoke, audit, dark mode, English, mobile and sign-out passed
+standalone read-only login after account switch and permission-based navigation passed
+
+Windows go test -race -p=1 -ldflags="-s -w" -count=1 -timeout=240s ./...
+Exit status 0
+ok  	github.com/xy200303/runbox/cmd/runboxd	1.376s
+ok  	github.com/xy200303/runbox/console	3.759s
+?   	github.com/xy200303/runbox/examples/go	[no test files]
+?   	github.com/xy200303/runbox/internal/audit	[no test files]
+ok  	github.com/xy200303/runbox/internal/auth	3.114s
+ok  	github.com/xy200303/runbox/internal/config	7.563s
+ok  	github.com/xy200303/runbox/internal/executor	2.773s
+ok  	github.com/xy200303/runbox/internal/fileops	2.422s
+ok  	github.com/xy200303/runbox/internal/identity	1.250s
+ok  	github.com/xy200303/runbox/internal/infrastructure/cache	1.104s
+ok  	github.com/xy200303/runbox/internal/node	2.585s
+ok  	github.com/xy200303/runbox/internal/resource	7.530s
+ok  	github.com/xy200303/runbox/internal/runner	10.803s
+ok  	github.com/xy200303/runbox/internal/scheduler	3.540s
+ok  	github.com/xy200303/runbox/internal/server	45.565s
+ok  	github.com/xy200303/runbox/internal/settings	3.825s
+ok  	github.com/xy200303/runbox/internal/store	1.711s
+ok  	github.com/xy200303/runbox/internal/workspace	9.836s
+ok  	github.com/xy200303/runbox/sdk/go	2.926s
+
+Linux CGO_ENABLED=0 test binaries, offline Docker run, read-only root filesystem, per-package timeout 180s
+Exit status 0
+/check/console.test
+PASS
+/check/executor.test
+PASS
+/check/go.test
+PASS
+/check/node.test
+PASS
+/check/resource.test
+PASS
+/check/runboxd.test
+PASS
+/check/runner.test
+PASS
+/check/server.test
+PASS
+/check/settings.test
+PASS
+
+Windows go vet -race -p=1 ./..., go mod tidy -diff and git diff --check passed.
+Linux TestDelegatedIdentityGroup skipped because RUNBOX_TEST_CGROUP_ROOT was unset.
+The default Docker cgroup v2 mount was read-only. The rejection path and the
+control value mappings passed. The positive kernel enforcement path remains unverified.
+Smoke run output in soak-smoke.jsonl, requested duration 45 seconds.

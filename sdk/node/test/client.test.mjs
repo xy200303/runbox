@@ -7,7 +7,7 @@ import { PassThrough } from 'node:stream'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
-import { Client, RunboxError, identityHeaders } from '../dist/index.js'
+import { AdminClient, Client, RunboxError, canonicalKey, identityHeaders } from '../dist/index.js'
 
 async function startServer() {
   const requests = []
@@ -22,7 +22,7 @@ async function startServer() {
       response.end(JSON.stringify({ exit_code: 0, stdout: 'ok', files: [] }))
       return
     }
-    if (request.url === '/v1/files' || request.url === '/v1/files/batch') {
+    if (request.method === 'PUT' || request.url === '/v1/files/batch') {
       response.writeHead(200, { 'Content-Type': 'application/json' })
       response.end(JSON.stringify({ path: 'files/a.txt', name: 'a.txt', size: 3, files: [{ path: 'files/a.txt', name: 'a.txt', size: 3 }] }))
       return
@@ -61,12 +61,12 @@ async function startServer() {
 }
 
 test('identity headers', () => {
-  assert.deepEqual(identityHeaders({ token: 'alice' }), { 'X-Runbox-Identity': 'alice' })
-  assert.deepEqual(identityHeaders({ namespace: 'team-a', principal: 'user-42' }), {
+  assert.deepEqual(identityHeaders({ identity: 'alice' }), { 'X-Runbox-Identity': 'alice' })
+  assert.deepEqual(identityHeaders({ namespace: 'team-a', identity: 'user-42' }), {
     'X-Runbox-Namespace': 'team-a',
-    'X-Runbox-Principal': 'user-42',
+    'X-Runbox-Identity': 'user-42',
   })
-  assert.throws(() => identityHeaders({ token: 'a b' }))
+  assert.throws(() => identityHeaders({ identity: 'a b' }))
 })
 
 test('exec sends auth and identity', async () => {
@@ -74,14 +74,14 @@ test('exec sends auth and identity', async () => {
   try {
     const client = new Client({
       baseUrl,
-      apiKey: 'test-key',
-      identity: { namespace: 'team-a', principal: 'user-42' },
+      token: 'test-key',
+      namespace: 'team-a', identity: 'user-42',
     })
     const result = await client.exec('echo hello')
     assert.equal(result.stdout, 'ok')
     assert.equal(requests[0].headers.authorization, 'Bearer test-key')
     assert.equal(requests[0].headers['x-runbox-namespace'], 'team-a')
-    assert.equal(requests[0].headers['x-runbox-principal'], 'user-42')
+    assert.equal(requests[0].headers['x-runbox-identity'], 'user-42')
   } finally {
     server.close()
   }
@@ -93,9 +93,10 @@ test('batch upload sends file content', async () => {
   try {
     const path = join(directory, 'a.txt')
     await writeFile(path, 'aaa')
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
-    const uploaded = await client.uploadBatch([{ name: 'a.txt', path }])
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
+    const uploaded = await client.uploadBatch([{ path: 'files/a.txt', localPath: path }])
     assert.equal(uploaded[0].path, 'files/a.txt')
+    assert.match(requests[0].body.toString(), /name="manifest"/)
     assert.match(requests[0].body.toString(), /aaa/)
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -106,21 +107,20 @@ test('batch upload sends file content', async () => {
 test('uploadStream forwards a request body without buffering it', async () => {
   const { server, requests, baseUrl } = await startServer()
   try {
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
     const uploaded = await client.uploadStream(
       'report.csv',
       Readable.from([Buffer.from('forwarded-'), Buffer.from('bytes')]),
-      { contentType: 'text/csv' },
     )
     assert.equal(uploaded.path, 'files/a.txt')
     const request = requests[0]
-    assert.equal(request.url, '/v1/files')
+    assert.equal(request.method, 'PUT')
+    assert.equal(request.url, '/v1/path?path=report.csv')
     assert.equal(request.headers['transfer-encoding'], 'chunked')
     assert.equal(request.headers['content-length'], undefined)
     const body = request.body.toString()
-    assert.match(body, /filename="report.csv"/)
-    assert.match(body, /Content-Type: text\/csv/)
-    assert.match(body, /forwarded-bytes/)
+    assert.equal(request.headers['content-type'], 'application/octet-stream')
+    assert.equal(body, 'forwarded-bytes')
   } finally {
     server.close()
   }
@@ -129,9 +129,9 @@ test('uploadStream forwards a request body without buffering it', async () => {
 test('exec forwards an attachment stream', async () => {
   const { server, requests, baseUrl } = await startServer()
   try {
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
     await client.exec('cat files/input.txt', {
-      files: [{ name: 'input.txt', stream: Readable.from(['stream-body']) }],
+      files: [{ path: 'files/input.txt', stream: Readable.from(['stream-body']) }],
     })
     const body = requests[0].body.toString()
     assert.match(body, /name="command"/)
@@ -145,7 +145,7 @@ test('download path and archive', async () => {
   const { server, baseUrl } = await startServer()
   const directory = await mkdtemp(join(tmpdir(), 'runbox-node-'))
   try {
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
     const pathFile = join(directory, 'path.bin')
     const archiveFile = join(directory, 'archive.tar')
     await client.downloadPath('out/report.txt', pathFile)
@@ -165,7 +165,7 @@ test('download path and archive', async () => {
 test('downloadPathTo pipes into an open writable', async () => {
   const { server, baseUrl } = await startServer()
   try {
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
     const sink = new PassThrough()
     const chunks = []
     sink.on('data', (chunk) => chunks.push(chunk))
@@ -179,7 +179,7 @@ test('downloadPathTo pipes into an open writable', async () => {
 test('openArchive streams and metrics works', async () => {
   const { server, baseUrl } = await startServer()
   try {
-    const client = new Client({ baseUrl, apiKey: 'test-key', identity: { token: 'alice' } })
+    const client = new Client({ baseUrl, token: 'test-key', identity: 'alice' })
     const archive = await client.openArchive(['out'])
     const chunks = []
     for await (const chunk of archive) chunks.push(chunk)
@@ -207,8 +207,8 @@ test('openPathStream forwards the range and returns metadata', async () => {
   try {
     const client = new Client({
       baseUrl: `http://127.0.0.1:${port}`,
-      apiKey: 'test-key',
-      identity: { token: 'alice' },
+      token: 'test-key',
+      identity: 'alice',
     })
     const { stream, size, contentType, name } = await client.openPathStream('out/report.pdf', {
       range: 'bytes=0-3',
@@ -223,4 +223,36 @@ test('openPathStream forwards the range and returns metadata', async () => {
   } finally {
     server.close()
   }
+})
+
+test('canonical keys match the service for unscoped and tenant identities', () => {
+  assert.equal(canonicalKey({ identity: 'alice' }), '2bd806c97f0e00af1a1fc3328fa763a9269723c8db8fac4f93af71db186d6e90')
+  assert.equal(canonicalKey({ identity: 'alice', namespace: 'company-a' }), '47219734f1e98932d772e12386deb0aee2fcb36b87a00b4cf0e4e874b3ecd0fe')
+  assert.equal(canonicalKey({ identity: 'alice', namespace: 'company-b' }), '5dea543f1043e2684db76f60a27f47ddd5ae656cabf3c2f8667891ea945a26b9')
+  for (const namespace of ['', '.', '..', 'a/b', 'x ', 'x'.repeat(129)]) {
+    assert.throws(() => identityHeaders({ identity: 'alice', namespace }))
+  }
+  for (const identity of ['', ' alice', 'x y', '名字', 'x'.repeat(257)]) {
+    assert.throws(() => identityHeaders({ identity }))
+  }
+})
+
+test('admin client separates credentials and never follows redirects', async () => {
+  let calls = 0
+  const client = new AdminClient({
+    baseUrl: 'https://admin.example.test',
+    token: 'admin',
+    fetch: async (url, init) => {
+      calls++
+      assert.equal(url, 'https://admin.example.test/admin/v1/tokens')
+      assert.equal(init.headers.get('Authorization'), 'Bearer admin')
+      assert.equal(init.headers.has('X-Runbox-Identity'), false)
+      assert.equal(init.redirect, 'error')
+      return Response.json({ tokens: [] })
+    },
+  })
+  assert.deepEqual(await client.listTokens(), [])
+  assert.throws(() => client.revokeToken('tok_/../tokens'), /invalid token id/)
+  assert.equal(calls, 1)
+  assert.equal(client.exec, undefined)
 })

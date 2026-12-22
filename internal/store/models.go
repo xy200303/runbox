@@ -9,9 +9,7 @@ import (
 // Identity is one persisted caller identity.
 type Identity struct {
 	Key        string    `gorm:"primaryKey;size:64"`
-	Mode       string    `gorm:"size:16;not null"`
-	Namespace  string    `gorm:"size:128;index:idx_identity_scope"`
-	Principal  string    `gorm:"size:128;index:idx_identity_scope"`
+	Namespace  *string   `gorm:"size:128;index"`
 	UID        int64     `gorm:"uniqueIndex;not null"`
 	CreatedAt  time.Time `gorm:"not null"`
 	LastSeenAt time.Time `gorm:"not null"`
@@ -20,11 +18,13 @@ type Identity struct {
 // FromSandbox builds the persisted record for an identity.
 func FromSandbox(identity sandbox.Identity, uid int, key string) Identity {
 	now := time.Now().UTC()
+	var ns *string
+	if identity.Namespace != "" {
+		ns = &identity.Namespace
+	}
 	return Identity{
 		Key:        key,
-		Mode:       identity.Mode(),
-		Namespace:  identity.Namespace,
-		Principal:  identity.Principal,
+		Namespace:  ns,
 		UID:        int64(uid),
 		CreatedAt:  now,
 		LastSeenAt: now,

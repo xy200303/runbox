@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # A small curl walkthrough. Requires bash and curl.
 #
-#   RUNBOX_API_KEY=... RUNBOX_IDENTITY=demo.alice RUNBOX_URL=http://localhost:8099 ./examples/curl.sh
-#   or RUNBOX_NAMESPACE=tenant-a RUNBOX_PRINCIPAL=user-42
+#   RUNBOX_TOKEN=... RUNBOX_IDENTITY=demo.alice RUNBOX_URL=http://localhost:8099 ./examples/curl.sh
+#   or RUNBOX_NAMESPACE=tenant-a RUNBOX_IDENTITY=user-42
 set -euo pipefail
 
 : "${RUNBOX_URL:=http://localhost:8099}"
-: "${RUNBOX_API_KEY:?set RUNBOX_API_KEY}"
+: "${RUNBOX_TOKEN:?set RUNBOX_TOKEN}"
 : "${RUNBOX_IDENTITY:=demo.alice}"
 
 auth=(
-  -H "Authorization: Bearer ${RUNBOX_API_KEY}"
+  -H "Authorization: Bearer ${RUNBOX_TOKEN}"
   -H "X-Runbox-Identity: ${RUNBOX_IDENTITY}"
 )
 

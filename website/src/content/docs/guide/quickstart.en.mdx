@@ -4,12 +4,12 @@ title: Quick start
 description: Start Runbox locally with Docker, run a command via curl, retrieve a file and connect with Python, Node.js or Go.
 ---
 
-You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep this shell open so later commands inherit `RUNBOX_API_KEY`.
+You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep this shell open so later commands inherit `RUNBOX_TOKEN`.
 
 ## Start the container
 
 ```bash
-export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+export RUNBOX_TOKEN="$(openssl rand -hex 32)"
 
 docker run -d --name runbox \
   --read-only \
@@ -19,9 +19,10 @@ docker run -d --name runbox \
   --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8099:8099 \
-  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
-  -v runbox-data:/workspace \
-  xy200303/runbox:v0.3.0
+  --cpus 2 --memory 2g --pids-limit 256 \
+  -e RUNBOX_TOKEN \
+  -v runbox-040-data:/workspace \
+  xy200303/runbox:v0.4.0
 ```
 
 Wait for `curl -fsS http://127.0.0.1:8099/ready` to succeed. The full image includes XeLaTeX. [Compare all three images](/en/guide/deploy) to select a smaller toolchain.
@@ -32,13 +33,13 @@ Run both requests with the same [identity](/en/guide/identity). The first create
 
 ```bash
 curl -fsS http://127.0.0.1:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: application/json" \
   -d '{"command":"mkdir -p out && echo hello > out/report.txt"}'
 
 curl -fsS "http://127.0.0.1:8099/v1/path?path=out/report.txt" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```
 
@@ -61,8 +62,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("hello.py", "print(6 * 7)")
 result = client.exec("python3 hello.py")
@@ -81,8 +82,8 @@ import { Client } from 'runbox-sdk'
 
 const client = new Client({
   baseUrl: 'http://127.0.0.1:8099',
-  apiKey: process.env.RUNBOX_API_KEY,
-  identity: { token: 'alice' },
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
 })
 
 const result = await client.exec('python3 -c "print(6 * 7)"')
@@ -109,8 +110,8 @@ import (
 func main() {
     client, err := sandbox.NewClient(sandbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
-        APIKey: os.Getenv("RUNBOX_API_KEY"),
-        Identity: sandbox.TokenIdentity("alice"),
+        Token: os.Getenv("RUNBOX_TOKEN"),
+        Identity: sandbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
     result, err := client.Run(context.Background(),

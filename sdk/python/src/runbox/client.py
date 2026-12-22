@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import re
 import secrets
 import shutil
 import time
@@ -15,6 +17,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
 import urllib3
 
+from ._routes import Routes, valid_origin
+from ._version import __version__
 from .errors import RunboxError
 from .identity import Identity
 
@@ -27,9 +31,9 @@ CHUNK = 1 << 20
 
 @dataclass
 class FileUpload:
-    """One file sent in a multipart request.
+    """A workspace-relative destination path and its data source.
 
-    Use ``data`` for bytes already in memory, ``path`` to stream from disk, or
+    Use ``data`` for bytes already in memory, ``local_path`` to stream from disk, or
     ``stream`` for any file-like object: an open file, ``io.BytesIO``, a
     ``SpooledTemporaryFile`` behind an upload handler, or a pipe. Exactly one
     must be set.
@@ -40,27 +44,29 @@ class FileUpload:
     ``Transfer-Encoding: chunked``.
     """
 
-    name: str
+    path: str
     data: Optional[bytes] = None
-    path: Optional[PathLike] = None
+    local_path: Optional[PathLike] = None
     stream: Optional[FileLike] = None
     size: Optional[int] = None
     content_type: str = "application/octet-stream"
 
     def __post_init__(self) -> None:
-        given = [self.data is not None, self.path is not None, self.stream is not None]
+        if "\r" in self.content_type or "\n" in self.content_type:
+            raise ValueError("invalid content type")
+        given = [self.data is not None, self.local_path is not None, self.stream is not None]
         if sum(given) != 1:
-            raise ValueError("set exactly one of data, path or stream")
-        if self.path is not None:
-            self.size = os.path.getsize(self.path)
+            raise ValueError("set exactly one of data, local_path or stream")
+        if self.local_path is not None:
+            self.size = os.path.getsize(self.local_path)
         elif self.data is not None:
             self.size = len(self.data)
         elif self.size is None:
             self.size = _remaining_size(self.stream)
 
     def open(self):
-        if self.path is not None:
-            return open(self.path, "rb")
+        if self.local_path is not None:
+            return open(self.local_path, "rb")
         if self.data is not None:
             import io
 
@@ -74,15 +80,23 @@ class Client:
     def __init__(
         self,
         base_url: str,
-        api_key: str = "",
-        identity: Optional[Identity] = None,
+        token: str = "",
+        identity: Optional[str] = None,
         timeout: float = DEFAULT_TIMEOUT,
+        *,
+        namespace: Optional[str] = None,
+        cluster: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         if not self.base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an absolute http(s) URL")
-        self.api_key = api_key
-        self.identity = identity
+        if cluster and (not valid_origin(self.base_url) or not token.strip()):
+            raise ValueError("cluster requires an HTTPS controller origin and token")
+        self._routes = Routes(self.base_url) if cluster else None
+        self.token = token
+        if namespace is not None and identity is None:
+            raise ValueError("namespace requires an identity")
+        self.identity = Identity(identity, namespace) if identity is not None else None
         self.timeout = timeout
         self._pool = urllib3.PoolManager(maxsize=10, retries=False)
 
@@ -103,22 +117,58 @@ class Client:
         identity: Optional[Identity] = None,
         extra: Optional[Dict[str, str]] = None,
     ) -> Dict[str, str]:
-        headers = {"Accept": "application/json", "User-Agent": "runbox-python/0.3.0"}
+        headers = {"Accept": "application/json", "User-Agent": f"runbox-python/{__version__}"}
         selected = self._resolve_identity(identity)
         if selected is not None:
             headers.update(selected.headers())
-        if self.api_key:
-            headers["Authorization"] = "Bearer " + self.api_key
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
         if extra:
             headers.update(extra)
         return headers
 
-    def _request(self, method, path, *, headers, body=None, timeout=None, stream=False):
-        response = self._pool.request(
-            method, self.base_url + path, headers=headers, body=body,
-            timeout=timeout or self.timeout, redirect=False, retries=False,
-            preload_content=not stream,
+    def resolve(self, identity: Optional[Identity] = None) -> Dict[str, Any]:
+        """Return the short-lived route for backend use. Keep access_token private."""
+        selected = self._resolve_identity(identity)
+        if self._routes is None or selected is None:
+            raise ValueError("cluster mode and identity required")
+        return self._routes.resolve(
+            selected.canonical_key(),
+            lambda: self._json("POST", "/v1/routes/resolve", identity=selected, timeout=min(15, self.timeout)),
         )
+
+    def _target(self, path, headers):
+        if (self._routes is None or path in ("/v1/routes/resolve", "/v1/capabilities")
+                or not (path.startswith("/v1/") or path == "/mcp")):
+            return self.base_url + path, headers, None
+        outgoing = headers.copy()
+        selector = Identity(outgoing.pop("X-Runbox-Identity", ""), outgoing.pop("X-Runbox-Namespace", None))
+        route = self.resolve(selector)
+        outgoing["Authorization"] = "Bearer " + route["access_token"]
+        return route["endpoint"] + path, outgoing, (selector.canonical_key(), route["access_token"])
+
+    def _request(self, method, path, *, headers, body=None, timeout=None, stream=False):
+        for attempt in range(2):
+            url, outgoing, cached = self._target(path, headers)
+            replay = cached and method == "GET" and body is None and not attempt
+            try:
+                response = self._pool.request(
+                    method, url, headers=outgoing, body=body,
+                    timeout=timeout or self.timeout, redirect=False, retries=False,
+                    preload_content=not stream,
+                )
+            except (OSError, urllib3.exceptions.HTTPError):
+                if cached:
+                    self._routes.forget(*cached)
+                if replay:
+                    continue
+                raise
+            if cached and response.status in (401, 503):
+                self._routes.forget(*cached)
+                if replay:
+                    response.close()
+                    continue
+            break
         if not 200 <= response.status < 300:
             try:
                 raise _error(response.status, response.data)
@@ -185,6 +235,8 @@ class Client:
         timeout: int = 60,
         files: Optional[Iterable[FileUpload]] = None,
         identity: Optional[Identity] = None,
+        *,
+        skip_outputs: bool = False,
     ) -> Dict[str, Any]:
         file_list = list(files or [])
         request_timeout = max(self.timeout, timeout + 30)
@@ -192,38 +244,38 @@ class Client:
             return self._json(
                 "POST",
                 "/v1/exec",
-                {"command": command, "timeout_seconds": timeout},
+                {"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs},
                 identity=identity,
                 timeout=request_timeout,
             )
         fields: List[Tuple[str, str]] = [("command", command), ("timeout_seconds", str(timeout))]
+        if skip_outputs:
+            fields.append(("skip_outputs", "true"))
         return self._multipart("/v1/exec", fields, file_list, identity, request_timeout)
 
-    def upload(self, name: str, data: bytes) -> Dict[str, Any]:
-        return self.upload_batch([FileUpload(name=name, data=data)])[0]
+    def upload(self, path: str, data: bytes) -> Dict[str, Any]:
+        return self._put_file(FileUpload(path, data=data))
 
     def upload_stream(
         self,
-        name: str,
+        path: str,
         stream: FileLike,
         size: Optional[int] = None,
         identity: Optional[Identity] = None,
-        content_type: str = "application/octet-stream",
     ) -> Dict[str, Any]:
-        """Upload from an open file-like object without touching the disk.
+        """Copy a stream to a workspace path without closing the caller's stream."""
+        return self._put_file(FileUpload(path, stream=stream, size=size), identity)
 
-        Pass the upload object an HTTP framework already gave you, for example
-        ``request.files["f"].stream`` (Flask) or ``upload.file`` (FastAPI). The
-        stream is not closed.
-        """
-        uploaded = self.upload_batch(
-            [FileUpload(name=name, stream=stream, size=size, content_type=content_type)],
-            identity=identity,
-        )
-        return uploaded[0]
+    def upload_file(self, path: str, local_path: PathLike) -> Dict[str, Any]:
+        return self._put_file(FileUpload(path, local_path=local_path))
 
-    def upload_file(self, path: PathLike) -> Dict[str, Any]:
-        return self.upload_batch([FileUpload(name=os.path.basename(os.fspath(path)), path=path)])[0]
+    def _put_file(self, file: FileUpload, identity: Optional[Identity] = None) -> Dict[str, Any]:
+        headers = self._headers(identity, {"Content-Type": "application/octet-stream"})
+        if file.size is not None:
+            headers["Content-Length"] = str(file.size)
+        endpoint = "/v1/path?" + urllib.parse.urlencode({"path": file.path})
+        response = self._request("PUT", endpoint, headers=headers, body=_PartBody(file))
+        return json.loads(response.data)
 
     def upload_batch(
         self,
@@ -256,6 +308,42 @@ class Client:
     def apply_patch(self, diff: str, *, check=False, identity=None) -> Dict[str, Any]:
         return self._json("POST", "/v1/patch", {"diff": diff, "check": check}, identity)
 
+    def create_transfer(self, method: str, path: str, *, max_bytes: int, origin: str = "",
+                        ttl_seconds: int = 60, identity: Optional[Identity] = None) -> Dict[str, Any]:
+        """Issue one path-bound bearer token for a browser upload or download."""
+        return self._json("POST", "/v1/transfers", {
+            "method": method, "path": path, "max_bytes": max_bytes,
+            "origin": origin, "ttl_seconds": ttl_seconds,
+        }, identity)
+
+    @staticmethod
+    def _session_path(session_id: str) -> str:
+        if not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id):
+            raise ValueError("invalid session ID")
+        return "/v1/sessions/" + session_id
+
+    def create_session(self, runtime: str, *, idle_timeout_seconds: int = 0, lifetime_seconds: int = 0,
+                       identity: Optional[Identity] = None) -> Dict[str, Any]:
+        return self._json("POST", "/v1/sessions", {
+            "runtime": runtime, "idle_timeout_seconds": idle_timeout_seconds,
+            "lifetime_seconds": lifetime_seconds,
+        }, identity)
+
+    def sessions(self, identity: Optional[Identity] = None) -> List[Dict[str, Any]]:
+        return self._json("GET", "/v1/sessions", identity=identity)["sessions"]
+
+    def session(self, session_id: str, identity: Optional[Identity] = None) -> Dict[str, Any]:
+        return self._json("GET", self._session_path(session_id), identity=identity)
+
+    def exec_session(self, session_id: str, code: str, timeout: int = 0,
+                     identity: Optional[Identity] = None) -> Dict[str, Any]:
+        return self._json("POST", self._session_path(session_id) + "/exec",
+                          {"code": code, "timeout_seconds": timeout}, identity,
+                          timeout=max(self.timeout, timeout + 30))
+
+    def close_session(self, session_id: str, identity: Optional[Identity] = None) -> Dict[str, Any]:
+        return self._json("DELETE", self._session_path(session_id), identity=identity)
+
     def start_job(self, command: str, timeout=0, identity=None) -> Dict[str, Any]:
         return self._json("POST", "/v1/jobs", {"command": command, "timeout_seconds": timeout}, identity)
 
@@ -273,9 +361,9 @@ class Client:
         query = {"offset": offset, "limit": limit, "wait_ms": wait_ms}
         return self._json("GET", self._url_path(path, query), identity=identity)
 
-    def exec_stream(self, command: str, timeout=0, identity=None) -> Iterator[Dict[str, Any]]:
+    def exec_stream(self, command: str, timeout=0, identity=None, *, skip_outputs: bool = False) -> Iterator[Dict[str, Any]]:
         headers = self._headers(identity, {"Accept": "application/x-ndjson", "Content-Type": "application/json"})
-        body = json.dumps({"command": command, "timeout_seconds": timeout}).encode()
+        body = json.dumps({"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs}).encode()
         with self._request("POST", "/v1/exec/stream", headers=headers, body=body,
                            timeout=max(self.timeout, timeout + 30), stream=True) as response:
             pending = bytearray()
@@ -294,8 +382,8 @@ class Client:
         """Open a PTY and yield a JSON event connection after the ready message."""
         from websockets.sync.client import connect
 
-        url = "ws" + self.base_url[4:] + "/v1/terminal"
-        with connect(url, additional_headers=self._headers(identity)) as socket:
+        url, headers, _ = self._target("/v1/terminal", self._headers(identity))
+        with connect("ws" + url[4:], additional_headers=headers) as socket:
             terminal = Terminal(socket)
             terminal.send("start", command=command, rows=rows, cols=cols, timeout_seconds=timeout)
             event = terminal.receive(timeout=self.timeout)
@@ -315,10 +403,10 @@ class Client:
             from httpx2 import AsyncClient
         else:
             from httpx import AsyncClient
-        headers = self._headers(identity)
+        url, headers, _ = await asyncio.to_thread(self._target, "/mcp", self._headers(identity))
         headers.pop("Accept")
         async with AsyncClient(headers=headers, timeout=self.timeout, follow_redirects=False) as http:
-            async with streamable_http_client(self.base_url + "/mcp", http_client=http) as streams:
+            async with streamable_http_client(url, http_client=http) as streams:
                 async with ClientSession(streams[0], streams[1]) as session:
                     await session.initialize()
                     yield session
@@ -473,6 +561,8 @@ class Client:
             identity,
             {"Content-Type": f"multipart/form-data; boundary={boundary}"},
         )
+        manifest = [{"path": file.path} for file in files]
+        fields = [*fields, ("manifest", json.dumps(manifest, ensure_ascii=False))]
         chunks = list(self._iter_parts(boundary, fields, files))
         known = all(file.size is not None for file in files)
 
@@ -500,7 +590,7 @@ class Client:
         for file in files:
             yield (
                 f"--{boundary}\r\n"
-                f'Content-Disposition: form-data; name="files"; filename="{_escape(file.name)}"\r\n'
+                f'Content-Disposition: form-data; name="files"; filename="blob"\r\n'
                 f"Content-Type: {file.content_type}\r\n\r\n"
             ).encode()
             yield _PartBody(file)
@@ -540,8 +630,8 @@ class _PartBody:
         if file.data is not None:
             yield file.data
             return
-        if file.path is not None:
-            with open(file.path, "rb") as handle:
+        if file.local_path is not None:
+            with open(file.local_path, "rb") as handle:
                 while True:
                     chunk = handle.read(CHUNK)
                     if not chunk:
@@ -581,12 +671,17 @@ def _escape(value: str) -> str:
 def _error(status: int, body: bytes) -> RunboxError:
     code = f"http_{status}"
     message = body.decode("utf-8", "replace").strip()
+    payload = None
     try:
         payload = json.loads(body)
         code = str(payload.get("code") or code)
         message = str(payload.get("message") or message)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, AttributeError):
         pass
     if not message or message.startswith("<"):
         message = f"HTTP {status}"
-    return RunboxError(status, code, message[:2048])
+    error = RunboxError(status, code, message[:2048])
+    if isinstance(payload, dict):
+        error.completed = payload.get("completed", [])
+        error.failed_index = payload.get("failed_index")
+    return error

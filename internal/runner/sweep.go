@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/executor"
-	"github.com/xy200303/runbox/internal/workspace"
 	"github.com/xy200303/runbox/sdk/go"
 )
 
@@ -19,60 +18,82 @@ func (r *Runner) DeleteWorkspace(ctx context.Context, id sandbox.Identity) error
 		return err
 	}
 	key := caller.Key()
-	lock := r.lockFor(key)
-	lock.Lock()
-	defer lock.Unlock()
-	if !r.work.clear(key) {
-		return sandbox.Conflict("busy", "stop active jobs and terminals before deleting the workspace")
+	if !r.work.beginRemoval(key) {
+		return sandbox.Conflict("busy", "workspace has active operations")
 	}
-	if err := os.RemoveAll(r.workspace(key)); err != nil {
-		return sandbox.Internal("remove workspace: " + err.Error())
+	removed := false
+	defer func() { r.work.endRemoval(key, removed) }()
+	if err := r.cleanup(key); err != nil {
+		return sandbox.Internal("workspace cleanup failed")
 	}
-	if err := r.identities.Release(key, executor.ReapUID); err != nil {
-		return sandbox.Internal("release identity: " + err.Error())
-	}
-	r.log.Info("workspace deleted", "key", key, "mode", id.Mode(), "namespace", id.Namespace, "principal", id.Principal)
+	removed = true
+	r.log.Info("workspace deleted", "key", key, "namespace", id.Namespace)
 	return nil
 }
 
-// Sweep removes workspaces that have been idle for longer than the retention
-// window. It skips identities with an execution in flight.
-func (r *Runner) Sweep(ctx context.Context) (int, error) {
-	r.work.expire(time.Now())
-	entries, err := os.ReadDir(r.workspacesRoot)
-	if err != nil {
-		return 0, err
+// Stop any surviving processes before deleting files. Release the UID only
+// after successful removal and deletion of the persistent assignment.
+func (r *Runner) cleanup(key string) error {
+	r.files.Drop(r.workspace(key))
+	r.roots.Delete(key)
+	return r.identities.Release(key, func(uid int) error {
+		if err := executor.ReapUID(uid); err != nil {
+			return err
+		}
+		if err := r.groups.Remove(key); err != nil {
+			return err
+		}
+		return os.RemoveAll(r.workspace(key))
+	})
+}
+
+// PreviewCleanup only inspects the in-memory registry and active references.
+func (r *Runner) PreviewCleanup(seconds int) sandbox.CleanupPreview {
+	result := sandbox.CleanupPreview{RetentionSeconds: seconds}
+	cutoff := time.Now().Add(-time.Duration(seconds) * time.Second)
+	for _, key := range r.identities.IdleBefore(cutoff) {
+		r.work.mu.Lock()
+		active := r.work.active[key] != 0
+		r.work.mu.Unlock()
+		if active {
+			result.Active++
+		} else if seen := r.identities.LastSeen(key); !seen.IsZero() && seen.Before(cutoff) {
+			result.Eligible++
+		}
 	}
+	return result
+}
+
+func (r *Runner) Sweep(ctx context.Context) (int, error) {
+	return r.sweepAt(ctx, time.Now())
+}
+
+func (r *Runner) sweepAt(ctx context.Context, now time.Time) (int, error) {
+	r.work.expire(now)
+	retention := r.opts.Retention
+	if seconds := r.settings.Admission().Snapshot().RetentionSeconds; seconds > 0 {
+		retention = time.Duration(seconds) * time.Second
+	}
+	cutoff := now.Add(-retention)
 	swept := 0
-	for _, entry := range entries {
+	for _, key := range r.identities.IdleBefore(cutoff) {
 		if err := ctx.Err(); err != nil {
 			return swept, err
 		}
-		if !entry.IsDir() || !sandbox.ValidKey(entry.Name()) {
+		if !r.work.beginRemoval(key) {
 			continue
 		}
-		key := entry.Name()
-		lock := r.lockFor(key)
-		if !lock.TryLock() {
-			continue
-		}
-		if r.work.inUse(key) {
-			lock.Unlock()
-			continue
-		}
-		dir := r.workspace(key)
-		idle, err := workspace.LastModified(dir)
-		expired := err == nil && time.Since(idle) > r.opts.Retention
-		if expired && r.work.clear(key) {
-			if removeErr := os.RemoveAll(dir); removeErr == nil {
+		removed := false
+		if seen := r.identities.LastSeen(key); !seen.IsZero() && seen.Before(cutoff) {
+			if err := r.cleanup(key); err != nil {
+				r.log.Warn("workspace cleanup failed", "key", key, "error", err)
+			} else {
+				removed = true
 				swept++
-				r.log.Info("workspace expired", "key", key, "idle", time.Since(idle).String())
-				if releaseErr := r.identities.Release(key, executor.ReapUID); releaseErr != nil {
-					r.log.Warn("release identity failed", "key", key, "error", releaseErr.Error())
-				}
+				r.log.Info("workspace expired", "key", key, "idle", now.Sub(seen).String())
 			}
 		}
-		lock.Unlock()
+		r.work.endRemoval(key, removed)
 	}
 	return swept, nil
 }

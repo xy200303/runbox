@@ -1,0 +1,44 @@
+// Package console exposes the Vite build to the management listener only.
+package console
+
+import (
+	"bytes"
+	"embed"
+	"net/http"
+	"strings"
+	"time"
+)
+
+//go:embed assets
+var bundle embed.FS
+
+// Serve exposes only the entry point and the build's single-level asset directory.
+// A source-only Go checkout can still build the API without the JavaScript toolchain.
+func Serve(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, "/")
+	switch {
+	case name == "":
+		name = "index.html"
+	case name == "mark.svg" || name == "SHADCN-ADMIN-LICENSE.txt":
+	case strings.HasPrefix(name, "assets/") && !strings.ContainsAny(strings.TrimPrefix(name, "assets/"), "/\\"):
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	data, err := bundle.ReadFile("assets/dist/" + name)
+	if err != nil {
+		if name == "index.html" {
+			http.Error(w, "The console was not built. Run make build to include the console.", http.StatusServiceUnavailable)
+		} else {
+			http.NotFound(w, r)
+		}
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Frame-Options", "DENY")
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
+	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+}

@@ -1,0 +1,15 @@
+controller login, SSE and session restoration passed
+controller namespace policy, identity inheritance and restoration passed
+controller tenant view, Worker ownership and remote task stop passed
+generated native command joined third Worker, tracked and approved
+controller approval, join commands, copy and cross-tab rotation passed
+controller token create/revoke, audit, dark mode, English, mobile and sign-out passed
+controller read-only login after account switch and permission-based navigation passed
+tenant observer SSE, scoped job list and restricted controls passed
+docker-inline registered, approved and ready with the same rotated Join Token
+docker-env registered, approved and ready with the same rotated Join Token
+native-env registered, approved and ready with the same rotated Join Token
+standalone login, SSE and session restoration passed
+standalone namespace, task stop, settings and rollback passed
+standalone token create/revoke, audit, dark mode, English, mobile and sign-out passed
+standalone read-only login after account switch and permission-based navigation passed

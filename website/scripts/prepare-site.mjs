@@ -12,12 +12,14 @@ const pages = JSON.parse(read('search.json')).filter(page => !page.href.includes
 const overview = [
   '# Runbox', '',
   '> ' + home.en.description, '',
-  `Version ${version}. Each identity has a separate Linux UID and workspace. All identities share a kernel. Keep the runner key on a trusted backend.`,
+  `Version ${version}. Each identity has a separate Linux UID and workspace. All identities share a kernel. Keep business tokens on a trusted backend. Select a workspace by identity and optional namespace. In cluster mode, SDKs send commands and file streams directly to the assigned Worker.`,
   'Use exec with rg for search. Coordinate concurrent writes in the caller. Use HTTP for streaming file transfers.',
 ]
 const references = [
   '## Sources', '',
   `- [Release ${version}](${repo}/releases/tag/v${version})`,
+  `- [Cluster and SDK routing](${origin}/en/guide/cluster)`,
+  `- [Admin console and resource policies](${origin}/en/guide/operations)`,
   `- [HTTP API](${repo}/blob/main/docs/api.md)`,
   `- [Agent API and SDK matrix](${repo}/blob/main/docs/agent-api.md)`,
   `- [Performance and security report, PDF in Chinese](${origin}${report})`,

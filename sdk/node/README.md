@@ -10,13 +10,21 @@ npm install runbox-sdk
 
 ## Quick start
 
+Use this SDK with the v0.4.0 server and a fresh data volume.
+
+For a cluster, set `cluster: true` and pass the HTTPS Controller origin as the base URL.
+The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
+Use `resolve()` on the backend to get the Worker endpoint. Keep the returned access token private.
+Only bodyless reads can be retried after a route refresh. Coordinate parallel writes in the caller.
+
 ```ts
 import { Client } from 'runbox-sdk'
 
 const client = new Client({
   baseUrl: 'http://localhost:8099',
-  apiKey: process.env.RUNBOX_API_KEY,
-  identity: { namespace: 'team-a', principal: 'user-42' },
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'user-42',
+  namespace: 'team-a',
 })
 
 const result = await client.exec('python3 -c "print(6 * 7)"', { timeoutSeconds: 30 })
@@ -28,12 +36,12 @@ calls, and any method accepts an `identity` override.
 
 ## Identity
 
-Exactly one identity form per request:
+A workspace request includes an identity and an optional namespace.
 
 | Form | Value | Headers sent |
 | --- | --- | --- |
-| Opaque token | `{ token: 'user-42' }` | `X-Runbox-Identity` |
-| Tenant + user | `{ namespace: 'team-a', principal: 'user-42' }` | `X-Runbox-Namespace` + `X-Runbox-Principal` |
+| Single identity | `{ identity: 'user-42' }` | `X-Runbox-Identity` |
+| Tenant + user | `{ namespace: 'team-a', identity: 'user-42' }` | `X-Runbox-Namespace` + `X-Runbox-Identity` |
 
 `identityHeaders()` is exported if your own code needs to build the same
 headers for a raw fetch.
@@ -43,19 +51,18 @@ headers for a raw fetch.
 ```ts
 const result = await client.exec('python3 analyze.py files/input.csv', {
   timeoutSeconds: 60,
-  files: [{ name: 'input.csv', path: './input.csv' }],
+  files: [{ path: 'files/input.csv', localPath: './input.csv' }],
 })
 ```
 
-Each `FileUpload` has exactly one source: `data` (bytes or string), `path`
+Each `FileUpload` has a destination `path` and one source, `data` (bytes or string), `localPath`
 (streamed from disk) or `stream` (an `AsyncIterable<Uint8Array>`, a web
 `ReadableStream`, or a Node stream — for example `request` from an incoming
-Express handler). Attachments land in `files/<name>` inside the workspace.
+Express handler). The command reads the file at its specified workspace path.
 
 ## Agent operations
 
-These methods require Runbox 0.3.0 or later. Use the same
-client as in the quick start.
+Use the client from the quick start with a matching runner release.
 
 ```ts
 await client.writeText('hello.py', 'print(42)\n')
@@ -86,7 +93,7 @@ See [protocols and methods](https://github.com/xy200303/runbox/blob/main/docs/ag
 ```ts
 const uploaded = await client.upload('notes.txt', 'hello')
 await client.uploadStream('big.bin', createReadStream('./big.bin')) // any ByteStream
-await client.uploadBatch([{ name: 'a.csv', path: './a.csv' }])
+await client.uploadBatch([{ path: 'a.csv', localPath: './a.csv' }])
 const entries = await client.list('out')
 await client.deleteWorkspace() // keeps the identity and its UID
 ```
@@ -173,8 +180,46 @@ Node 18 or newer (Node 20+ recommended: `fs.openAsBlob` is used for
 file-backed uploads when available). Ships ESM with TypeScript types. Terminals use
 `ws` and MCP uses `@modelcontextprotocol/sdk`.
 
+## Stop a job across Workers
+
+Use the Controller's management origin and a separate token with `monitor.read`
+and `tasks.stop` for the target namespace. The example assumes `jobId` is
+the job ID returned by the execution client for a job you intend to stop.
+The management reference also includes the Worker and identity hash. Pass the
+reference from the task list unchanged. On a standalone server the task ID
+already matches the execution job ID.
+
+```ts
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: process.env.RUNBOX_ADMIN_URL!,
+  token: process.env.RUNBOX_ADMIN_TOKEN!,
+})
+const task = (await admin.listTasks('acme')).find(row => row.job_id === jobId)
+if (task?.status === 'running') await admin.stopTask(task.id)
+```
+
+When a Worker does not report, the task and namespace list methods signal
+`partial_result`. The overview and paginated identity responses include a
+partial flag. After an interrupted stop request, check the job status before
+deciding whether to retry. Fetch job output directly from the execution client.
+
 ## Links
 
 - API reference: [docs/api.md](https://github.com/xy200303/runbox/blob/main/docs/api.md)
 - Deployment and hardening: [docs/deployment.md](https://github.com/xy200303/runbox/blob/main/docs/deployment.md)
 - Changelog: [CHANGELOG.md](https://github.com/xy200303/runbox/blob/main/CHANGELOG.md)
+
+### Resource policies
+
+Use the management client with `policies.write` to set a per-identity upload limit
+for the `acme` namespace. In a cluster, the response describes the saved policy.
+Check the affected Workers for pending and failed policies before relying on it.
+
+```ts
+const target = { namespace: 'acme' }
+const view = await admin.updatePolicy(target, { max_upload_bytes: 4 * 1024 * 1024 })
+console.log(view.effective.max_upload_bytes, view.sources.max_upload_bytes)
+// To restore inheritance, send { max_upload_bytes: null }.
+```

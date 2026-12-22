@@ -1,7 +1,7 @@
 import type { WakuRouteProps } from 'fumapress'
 import { ArrowRight, ArrowUpRight, Files, SquareTerminal, FileDown } from 'lucide-react'
 import type { app } from '../../press.config'
-import summary from '../../../docs/benchmarks/data/summary.json'
+import summary from '../../../docs/benchmarks/data/v0.4.0/summary.json'
 import { Examples } from '../components/Examples'
 import { PullCommand } from '../components/PullCommand'
 import { repo, report, version } from '../site'
@@ -40,8 +40,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
           </a>
           <h1>{en ? <>A code sandbox<br />for <em>AI agents</em></> :
             <>AI Agent 的<br /><em>持久化</em>代码沙箱</>}</h1>
-          <p>{en ? 'Give every agent a persistent Linux workspace to edit code, run tests and build documents. Self-host Runbox in one Docker container.' :
-            '用 Docker 为每个智能体提供独立的 Linux 工作区。写代码、跑测试、编译文档，重连后文件和依赖都在。'}</p>
+          <p>{en ? 'Give every agent a persistent Linux workspace to edit code, run tests and build documents. Start with Docker and scale to multiple Workers.' :
+            '用 Docker 启动独立的 Linux 工作区。写代码、跑测试、编译文档，重连后文件和依赖都在。需要扩容时，SDK 可直连多个 Worker。'}</p>
           <div className="rb-actions">
             <a className="rb-primary" href={guide + '/quickstart'}>
               {en ? 'Get started' : '快速开始'}<ArrowRight size={17} />
@@ -80,8 +80,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         <div>
           <span className="rb-kicker">{en ? 'Benchmarks' : '性能实测'}</span>
           <h2>{en ? 'How fast is a request?' : '一次请求需要多久？'}</h2>
-          <p>{en ? 'Median of 60 warm samples on Linux with 2 CPUs, 2 GiB RAM, tmpfs and loopback. Adding 10,000 empty files raised the command time to 75.51 ms.' :
-            '在 2 CPU、2 GiB 内存的 Linux 容器中，使用回环网络和 tmpfs，预热后各测 60 次取中位数。工作区增加一万个空文件时，短命令耗时增至 75.51 ms。'}</p>
+          <p>{en ? 'Median of 60 warm samples on Linux with 2 CPUs, 2 GiB RAM, tmpfs and loopback. A separate 100-sample run with 300,000 source files measured 3.78 ms per short command at the median.' :
+            '在 2 CPU、2 GiB 内存的 Linux 容器中，使用回环网络和 tmpfs，预热后各测 60 次取中位数。另测 30 万个源文件的工作区，100 次短命令的中位耗时为 3.78 ms。'}</p>
           <a className="rb-link" href={root + '/validation'}>{en ? 'Explore test results' : '查看测试条件和完整结果'}<ArrowRight size={16} /></a>
         </div>
         <dl>
@@ -103,6 +103,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
 
       <footer className="rb-foot">
         <a className="rb-brand" href={root || '/'}><img alt="" width="32" height="32" src="/assets/logo.svg?v=star" />Runbox</a>
+        <a href={guide + '/operations'}>{en ? 'Console' : '管理控制台'}</a>
+        <a href={guide + '/cluster'}>{en ? 'Cluster' : '集群部署'}</a>
         <a href={repo}>GitHub</a>
         <a href="https://hub.docker.com/r/xy200303/runbox">Docker Hub</a>
         <a href={report}>{en ? 'Benchmark PDF' : 'PDF 报告'}</a>

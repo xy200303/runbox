@@ -9,7 +9,7 @@ description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go �
 ## 1. 启动容器
 
 ```bash
-export RUNBOX_API_KEY="$(openssl rand -hex 32)"
+export RUNBOX_TOKEN="$(openssl rand -hex 32)"
 
 docker run -d --name runbox \
   --read-only \
@@ -19,23 +19,24 @@ docker run -d --name runbox \
   --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
   --security-opt no-new-privileges:true \
   -p 127.0.0.1:8099:8099 \
-  -e RUNBOX_API_KEY="$RUNBOX_API_KEY" \
-  -v runbox-data:/workspace \
-  xy200303/runbox:v0.3.0
+  --cpus 2 --memory 2g --pids-limit 256 \
+  -e RUNBOX_TOKEN \
+  -v runbox-040-data:/workspace \
+  xy200303/runbox:v0.4.0
 ```
 
 ```bash
 curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"v0.3.0","uptime_seconds":2}
+# {"status":"healthy","version":"v0.4.0","uptime_seconds":2}
 ```
 
 上面使用固定版本的 full 镜像。其他标签提供不同的工具集。完整工具清单见[部署与加固](/guide/deploy)。
 
 | 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
-| `v0.3.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
-| `v0.3.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
-| `v0.3.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
+| `v0.4.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
+| `v0.4.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
+| `v0.4.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
 ## 2. 执行命令
 
@@ -43,7 +44,7 @@ curl -fsS http://localhost:8099/health
 
 ```bash
 curl -fsS http://localhost:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: application/json" \
   -d '{"command":"echo hello from runbox"}'
@@ -53,13 +54,13 @@ curl -fsS http://localhost:8099/v1/exec \
 {"exit_code":0,"stdout":"hello from runbox\n","files":[],"duration_ms":3}
 ```
 
-需要租户 + 用户两层结构时，换成 `X-Runbox-Namespace` 与 `X-Runbox-Principal` 这一对，规则见[身份模型](/guide/identity)。
+需要租户 + 用户两层结构时，换成 `X-Runbox-Namespace` 与 `X-Runbox-Identity` 这一对，规则见[身份模型](/guide/identity)。
 
 ## 3. 产出文件并按路径取回
 
 ```bash
 curl -fsS http://localhost:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: application/json" \
   -d '{"command":"mkdir -p out && echo hello > out/report.txt"}'
@@ -69,7 +70,7 @@ curl -fsS http://localhost:8099/v1/exec \
 
 ```bash
 curl -fsS "http://localhost:8099/v1/path?path=out/report.txt" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```
 
@@ -77,7 +78,7 @@ curl -fsS "http://localhost:8099/v1/path?path=out/report.txt" \
 
 ```bash
 curl -fsS "http://localhost:8099/v1/archive?path=out" \
-  -H "Authorization: Bearer $RUNBOX_API_KEY" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -o artifacts.tar
 ```
@@ -101,8 +102,8 @@ from runbox import Client, Identity
 
 client = Client(
     "http://127.0.0.1:8099",
-    api_key=os.environ["RUNBOX_API_KEY"],
-    identity=Identity(token="alice"),
+    token=os.environ["RUNBOX_TOKEN"],
+    identity=Identity("alice"),
 )
 client.write_text("hello.py", "print(6 * 7)")
 result = client.exec("python3 hello.py")
@@ -121,8 +122,8 @@ import { Client } from 'runbox-sdk'
 
 const client = new Client({
   baseUrl: 'http://127.0.0.1:8099',
-  apiKey: process.env.RUNBOX_API_KEY,
-  identity: { token: 'alice' },
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
 })
 
 const result = await client.exec('python3 -c "print(6 * 7)"')
@@ -149,8 +150,8 @@ import (
 func main() {
     client, err := sandbox.NewClient(sandbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
-        APIKey: os.Getenv("RUNBOX_API_KEY"),
-        Identity: sandbox.TokenIdentity("alice"),
+        Token: os.Getenv("RUNBOX_TOKEN"),
+        Identity: sandbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
     result, err := client.Run(context.Background(),
@@ -171,16 +172,16 @@ func main() {
 git clone https://github.com/xy200303/runbox.git
 cd runbox
 cp .env.example .env
-# 用 openssl rand -hex 32 生成密钥，把结果填入 .env 的 RUNBOX_API_KEY
+# 用 openssl rand -hex 32 生成密钥，把结果填入 .env 的 RUNBOX_TOKEN
 docker compose up -d --build
 ```
 
-构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用 0.3.0 或更高版本的服务端和 SDK。
+构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用 0.4.0 或更高版本的服务端和 SDK。
 
 ## 下一步
 
 - [Agent 接入](/guide/agent) · 流式执行、后台任务、终端、补丁与 MCP。
 - [编译中文 LaTeX](/guide/latex) · 从写入源文件到下载 PDF。
-- [身份模型](/guide/identity)：两种身份写法、规范化、UID 分配与隔离边界。
-- [HTTP 接口](/guide/api)：执行、上传、下载、列表与配额。
-- [部署与加固](/guide/deploy)：卷、能力集、egress 与硬配额怎么做。
+- [身份模型](/guide/identity) · 两种身份写法、规范化、UID 分配与隔离边界。
+- [HTTP 接口](/guide/api) · 执行、上传、下载、会话与权限。
+- [部署与加固](/guide/deploy) · 数据卷、能力集和网络策略。

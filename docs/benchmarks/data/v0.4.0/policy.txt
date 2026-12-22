@@ -1,0 +1,8 @@
+standalone scope enforcement and unsupported kernel policy rejection passed
+standalone global, namespace and identity upload limits, atomic rejection, stdout and timeout passed
+standalone live admission, explicit zero, inheritance reset and scoped audit passed
+standalone persistent limits after restart passed
+cluster scope enforcement and unsupported kernel policy rejection passed
+cluster global, namespace and identity upload limits, atomic rejection, stdout and timeout passed
+cluster live admission, explicit zero, inheritance reset and scoped audit passed
+cluster persistent limits after restart passed

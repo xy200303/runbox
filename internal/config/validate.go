@@ -2,16 +2,51 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/internal/resource"
 )
 
 // Validate rejects combinations that would be unsafe or nonsensical.
 func (c Config) Validate() error {
+	if c.DBDriver != "sqlite" && c.DBDriver != "postgres" {
+		return fmt.Errorf("RUNBOX_DB_DRIVER must be sqlite or postgres")
+	}
+	if (c.DBDriver == "postgres") != (strings.TrimSpace(c.DBDSN) != "") {
+		return fmt.Errorf("set RUNBOX_DB_DSN only and always for postgres")
+	}
+	if c.CacheDriver != "memory" && c.CacheDriver != "redis" {
+		return fmt.Errorf("RUNBOX_CACHE_DRIVER must be memory or redis")
+	}
+	if c.CacheDriver == "redis" {
+		uri, err := url.Parse(c.RedisURL)
+		if err != nil || uri.Hostname() == "" || (uri.Scheme != "redis" && uri.Scheme != "rediss") {
+			return fmt.Errorf("RUNBOX_REDIS_URL must be an absolute Redis URL")
+		}
+	} else if c.RedisURL != "" {
+		return fmt.Errorf("RUNBOX_REDIS_URL requires redis cache")
+	}
 	if strings.TrimSpace(c.Addr) == "" {
 		return fmt.Errorf("RUNBOX_ADDR must not be empty")
 	}
-	if c.APIKey == "" && !c.AllowAnonymous {
-		return fmt.Errorf("RUNBOX_API_KEY is required (set RUNBOX_ALLOW_ANONYMOUS=1 only for local development)")
+	if err := c.validateCluster(); err != nil {
+		return err
+	}
+	if c.Role != Worker && c.Token == "" && !c.AllowAnonymous {
+		return fmt.Errorf("RUNBOX_TOKEN is required (set RUNBOX_ALLOW_ANONYMOUS=1 only for local development)")
+	}
+	if c.AdminEnabled {
+		if c.AllowAnonymous {
+			return fmt.Errorf("management requires authenticated data access")
+		}
+		if strings.TrimSpace(c.AdminAddr) == "" || c.AdminAddr == c.Addr {
+			return fmt.Errorf("RUNBOX_ADMIN_ADDR must use a separate listener")
+		}
+		if c.AdminToken != "" && c.Token == c.AdminToken {
+			return fmt.Errorf("management and business tokens must differ")
+		}
 	}
 	if c.MaxAttachments <= 0 {
 		return fmt.Errorf("RUNBOX_MAX_ATTACHMENTS must be positive")
@@ -36,11 +71,17 @@ func (c Config) Validate() error {
 
 // Validate checks the invariants required by the execution engine.
 func (c Runner) Validate() error {
+	if c.Network.Object != "" && c.CgroupRoot == "" {
+		return fmt.Errorf("RUNBOX_NETWORK_BPF_OBJECT requires RUNBOX_CGROUP_ROOT")
+	}
+	if c.Network.Object == "" && (c.Network.AllowCIDRs != "" || c.Network.ProtectedCIDRs != "") {
+		return fmt.Errorf("network CIDRs require RUNBOX_NETWORK_BPF_OBJECT")
+	}
 	if strings.TrimSpace(c.Root) == "" {
 		return fmt.Errorf("RUNBOX_ROOT must not be empty")
 	}
-	if c.MaxConcurrency <= 0 || c.MaxConcurrency > 4096 {
-		return fmt.Errorf("RUNBOX_MAX_CONCURRENCY must be between 1 and 4096")
+	if err := c.GatewayLimits().Validate(); err != nil {
+		return err
 	}
 	if c.UIDMin < 1 || c.UIDMax <= c.UIDMin || c.UIDMax > 1<<31 || c.UIDMax-c.UIDMin > 100000 {
 		return fmt.Errorf("RUNBOX_UID_MIN/RUNBOX_UID_MAX must form a range of 1..100000 below 2^31")
@@ -54,7 +95,7 @@ func (c Runner) Validate() error {
 	if c.MaxStdoutBytes < 1024 {
 		return fmt.Errorf("RUNBOX_MAX_STDOUT_BYTES must be at least 1024")
 	}
-	if c.MaxOutputFiles < 0 || c.MaxOutputBytes < 0 || c.QuotaBytes < 0 {
+	if c.MaxOutputFiles < 0 || c.MaxOutputBytes < 0 {
 		return fmt.Errorf("limits must not be negative")
 	}
 	if c.MaxBatchFiles <= 0 || c.MaxBatchBytes <= 0 {
@@ -67,4 +108,10 @@ func (c Runner) Validate() error {
 		return fmt.Errorf("RUNBOX_MAX_TIMEOUT must be >= RUNBOX_DEFAULT_TIMEOUT > 0")
 	}
 	return nil
+}
+
+func (c Runner) GatewayLimits() resource.Limits {
+	return resource.Limits{
+		RetentionSeconds: int(c.Retention / time.Second), SweepIntervalSeconds: int(c.SweepInterval / time.Second),
+		MaxConcurrency: c.MaxConcurrency, MaxIdentityConcurrency: c.MaxIdentityConcurrency, MaxQueue: c.MaxQueue, MinFreeBytes: c.MinFreeBytes, MinFreeInodes: c.MinFreeInodes}
 }

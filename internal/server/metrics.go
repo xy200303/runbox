@@ -18,10 +18,11 @@ type metrics struct {
 	requests4xx atomic.Int64
 	requests5xx atomic.Int64
 
-	execTotal   atomic.Int64
-	execTimeout atomic.Int64
-	execBusy    atomic.Int64
-	execOther   atomic.Int64
+	routesResolved atomic.Int64
+	execTotal      atomic.Int64
+	execTimeout    atomic.Int64
+	execBusy       atomic.Int64
+	execOther      atomic.Int64
 
 	uploadBytes      atomic.Int64
 	downloadBytes    atomic.Int64
@@ -64,6 +65,10 @@ func (m *metrics) write(w http.ResponseWriter, version string, uptime time.Durat
 	fmt.Fprintf(w, "runbox_requests_total{status=\"3xx\"} %d\n", m.requests3xx.Load())
 	fmt.Fprintf(w, "runbox_requests_total{status=\"4xx\"} %d\n", m.requests4xx.Load())
 	fmt.Fprintf(w, "runbox_requests_total{status=\"5xx\"} %d\n", m.requests5xx.Load())
+
+	fmt.Fprintf(w, "# HELP runbox_routes_resolved_total Worker routes issued by this controller.\n")
+	fmt.Fprintf(w, "# TYPE runbox_routes_resolved_total counter\n")
+	fmt.Fprintf(w, "runbox_routes_resolved_total %d\n", m.routesResolved.Load())
 
 	fmt.Fprintf(w, "# HELP runbox_exec_total Commands accepted for execution.\n")
 	fmt.Fprintf(w, "# TYPE runbox_exec_total counter\n")

@@ -19,13 +19,29 @@ var version = "dev"
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	check := flag.Bool("check", false, "validate configuration and exit")
+	role := flag.String("role", os.Getenv("RUNBOX_ROLE"), "standalone, controller or worker")
 	flag.Parse()
+	if flag.Arg(0) == "admin" {
+		if err := adminCommand(flag.Args()); err != nil {
+			fmt.Fprintln(os.Stderr, "runboxd:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *showVersion {
 		fmt.Println(version)
 		return
 	}
 
-	cfg, err := config.Load()
+	cfg, err := config.FromEnv(func(name string) string {
+		if name == "RUNBOX_ROLE" {
+			return *role
+		}
+		return os.Getenv(name)
+	})
+	os.Unsetenv("RUNBOX_JOIN_TOKEN")
+	os.Unsetenv("RUNBOX_RESTORE_TOKEN")
+	os.Unsetenv("RUNBOX_JOIN_KEY")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "runboxd:", err)
 		os.Exit(2)

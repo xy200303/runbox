@@ -1,0 +1,18 @@
+UTC: 2026-12-22T06:07:18Z
+runboxd sha256: 15a11744b0adb987761701c33b8106cf82bcdbe6fec616ad24b674ac9b7c2973
+sha256:c1ab0f3b22722e32ce978dd33bd1318307b533653f02884c59dc8ec980e5ebb3
+postgres:17-alpine sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+redis:7-alpine sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7
+sqlite memory passed
+sqlite redis passed
+postgres memory passed
+postgres redis passed
+PostgreSQL state and audit checked
+postgres:18-alpine sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+redis:8-alpine sha256:21090af93f8324db2f0f0f4f38a7c60369d47d917e000c3423d89d2ae2883537
+sqlite memory passed
+sqlite redis passed
+postgres memory passed
+postgres redis passed
+PostgreSQL state and audit checked
+100 rounds, 600 writes, 100 reads, 500 rejected replays, all files intact

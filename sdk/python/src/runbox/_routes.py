@@ -1,0 +1,67 @@
+"""Per-client route lookups. No lock is held during network or workspace I/O."""
+
+import threading
+import time
+import urllib.parse
+from concurrent.futures import Future
+
+from .errors import RunboxError
+
+
+def valid_origin(value):
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return False
+    try:
+        u = urllib.parse.urlsplit(value)
+        return (bool(u.hostname) and u.username is None and u.port != 0
+                and value == "https://" + u.netloc and not value.endswith(":")
+                and "\\" not in value and not any(c.isspace() for c in value))
+    except ValueError:
+        return False
+
+
+class Routes:
+    def __init__(self, controller):
+        self._controller = controller
+        self._lock = threading.Lock()
+        self._entries = {}
+        self._pending = {}
+
+    def resolve(self, key, lookup):
+        with self._lock:
+            cached = self._entries.get(key)
+            if cached and time.monotonic() < cached[0]:
+                return cached[1].copy()
+            pending = self._pending.get(key)
+            if pending is None:
+                self._pending[key] = future = Future()
+        if pending is not None:
+            return pending.result().copy()
+        try:
+            start = time.monotonic()
+            route = lookup()
+            if not isinstance(route, dict):
+                raise RunboxError(0, "invalid_route", "invalid route response")
+            token, ttl = route.get("access_token"), route.get("expires_in")
+            if (not valid_origin(route.get("endpoint")) or route["endpoint"] == self._controller
+                    or not route.get("node_id") or type(ttl) is not int or not 0 < ttl <= 86400
+                    or not isinstance(token, str) or not token or any(c.isspace() for c in token)):
+                raise RunboxError(0, "invalid_route", "invalid cluster route")
+            with self._lock:
+                self._entries[key] = (start + ttl - min(ttl / 5, 30), route)
+                if len(self._entries) > 4096:
+                    del self._entries[next(iter(self._entries))]
+            future.set_result(route)
+            return route.copy()
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                del self._pending[key]
+
+    def forget(self, key, token):
+        with self._lock:
+            entry = self._entries.get(key)
+            if entry and entry[1]["access_token"] == token:
+                del self._entries[key]
