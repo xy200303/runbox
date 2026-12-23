@@ -1,0 +1,88 @@
+---
+icon: CloudUpload
+title: 网页直传与预签名链接
+description: 让浏览器通过一次性 URL 把文件直接交给 Worker。包含后端签发、前端 PUT、下载和跨域排查示例。
+---
+
+## 先选文件走哪条路
+
+假设 Alice 要上传 5 MiB 的 PDF。文件最终放在她的工作区 `inbox/report.pdf`。有两种接入方式。
+
+| 使用场景 | 文件经过哪里 | 网页拿到什么 |
+| --- | --- | --- |
+| Worker 只在内网，或后端需要检查文件内容 | 浏览器 → 业务后端 → Worker | 网站自己的上传结果 |
+| Worker 提供浏览器可访问的 HTTPS 地址，希望节省后端带宽 | 浏览器 → Worker | 限时、单次使用的预签名 URL |
+
+第一种方式直接用 [SDK 流式上传](/guide/files)，不需要临时文件。第二种与 [COS 预签名 URL](https://cloud.tencent.com/document/product/436/35153) 的使用方式相似。签名由 Runbox 验证，不能与云厂商的存储接口混用。
+
+> 预签名链接需要 v0.4.1 或更高版本的服务和 SDK。v0.4.0 的一次性 Bearer 凭证仍可使用。可在目标数据节点的 `/v1/capabilities` 检查 `features.presigned_urls`。
+
+## 后端授权，浏览器传文件
+
+<CallFlow kind="transfer" lang="zh" />
+
+图中省略了 SDK 首次向 [Controller 查询 Worker 地址](/guide/cluster)的步骤。执行命令和申请链接都由业务后端发起。业务 Token、Worker JWT、完整路由响应都留在后端。
+
+## 第一步，在你的后端签发链接
+
+网站校验登录状态及上传权限。下面假设当前登录用户已确认是 `acme` 的 `alice`。多用户应用要根据服务端会话选择身份、文件路径和大小上限。将 `upload_link()` 挂到你的网站接口 `POST /api/report/upload-url`，并让响应禁止缓存。
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="https://control.example.com",
+    token=os.environ["RUNBOX_TOKEN"],
+    namespace="acme",
+    identity="alice",
+    cluster=True,
+)
+
+def upload_link():
+    return {"url": sandbox.presign(
+        "PUT", "inbox/report.pdf", max_bytes=5 * 1024 * 1024,
+        origin="https://app.example.com", ttl_seconds=60,
+    )}
+```
+
+单机使用浏览器能访问的 HTTPS 服务地址，去掉 `cluster=True`。Go 调用 `sandbox.Presign(ctx, request)`，Node.js 用 `await sandbox.presign(request)`。`origin` 填写网站的源地址，包括协议、域名和非默认端口，不带路径或末尾斜杠。
+
+## 第二步，网页上传原始字节
+
+把文件选择框中的 `File` 传给下面的函数。第一个请求发给你的网站，第二个请求直接发到 Worker。保留 URL 的所有查询参数，使用原始文件作为正文。无需拼接路径、设置身份头或添加 Authorization。
+
+```js
+async function upload(file) {
+  const grant = await fetch('/api/report/upload-url', { method: 'POST' })
+  if (!grant.ok) throw new Error('Cannot authorize upload: ' + grant.status)
+  const { url } = await grant.json()
+  const result = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!result.ok) throw new Error('Upload failed: ' + result.status)
+}
+```
+
+新建返回 `201`，覆盖返回 `200`。如果多个上传指向同一路径，调用方应协调写入顺序或使用独立文件名。
+
+## 下载与重试
+
+后端为生成的文件另签一条 GET 链接。网页用 `fetch(url, { credentials: 'omit' })` 读取响应。绑定网站来源时，推荐用跨域 fetch，直接粘贴到地址栏可能缺少对应的 Origin。
+
+```python
+url = sandbox.presign(
+    "GET", "out/report.pdf", max_bytes=20 * 1024 * 1024,
+    origin="https://app.example.com",
+)
+```
+
+- 默认有效 60 秒，最长 300 秒，受签发方凭证剩余时间限制。附件内容不会写进 URL。
+- 链接只能使用一次。跨域 OPTIONS 预检不消耗链接。上传中断、到期或节点重启后，先检查文件是否已写入，再按需重新签发。
+- 签名链接本身具有访问权限。使用 HTTPS，在代理、访问分析和错误收集工具里去掉查询参数。不要把完整链接写入日志。
+- `403` 先核对来源、请求方法和 URL，`413` 检查大小上限，`415` 检查 Content-Type。详见[故障排查](/guide/troubleshooting)。

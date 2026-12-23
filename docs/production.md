@@ -8,7 +8,7 @@ A trusted application authorizes end users. It supplies a scoped business token,
 
 - Standalone clients contact the runner directly. Defaults are SQLite and an in-memory cache. PostgreSQL and Redis can be selected independently.
 - Cluster clients contact the Controller for placement. The SDK uses a short-lived credential to reach the assigned Worker directly for commands, interactive sessions, logs and file transfers. Each Worker needs its own persistent volume and a reachable HTTPS endpoint.
-- Place the admin listener on a private network with a separate HTTPS origin. Protect admin credentials separately. Use the [console](console-v0.4.0.zh-CN.md) to edit budgets, review effective policy and track Worker acknowledgements.
+- Place the admin listener on a private network with a separate HTTPS origin. Protect admin credentials separately. Use the [Admin](admin-v0.4.0.zh-CN.md) to edit budgets, review effective policy and track Worker acknowledgements.
 
 ## Hard prerequisites
 

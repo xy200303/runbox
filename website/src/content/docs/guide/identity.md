@@ -32,4 +32,4 @@ def workspace_key(identity, namespace=None):
 
 ## 隔离边界
 
-Linux 命令与文件进程使用该身份的 UID/GID。卷标记、UID 映射和工作区必须一起备份。服务拒绝越界路径，保留期清理会跳过活跃身份。各身份仍共享宿主机内核。请为敌对负载另设隔离边界。参阅[部署](/guide/deploy)和[管理控制台](/guide/operations)。
+Linux 命令与文件进程使用该身份的 UID/GID。卷标记、UID 映射和工作区必须一起备份。服务拒绝越界路径，保留期清理会跳过活跃身份。各身份仍共享宿主机内核。请为敌对负载另设隔离边界。参阅[部署](/guide/deploy)和[Admin](/guide/operations)。

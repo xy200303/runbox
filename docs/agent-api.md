@@ -1,6 +1,6 @@
 # Agent protocols and SDKs
 
-Use matching v0.4.0 releases for the runner and SDKs. Use `GET /v1/capabilities`
+Use matching v0.4.1 releases for the runner and SDKs. Use `GET /v1/capabilities`
 to check `features.text_api`, `apply_patch`, `jobs`, `exec_stream`,
 `terminal` and `mcp`. Earlier images may lack these endpoints.
 

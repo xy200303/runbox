@@ -4,7 +4,7 @@ title: Agent 接入
 description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式命令、后台任务与交互式终端。
 ---
 
-以下操作需要 Runbox 0.4.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `client`。接入时使用[相同的身份头](/guide/identity)，将业务 Token 保存在服务端。
+以下操作需要 Runbox 0.4.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `sandbox`。接入时使用[相同的身份头](/guide/identity)，将业务 Token 保存在服务端。
 
 ## 选择执行方式
 
@@ -22,10 +22,10 @@ Go、Python 和 Node.js SDK 均支持这些操作。文件上传下载继续走 
 用 `exec` 运行原生命令。例如按名称找 Python 文件，用 `rg --files -g '*.py'`。用 `rg -n` 定位代码，或用 `rg --json` 取得结构化结果。ripgrep 的退出码 1 表示没有匹配。
 
 ```python
-client.write_text("hello.py", "print('hello')\n")
-print(client.exec("rg -n -F -- hello hello.py")["stdout"])
-print(client.read_text("hello.py", start_line=1, end_line=1))
-client.edit_text("hello.py", [
+sandbox.write_text("hello.py", "print('hello')\n")
+print(sandbox.exec("rg -n -F -- hello hello.py")["stdout"])
+print(sandbox.read_text("hello.py", start_line=1, end_line=1)["content"])
+sandbox.edit_text("hello.py", [
     {"old_text": "hello", "new_text": "Runbox", "start_line": 1}
 ])
 ```
@@ -37,7 +37,7 @@ client.edit_text("hello.py", [
 `POST /v1/exec/stream` 逐行返回 NDJSON。代理需要关闭响应缓冲。标准输出和错误输出分开返回，每条记录可能只包含一行的一部分。
 
 ```python
-for event in client.exec_stream("python3 -u hello.py"):
+for event in sandbox.exec_stream("python3 -u hello.py"):
     if event["type"] in ("stdout", "stderr"):
         print(event["data"], end="")
     elif event["type"] == "exit":
@@ -49,27 +49,27 @@ for event in client.exec_stream("python3 -u hello.py"):
 ## 后台任务
 
 ```python
-job = client.start_job("python3 -m unittest discover", timeout=120)
+job = sandbox.start_job("python3 -m unittest discover", timeout=120)
 offset = 0
 while True:
-    page = client.job_output(job["id"], offset=offset, wait_ms=10000)
+    page = sandbox.job_output(job["id"], offset=offset, wait_ms=10000)
     if page["dropped_bytes"]:
         print("早期日志已滚动")
     print(page["output"], end="")
     if page["done"]:
         break
     offset = page["next_offset"]
-print(client.job(job["id"])["status"])
+print(sandbox.job(job["id"])["status"])
 ```
 
-用 `client.jobs()` 列出任务，`client.stop_job(job["id"])` 主动停止。日志最多保留 1 MiB，还受标准输出上限约束。需要完整日志时，把命令输出重定向到工作区文件。任务状态和日志在服务重启时清除。
+用 `sandbox.jobs()` 列出任务，`sandbox.stop_job(job["id"])` 主动停止。日志最多保留 1 MiB，还受标准输出上限约束。需要完整日志时，把命令输出重定向到工作区文件。任务状态和日志在服务重启时清除。
 
 ## WebSocket 终端
 
 交互式 Linux PTY 在同一连接内保留 Shell 状态。使用 `input` 输入，`resize` 改变窗口尺寸，`interrupt` 发送 Ctrl+C。服务端在握手时读取认证头与身份头，浏览器应通过受信任的后端代理连接。
 
 ```python
-with client.terminal() as term:
+with sandbox.terminal() as term:
     term.send("resize", cols=120, rows=36)
     term.send("input", data="pwd\nexit\n")
     while True:
@@ -93,8 +93,8 @@ with client.terminal() as term:
 运行 `python -m pip install 'runbox-sdk[mcp]'` 安装含 MCP 的 Python 客户端。
 
 ```python
-async def inspect(client):
-    async with client.mcp() as session:
+async def inspect(sandbox):
+    async with sandbox.mcp() as session:
         return await session.call_tool(
             "execute_command", {"command": "rg --files"}
         )
@@ -107,12 +107,12 @@ async def inspect(client):
 选择 `shell`、`python` 或 `node`，可跨请求保留变量、工作目录和导入的包。用打印语句输出结果。同一个解释器按顺序处理代码，多个会话和普通命令通过同一资源网关并行执行。执行超时会关闭会话，需要断线后继续执行时选后台任务。
 
 ```python
-session = client.create_session("python", idle_timeout_seconds=30, lifetime_seconds=120)
+session = sandbox.create_session("python", idle_timeout_seconds=30, lifetime_seconds=120)
 try:
-    client.exec_session(session["id"], "values = [12, 30]")
-    print(client.exec_session(session["id"], "print(sum(values))")["stdout"])
+    sandbox.exec_session(session["id"], "values = [12, 30]")
+    print(sandbox.exec_session(session["id"], "print(sum(values))")["stdout"])
 finally:
-    client.close_session(session["id"])
+    sandbox.close_session(session["id"])
 ```
 
 MCP · `create_session`, `list_sessions`, `get_session`, `exec_session`, `close_session`.

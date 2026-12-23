@@ -24,7 +24,7 @@ func (s *Server) authorize(purpose, permission string) gin.HandlerFunc {
 		var token auth.Token
 		if s.cfg.AllowAnonymous && purpose == auth.Business {
 			token = auth.Token{Grant: auth.Grant{Purpose: auth.Business, Permissions: []string{auth.Read, auth.Write, auth.Execute, auth.DeleteWorkspace, auth.Metrics}}}
-		} else if purpose == auth.Admin && s.cfg.ConsoleEnabled && len(c.Request.Header.Values("Authorization")) == 0 {
+		} else if purpose == auth.Admin && s.cfg.AdminUIEnabled && len(c.Request.Header.Values("Authorization")) == 0 {
 			var err error
 			token, _, _, err = s.session(c)
 			if err != nil {

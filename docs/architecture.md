@@ -1,6 +1,6 @@
-# Runbox v0.4.0 architecture
+# Runbox v0.4.1 architecture
 
-The Linux service ships as `runboxd` with an optional embedded management console. Standalone deployments keep the workspace and control state on one host. A cluster separates placement and management from the execution path. See the [design and acceptance criteria](design-v0.4.0.zh-CN.md) and [previous architecture](https://github.com/xy200303/runbox/blob/v0.3.0/docs/architecture.md).
+The Linux service ships as `runboxd` with an optional embedded Admin UI. Standalone deployments keep the workspace and control state on one host. A cluster separates placement and management from the execution path. See the [design and acceptance criteria](design-v0.4.0.zh-CN.md) and [previous architecture](https://github.com/xy200303/runbox/blob/v0.3.0/docs/architecture.md).
 
 ## Request paths
 
@@ -32,7 +32,7 @@ Operator or management SDK ──► separate management listener
 | `internal/resource`, `settings` | Admission, resource accounting, policy inheritance and configuration changes |
 | `internal/node`, `scheduler` | Registration, placement, route signing, leases and relocation |
 | `internal/store`, `infrastructure` | GORM persistence, volume binding and cache access |
-| `console` | React management console built with Vite and embedded with Go |
+| `admin` | React Admin UI built with Vite and embedded with Go |
 | `sdk` | Go, Python and Node clients for execution and administration |
 | `deploy` | Image definitions, package installers, optional network program and Compose overrides |
 | `website` | Bilingual documentation, static search and published measurements |

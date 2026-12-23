@@ -1,12 +1,21 @@
 # Changelog
 
+## 0.4.1 — 2026-12-23
+
+- Upload and download directly from a browser using single-use, short-lived URLs. Issue a link with `Client.Presign` in Go or `Client.presign` in Python and Node.js. The business token and Worker JWT stay on your backend. Existing transfer credentials still work.
+- Use `Client` for sandbox requests and `AdminClient` for management. The embedded UI, build targets and configuration now use the Admin name. `RUNBOX_ADMIN_UI_ENABLED` takes precedence over the older `RUNBOX_CONSOLE_ENABLED` setting.
+- Follow a report from source to PDF in the new [architecture guide](https://runbox.xyun.dev/en/guide/architecture). The bilingual documentation includes diagrams, SDK initialization, token selection, file editing and troubleshooting.
+- Download the expanded [benchmark report](https://runbox.xyun.dev/en/validation) with 12 figures, 25 tables and reproducible samples. It measures the v0.4.0 development build. Presigned transfers are covered by separate integration tests.
+
+Upgrading from v0.4.0 keeps the existing database and workspaces. Update the server and SDK together to use [presigned URLs](https://runbox.xyun.dev/en/guide/transfers).
+
 ## 0.4.0 — 2026-12-22
 
 This release requires matching SDKs, a new database and a fresh data volume. Back up your instance and export files before switching.
 
 - Replace API keys with business and management tokens. Keep one stable identity, with an optional namespace, across token rotations.
 - Upload to an exact relative path with `PUT /v1/path`. Batch uploads and command attachments use an ordered path manifest. Linux file operations run under the workspace UID.
-- Run concurrent commands and transfers by default. Configure resource budgets, cleanup, queueing and volume thresholds in the embedded console. Delegated Linux hosts can enforce identity cgroup and network policies.
+- Run concurrent commands and transfers by default. Configure resource budgets, cleanup, queueing and volume thresholds in Runbox Admin. Delegated Linux hosts can enforce identity cgroup and network policies.
 - Reuse shell, Python or Node interpreter sessions through HTTP, MCP or any SDK.
 - Deploy a Controller with PostgreSQL and Redis. Enroll Workers using a shared join token, route SDK traffic directly and recover an offline volume with a single-use grant.
 - Integrate the management listener through OpenAPI or the Go, Python and Node management clients.

@@ -1,6 +1,6 @@
 # Runbox v0.4.0 集群联调
 
-下文给出 v0.4.0 的集群接口和本地验证方法，发布验收项目见[设计第 8 节](design-v0.4.0.zh-CN.md#8-发布与验收)。
+下文给出 v0.4 系列的集群接口和本地验证方法，预签名 URL 从 v0.4.1 开始支持，发布验收项目见[设计第 8 节](design-v0.4.0.zh-CN.md#8-发布与验收)。
 
 ## 请求路径
 
@@ -59,7 +59,7 @@ const client = new Client({
 const result = await client.exec('pwd', { skipOutputs: true })
 ```
 
-业务后端可通过 `Resolve(ctx)`、`resolve()` 读取 Worker 地址。向浏览器提供直传能力时，使用 SDK 申请限定方法、路径、大小和来源的一次性传输 Token。只向浏览器返回 Worker 地址和此次传输所需的信息。业务 Token 和 Worker 访问 Token 保留在后端。
+后端 SDK 复用 Worker JWT 执行、上传和下载。需要网页直传时，调用 `sandbox.Presign`（Go）或 `sandbox.presign`（Python、Node.js）取得单次有效的 HTTPS URL。只向网页返回这个链接。Worker 使用 `RUNBOX_ADVERTISE_URL` 构造链接，浏览器必须能访问该来源。完整路由、业务 Token 和 Worker JWT 留在后端。参阅[网页直传时序图](https://runbox.xyun.dev/guide/transfers)。
 
 ## 启动与加入
 
@@ -74,7 +74,7 @@ Controller 和每个 Worker 各用独立持久卷。各服务使用 `RUNBOX_ROOT
 
 容器健康检查始终连接本容器的回环端口，根据服务内 TLS 配置选择 HTTP 或 HTTPS。HTTPS 默认使用当前角色的公告地址校验证书，单机模式默认使用 127.0.0.1。证书使用其他域名时可设置 `RUNBOX_HEALTH_ORIGIN`。使用私有 CA 时挂载 CA 证书并设置 `SSL_CERT_FILE`。外部反向代理终止 TLS 时容器内仍然使用 HTTP。
 
-可在[管理控制台](console-v0.4.0.zh-CN.md#添加-worker)生成加入命令。默认需要人工批准。不同 Worker 可以使用同一个 Join Token，获批后各自通过独立的节点凭据续约。挂载原卷并保持原地址不变，重启时可以移除 Join Token。暂停加入、轮换 Join Token 均不撤销已注册的节点。控制面重启后从数据库读取当前加入策略与凭据。缺少原加密密钥时，读取原文和轮换会被拒绝。
+可在[Admin](admin-v0.4.0.zh-CN.md#添加-worker)生成加入命令。默认需要人工批准。不同 Worker 可以使用同一个 Join Token，获批后各自通过独立的节点凭据续约。挂载原卷并保持原地址不变，重启时可以移除 Join Token。暂停加入、轮换 Join Token 均不撤销已注册的节点。控制面重启后从数据库读取当前加入策略与凭据。缺少原加密密钥时，读取原文和轮换会被拒绝。
 
 管理 API 均使用 `/admin/v1` 前缀。
 
@@ -91,7 +91,7 @@ Controller 和每个 Worker 各用独立持久卷。各服务使用 `RUNBOX_ROOT
 
 ## 跨节点监控与停止任务
 
-控制台和管理 SDK 使用同一组管理接口。`monitor.read` 允许查看授权范围内的工作负载。可选查询参数 `namespace=acme` 缩小范围，`namespace=` 选择无命名空间的身份，省略时覆盖全部已授权范围。按租户授权的 Token 访问范围外的筛选条件会返回 403。
+Admin 和管理 SDK 使用同一组管理接口。`monitor.read` 允许查看授权范围内的工作负载。可选查询参数 `namespace=acme` 缩小范围，`namespace=` 选择无命名空间的身份，省略时覆盖全部已授权范围。按租户授权的 Token 访问范围外的筛选条件会返回 403。
 
 | 操作 | 管理路径 | Go / Python / Node |
 | --- | --- | --- |
@@ -123,7 +123,7 @@ PYTHONPATH=sdk/python/src RUNBOX_TEST_SDKS=1 TEST_IMAGE=runbox:dev-040 \
 
 普通重启沿用原卷、地址和 Node Token。若只需暂时停止新分配，先排空，再调用 `POST /admin/v1/nodes/{id}/resume`。恢复调度要求心跳健康、网关已同步、所有身份的策略都已确认。排空期间已有身份仍可工作。
 
-1. 暂停业务接入。通过控制台排空，等待任务结束，再停止源 Worker。确认源实例不会被编排系统重启，并在存储层撤销它的写权限。失联只能说明心跳中断。
+1. 暂停业务接入。通过 Admin 排空，等待任务结束，再停止源 Worker。确认源实例不会被编排系统重启，并在存储层撤销它的写权限。失联只能说明心跳中断。
 2. 离线移动或恢复该节点独占的完整卷。保留 `.runbox-volume`、`state/`、`workspaces/`、数字 UID/GID、权限和 ACL。核对恢复点、文件与身份映射。不要合并不同 Worker 的 SQLite 数据库。
 3. 等到 `lease_until` 之后至少 5 秒。具有 `nodes.write` 的管理员在节点页输入原 `volume_id`、目标 HTTPS 源地址并确认旧写入者已隔离。等效调用为 `POST /admin/v1/nodes/{id}/relocate`，正文为 `{"volume_id":"原卷标识","endpoint":"https://worker-new.example.com","source_fenced":true}`。确认字段是操作员声明，Runbox 无法代替存储系统断开源主机。
 4. Controller 在同一事务中撤销旧 Node Token，更新地址及租约代次，清空回执并保留全部身份归属。响应中的 `restore_token` 只显示一次，有效期 15 分钟。将其作为 `RUNBOX_RESTORE_TOKEN` 注入目标 Worker，并移除 `RUNBOX_JOIN_TOKEN`。正确挂载原卷、设置新 `RUNBOX_ADVERTISE_URL` 后启动。注册成功后移除恢复变量。若凭据过期或注册响应丢失，在旧写入者仍被隔离时重新签发。

@@ -60,6 +60,7 @@ export default app.config({
         githubUrl: repo,
         links: [
           { url: base + '/guide/quickstart', text: en ? 'Guides' : '使用指南', on: 'nav' },
+          { url: base + '/guide/architecture', text: en ? 'How it works' : '工作原理', on: 'nav' },
           { url: base + '/guide/api', text: 'API', on: 'nav' },
           { url: base + '/validation', text: en ? 'Benchmarks' : '测试报告', on: 'nav' },
         ],

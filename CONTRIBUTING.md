@@ -73,7 +73,7 @@ Open [Actions](https://github.com/xy200303/runbox/actions), select a workflow, t
 
 | Workflow | What runs |
 | --- | --- |
-| [ci](.github/workflows/ci.yml) | Go, Python, Node and website checks. Select `full` to include artifact uploads, Linux kernel tests, all three images, the console and multi-node integration. |
+| [ci](.github/workflows/ci.yml) | Go, Python, Node and website checks. Select `full` to include artifact uploads, Linux kernel tests, all three images, the Admin UI and multi-node integration. |
 | [security](.github/workflows/security.yml) | Dependency and image checks on demand. There is no scheduled scan. |
 | [pages](.github/workflows/pages.yml) | Build and deploy the documentation from `main`. Run this separately when the site needs updating. |
 | [docker](.github/workflows/docker.yml) | Publish the selected image or all three. Branches publish `edge` tags. Version tags also update the corresponding `latest` tags. |
@@ -89,7 +89,7 @@ gh workflow run ci.yml --ref my-branch -f full=true
 
 ## Releases
 
-1. Set the Go, Python, Node, console and website versions together. Add the version section to `CHANGELOG.md`. Run `python validation/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
+1. Set the Go, Python, Node, Admin and website versions together. Add the version section to `CHANGELOG.md`. Run `python validation/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
 2. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`.
 3. After approval, push the `vX.Y.Z` tag. Go consumers use this repository tag directly. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
 4. Review the results, including Chinese LaTeX compilation in the full image. The GitHub Release includes the changelog, PDF and report sources. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun the failed jobs.

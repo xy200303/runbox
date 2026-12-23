@@ -40,7 +40,7 @@ curl -fsS "$url/v1/files/batch" "${headers[@]}" \
   -F 'files=@report.tex' -F 'files=@copy.tex'
 ```
 
-批量上传或执行附件先发 `manifest`，再按相同顺序发 `files`。按文件提交，部分失败时已提交项保留。浏览器直传用 `POST /v1/transfers` 申请限定路径、方法、大小和来源的一次性 Token。
+批量上传或执行附件先发 `manifest`，再按相同顺序发 `files`。按文件提交，部分失败时已提交项保留。[网页直传](/guide/transfers)由后端向 `POST /v1/transfers` 提交 `presign: true`，只向浏览器返回预签名 URL。
 
 ## 出错后如何处理
 

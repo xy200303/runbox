@@ -205,10 +205,23 @@ func TestTokenSources(t *testing.T) {
 	}
 }
 
-func TestManagementBootstrap(t *testing.T) {
-	input := map[string]string{"RUNBOX_TOKEN": "test", "RUNBOX_ADMIN_ENABLED": "1", "RUNBOX_CONSOLE_ENABLED": "false"}
+func TestAdminUIFlagUpgrade(t *testing.T) {
+	input := map[string]string{"RUNBOX_TOKEN": "test", "RUNBOX_ADMIN_ENABLED": "true", "RUNBOX_CONSOLE_ENABLED": "false"}
 	cfg, err := FromEnv(env(input))
-	if err != nil || !cfg.AdminEnabled || cfg.ConsoleEnabled || cfg.AdminAddr != "127.0.0.1:8100" {
+	if err != nil || cfg.AdminUIEnabled {
+		t.Fatalf("previous opt-out must keep the Admin UI disabled: %v", err)
+	}
+	input["RUNBOX_ADMIN_UI_ENABLED"] = "true"
+	cfg, err = FromEnv(env(input))
+	if err != nil || !cfg.AdminUIEnabled {
+		t.Fatalf("explicit Admin UI flag must take precedence: %v", err)
+	}
+}
+
+func TestManagementBootstrap(t *testing.T) {
+	input := map[string]string{"RUNBOX_TOKEN": "test", "RUNBOX_ADMIN_ENABLED": "1", "RUNBOX_ADMIN_UI_ENABLED": "false"}
+	cfg, err := FromEnv(env(input))
+	if err != nil || !cfg.AdminEnabled || cfg.AdminUIEnabled || cfg.AdminAddr != "127.0.0.1:8100" {
 		t.Fatalf("unexpected admin settings: %v", err)
 	}
 	input["RUNBOX_ADMIN_TOKEN"] = "test"

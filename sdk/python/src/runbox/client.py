@@ -316,6 +316,20 @@ class Client:
             "origin": origin, "ttl_seconds": ttl_seconds,
         }, identity)
 
+    def presign(self, method: str, path: str, *, max_bytes: int, origin: str = "",
+                ttl_seconds: int = 60, identity: Optional[Identity] = None) -> str:
+        """Return only the single-use upload or download URL for a browser."""
+        result = self._json("POST", "/v1/transfers", {
+            "method": method, "path": path, "max_bytes": max_bytes,
+            "origin": origin, "ttl_seconds": ttl_seconds, "presign": True,
+        }, identity)
+        url = result.get("url", "")
+        if self._routes is None and url.startswith("/v1/path?"):
+            return self.base_url + url
+        if not url.startswith("https://"):
+            raise ValueError("missing or invalid Runbox presigned URL")
+        return url
+
     @staticmethod
     def _session_path(session_id: str) -> str:
         if not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id):

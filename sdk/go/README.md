@@ -12,7 +12,7 @@ The import path is `.../sdk/go`, the package name is `sandbox`.
 
 ## Quick start
 
-Use this SDK with the v0.4.0 server and a fresh data volume.
+Use the v0.4.1 server for presigned file URLs. Existing v0.4.0 installations can keep their data volumes.
 
 For a cluster, set `Cluster: true` and pass the HTTPS Controller origin as the base URL.
 The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
@@ -283,3 +283,7 @@ if err != nil { return err }
 fmt.Println(view.Effective["max_upload_bytes"], view.Sources["max_upload_bytes"])
 // To restore inheritance, pass sandbox.PolicyPatch{"max_upload_bytes": nil}.
 ```
+
+## Browser uploads
+
+On the trusted backend, use `Client` for sandbox operations and `AdminClient` for management. With a business client named `sandbox`, issue one signed URL using `link, err := sandbox.Presign(ctx, runbox.TransferRequest{Method: "PUT", Path: "in/report.pdf", MaxBytes: 5242880, Origin: "https://app.example"})` (using the `runbox` import alias). Return only the URL to the browser. Keep business and Worker credentials private. Send raw bytes with `Content-Type: application/octet-stream`. [View the request flow](https://runbox.xyun.dev/en/guide/transfers).

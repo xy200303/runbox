@@ -18,8 +18,12 @@ const overview = [
 const references = [
   '## Sources', '',
   `- [Release ${version}](${repo}/releases/tag/v${version})`,
+  `- [Architecture and execution flow](${origin}/en/guide/architecture)`,
+  `- [Client and AdminClient](${origin}/en/guide/clients)`,
+  `- [Token roles and rotation](${origin}/en/guide/tokens)`,
+  `- [Presigned upload and download flow](${origin}/en/guide/transfers)`,
   `- [Cluster and SDK routing](${origin}/en/guide/cluster)`,
-  `- [Admin console and resource policies](${origin}/en/guide/operations)`,
+  `- [Admin and resource policies](${origin}/en/guide/operations)`,
   `- [HTTP API](${repo}/blob/main/docs/api.md)`,
   `- [Agent API and SDK matrix](${repo}/blob/main/docs/agent-api.md)`,
   `- [Performance and security report, PDF in Chinese](${origin}${report})`,

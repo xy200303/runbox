@@ -1,6 +1,6 @@
 # Runbox v0.4.0 设计方案
 
-> **v0.4.0 设计与验收范围。** 本次包含破坏性变更，服务端、控制台和 Go、Python、Node SDK 同步更新。本文的接口、配置和示例描述目标设计。当前实现见[架构](architecture.md)、[HTTP API](api.md)与[验收记录](README.md#v040-verification-status)。
+> **v0.4.0 设计与验收范围。** 本次包含破坏性变更，服务端、Admin 和 Go、Python、Node SDK 同步更新。本文的接口、配置和示例描述目标设计。当前实现见[架构](architecture.md)、[HTTP API](api.md)与[验收记录](README.md#v040-verification-status)。
 
 **每个工作区由必填的 `identity` 和可选的 `namespace` 确定。** 单标识直接定位工作区。多租户场景下，`namespace` 划分租户，`identity` 在租户内定位工作区。Token 只负责鉴权。集群只在需要时向 Controller 解析节点，随后由 SDK 直连 Worker。
 
@@ -14,7 +14,7 @@
 | [如何部署](#2-部署与存储) | 单机默认 SQLite 和内存缓存，集群控制面使用 PostgreSQL 和 Redis。三个工具镜像共用同一套服务角色 |
 | [Worker 如何加入集群](#worker-如何加入集群) | 管理后台一键生成加入命令。多个 Worker 共用固定、可轮换的 `RUNBOX_JOIN_TOKEN` 注册，重启后各用独立的 Node Token 重连 |
 | [如何找节点](#3-集群路由与-worker-直连) | 首次分配后保持节点与数据卷的绑定。路由可缓存，文件、命令和日志均直连 Worker |
-| [如何修改配置](#5-管理端与认证) | 管理 API 与内嵌控制台共用权限和策略服务。运行参数动态生效，启动参数单独标注 |
+| [如何修改配置](#5-管理端与认证) | 管理 API 与内嵌 Admin 共用权限和策略服务。运行参数动态生效，启动参数单独标注 |
 | [如何保护宿主机](#6-资源控制与性能) | 按身份汇总内存、CPU、进程和网络用量，保留节点总上限。取消工作区字节软配额，不限制文件总数 |
 | [如何组织代码](#7-工程组织) | 外层按领域划分，领域内部按需采用 MVC。服务、SDK 与文档按[同一验收计划](#8-发布与验收)交付 |
 
@@ -129,7 +129,7 @@ root = join(RUNBOX_ROOT, "workspaces", identity_hash)
 1. 部署时为可信后端生成业务 Token。通过 `RUNBOX_TOKEN` 注入，或用 `RUNBOX_TOKEN_FILE` 指向挂载的文件。镜像可跨部署复用，构建参数和镜像层不含 Token。
 2. 在私有服务网络内，业务后端使用 `RUNBOX_URL=http://runbox:8099`，等待 `GET /ready` 成功。为 Runbox 挂载持久卷到 `/workspace`。仅内部使用时无需向公网发布端口。
 3. 后端沿用网站登录体系，从授权后的业务对象获取 `identity`，多租户部署同时传入 `namespace`。普通执行无需管理权限。接入集群时将 SDK 入口指向 Controller，并确保后端能直连各 Worker。
-4. 平台需要管理配置时，启用管理 API 并为平台单独签发仅含所需权限的 Token。内嵌控制台可以独立关闭。
+4. 平台需要管理配置时，启用管理 API 并为平台单独签发仅含所需权限的 Token。内嵌 Admin 可以独立关闭。
 
 ### Worker 如何加入集群
 
@@ -139,7 +139,7 @@ root = join(RUNBOX_ROOT, "workspaces", identity_hash)
 
 #### 1. 一键生成加入命令
 
-在集群管理后台打开「节点 → 添加 Worker」，确认 Worker 的 HTTPS 地址，点击**生成加入命令**。控制台使用当前 Join Token 填好完整命令。管理员点击**复制命令**，粘贴到目标主机执行即可。生成或复制命令不改变 Token，之前的扩容配置仍然有效。
+在集群管理后台打开「节点 → 添加 Worker」，确认 Worker 的 HTTPS 地址，点击**生成加入命令**。Admin 使用当前 Join Token 填好完整命令。管理员点击**复制命令**，粘贴到目标主机执行即可。生成或复制命令不改变 Token，之前的扩容配置仍然有效。
 
 | 表单项 | 默认行为 |
 | --- | --- |
@@ -148,7 +148,7 @@ root = join(RUNBOX_ROOT, "workspaces", identity_hash)
 | 启动方式 | 默认生成 Docker 命令。目标机已安装 `runboxd` 时可选直接启动 |
 | 高级选项 | 默认使用与 Controller 同版本的 `full` 镜像，也可选 `minimal` 或 `toolbox`。自动生成独立的容器名和卷名，允许调整端口和资源限制 |
 
-控制台与第三方平台通过 `GET /admin/v1/cluster/join` 获取加入配置。该接口只返回元数据，默认采用以下设置。
+Admin 与第三方平台通过 `GET /admin/v1/cluster/join` 获取加入配置。该接口只返回元数据，默认采用以下设置。
 
 ```json
 {
@@ -159,8 +159,8 @@ root = join(RUNBOX_ROOT, "workspaces", identity_hash)
 }
 ```
 
-- Join Token 默认遮罩。显示、复制或生成含凭据的命令时，调用 `POST /admin/v1/cluster/join/reveal`。Controller 单独校验读取加入凭据的权限，记录审计并返回 `Cache-Control: no-store`。控制台只在内存中保留原文，关闭弹窗或收到轮换通知时清除。
-- 控制台使用固定模板，校验地址、名称和端口并按目标 Shell 转义参数。只允许选择受信镜像。命令不包含管理 Token、业务 Token 或数据库凭据。编排平台已注入机密变量时可复制不含原文的命令。
+- Join Token 默认遮罩。显示、复制或生成含凭据的命令时，调用 `POST /admin/v1/cluster/join/reveal`。Controller 单独校验读取加入凭据的权限，记录审计并返回 `Cache-Control: no-store`。Admin 只在内存中保留原文，关闭弹窗或收到轮换通知时清除。
+- Admin 使用固定模板，校验地址、名称和端口并按目标 Shell 转义参数。只允许选择受信镜像。命令不包含管理 Token、业务 Token 或数据库凭据。编排平台已注入机密变量时可复制不含原文的命令。
 - 页面按 Worker 地址定位新注册事件，登记后按 `node_id` 跟踪「待审批」「检查中」「已就绪」或失败原因。未指定地址时展示新登记的节点列表。多个节点共享一个 Token 编号，不能用它区分节点。
 
 #### 2. 在目标主机执行命令
@@ -264,7 +264,7 @@ Controller 将 `identity_hash` 写入短期访问 Token（JWT）的 `sub`，具�
 ### 数据传输
 
 - **后端直连。** 文件上传下载、执行、增量日志、WebSocket、MCP 和会话调用都发往所属 Worker。业务后端需要转发 HTTP 请求时，边读边写，传递取消信号与背压。中间层无需临时文件。目标 Worker 在目标目录暂存完整上传，再原子替换，失败时清理。
-- **浏览器直传。** 业务后端完成授权后取得短期、一次性传输 Token，浏览器用它直接访问 Worker 的 HTTPS 地址。传输 Token 绑定节点、`identity_hash`、操作、规范化路径、大小上限和过期时间。Worker 校验并原子核销 Token，限制允许的跨域来源。重试、分段下载分别申请传输 Token。浏览器无需原始身份头或业务 Token。
+- **浏览器直传。** 后端调用 `POST /v1/transfers` 并指定 `presign: true`，获得单次使用的预签名 URL。网页按原方法和完整 URL 访问 Worker。JWT 只在后端使用。签名覆盖请求方法、数据入口、来源、文件路径、授权标识与过期时间。Worker 按授权记录核对卷、身份、权限与大小，原子核销凭证。每次重试和分段读取分别签发。旧版一次性 Bearer 凭证仍适用同一授权模型。
 - **受限网络。** Worker 无法直接暴露时，使用可独立扩容的数据网关，按已授权节点转发流量。Controller 只处理路由和管理元数据，禁止将其配置成上传、终端或日志代理。
 
 ### 故障与迁移
@@ -365,14 +365,14 @@ v0.3.0 的[命令执行器](../internal/executor/process_linux.go)在 Linux 下�
 
 ### 入口与 Token
 
-拟使用 `8099` 作为单机和 Worker 的数据入口、Controller 的路由解析入口。管理 API 与控制台共用独立的 `8100` 监听端口，默认关闭。启用后默认仅向宿主机回环地址发布，通过受保护的内网或 HTTPS 入口访问。`RUNBOX_ADMIN_ENABLED` 控制管理服务，`RUNBOX_CONSOLE_ENABLED` 控制页面。Worker 不开放管理登录。
+拟使用 `8099` 作为单机和 Worker 的数据入口、Controller 的路由解析入口。管理 API 与 Admin 共用独立的 `8100` 监听端口，默认关闭。启用后默认仅向宿主机回环地址发布，通过受保护的内网或 HTTPS 入口访问。`RUNBOX_ADMIN_ENABLED` 控制管理服务，`RUNBOX_ADMIN_UI_ENABLED` 控制页面。Worker 不开放管理登录。
 
 所有调用方使用同一套 Token 认证。服务根据 Token 的签发用途、允许访问的服务、租户范围、操作权限和有效期授权。每个长期 Token 可以独立轮换或撤销。`namespace` 和 `identity` 只用来选择业务工作区，不能用于登录。
 
 | 用途 | 使用者 | 授权范围 |
 | --- | --- | --- |
 | 业务调用 | 可信业务后端 | 在单机执行获准的数据操作，或向 Controller 请求路由 |
-| 控制台登录 | 运维人员 | 使用有管理权限的 Token 换取短期会话。默认无需用户名和密码 |
+| Admin 登录 | 运维人员 | 使用有管理权限的 Token 换取短期会话。默认无需用户名和密码 |
 | 管理 API | 第三方平台后端 | 只访问获授权的管理操作和身份范围 |
 | 节点加入 | 新 Worker | 集群共享的 Join Token 通过 `RUNBOX_JOIN_TOKEN` 注入，仅用于注册新 Worker，无管理和工作区访问权限 |
 | 节点通信 | 已登记的 Worker | 使用专属 Node Token 重连、上报心跳、接收策略与续租，不可用于注册其他节点 |
@@ -388,7 +388,7 @@ v0.3.0 的[命令执行器](../internal/executor/process_linux.go)在 Linux 下�
 1. 部署时用 `RUNBOX_TOKEN` 或 `RUNBOX_TOKEN_FILE` 初始化业务调用权限。首次启用管理端时用 `RUNBOX_ADMIN_TOKEN` 或 `RUNBOX_ADMIN_TOKEN_FILE` 初始化管理权限。每组配置只能选择一个来源。两种用途分别注入独立的 Token。
 2. 首次启用管理端且未提供管理 Token 时，单机服务或 Controller 在初始化事务中生成一次高熵随机 Token。单机或 Controller 的认证库只保存业务、管理和节点通信 Token 的摘要、编号、权限、时间与撤销状态。自动生成的管理 Token 原文仅通过本机受保护的限时文件提供一次，拟用 `runboxd admin token show` 领取，读取或到期后销毁。
 3. 引导配置只在首次初始化时生效。重启或升级不会重新启用已撤销的 Token。管理端可签发多个 Token，查看最后使用时间并独立轮换或撤销。丢失全部管理权限时，运维人员可在受控主机用拟议的 `runboxd admin token reset` 重置管理 Token，撤销旧会话并记录审计。
-4. 控制台使用 `HttpOnly`、`Secure` 和 `SameSite` Cookie，校验来源与 CSRF Token，限制登录频率。Token 原文不进入浏览器持久存储、URL、日志或沙箱子进程环境。
+4. Admin 使用 `HttpOnly`、`Secure` 和 `SameSite` Cookie，校验来源与 CSRF Token，限制登录频率。Token 原文不进入浏览器持久存储、URL、日志或沙箱子进程环境。
 
 **集群加入凭据**
 
@@ -400,7 +400,7 @@ v0.3.0 的[命令执行器](../internal/executor/process_linux.go)在 Linux 下�
 
 ### 管理 API 与页面
 
-控制台与第三方平台使用同一组 `/admin/v1` 接口，提供 OpenAPI 描述和 Go、Python、Node 的独立 `AdminClient`。以下为接口分组，管理资源中的 `{identity_hash}` 使用授权范围内的身份哈希。
+Admin 与第三方平台使用同一组 `/admin/v1` 接口，提供 OpenAPI 描述和 Go、Python、Node 的独立 `AdminClient`。以下为接口分组，管理资源中的 `{identity_hash}` 使用授权范围内的身份哈希。
 
 | 页面 | 拟议接口，省略 `/admin/v1` | 操作 |
 | --- | --- | --- |
@@ -484,12 +484,12 @@ Worker 只上报必要的状态和计数。管理端不汇集命令正文、文�
 | `internal/resource/`、`policy/`、`settings/` | 内核资源控制、策略合并、配置发布与应用确认 |
 | `internal/audit/`、`monitor/` | 管理审计、资源采样、指标与事件 |
 | `internal/infrastructure/` | 复用的 GORM 数据库、缓存、存储、通信与事件适配器 |
-| `console/`、`website/` | 运行时管理界面和独立发布的 Fumapress 产品官网 |
+| `admin/`、`website/` | 运行时管理界面和独立发布的 Fumapress 产品官网 |
 | `sdk/`、`deploy/` | 三种语言的执行与管理客户端，三套 Dockerfile。根目录保留 `docker-compose.yml` |
 
-以策略修改为例，`Controller` 解析管理请求，`Service` 检查授权并协调事务，`Model` 校验策略约束，`Repository` 持久化配置与审计，`View` 用响应对象和控制台页面呈现实际状态。HTTP 处理器和 MCP 适配器复用相同服务。领域代码通过接口访问基础设施，公开 SDK 独立于 `internal/`。
+以策略修改为例，`Controller` 解析管理请求，`Service` 检查授权并协调事务，`Model` 校验策略约束，`Repository` 持久化配置与审计，`View` 用响应对象和 Admin 页面呈现实际状态。HTTP 处理器和 MCP 适配器复用相同服务。领域代码通过接口访问基础设施，公开 SDK 独立于 `internal/`。
 
-控制台基于 [shadcn-admin](https://github.com/satnaing/shadcn-admin) 模板，采用 React、TypeScript、Vite、Tailwind CSS 和 shadcn/ui，TanStack Query 管理服务端状态，Recharts 展示指标，SSE 推送变化。支持中英文与浅色、深色主题。静态产物通过 Go 嵌入二进制，运行时无需单独的 Node 服务。
+Admin 基于 [shadcn-admin](https://github.com/satnaing/shadcn-admin) 模板，采用 React、TypeScript、Vite、Tailwind CSS 和 shadcn/ui，TanStack Query 管理服务端状态，Recharts 展示指标，SSE 推送变化。支持中英文与浅色、深色主题。静态产物通过 Go 嵌入二进制，运行时无需单独的 Node 服务。
 
 ## 8. 发布与验收
 
@@ -502,7 +502,7 @@ v0.4.0 采用一套协议、配置和存储模型，遵循[贡献规范](../CONT
 | 协议与 SDK | 只维护当前接口，不提供旧路由别名、双格式解析、旧 SDK 包装器或自动降级。`/v1` 是接口路径前缀，与产品版本独立 |
 | 配置 | 认证配置统一使用 Token 命名，不提供旧参数别名。删除废弃参数和旧默认值分支。配置示例、管理页面与服务校验共用一套字段定义 |
 | 状态与目录 | 使用全新数据库和数据卷。保留可空的 `namespace` 字段和租户查询索引，移除旧版 `mode`、`principal` 字段及旧目录查找逻辑。不开发旧库迁移器、目录双读或双写 |
-| 发布 | 服务、控制台与三种 SDK 同批交付，验收针对同版本组合。旧测试报告只作性能基线 |
+| 发布 | 服务、Admin 与三种 SDK 同批交付，验收针对同版本组合。旧测试报告只作性能基线 |
 
 **旧数据不会自动出现在新目录中。** 两种用法均使用 v0.4.0 的目录编码规则。部署时使用新的数据根目录，保留旧环境及其备份。需要带入的业务文件由调用方按新身份显式导入。新版本不自动清空、改写或接管旧卷。
 
@@ -525,7 +525,7 @@ v0.4.0 采用一套协议、配置和存储模型，遵循[贡献规范](../CONT
 | 节点生命周期 | 验证人工审批、自动批准、地址冲突、卷重复登记、心跳超时和排空注销。未批准或未就绪的节点不能接收工作区。注销只撤销目标节点的 Node Token，其他节点不受影响 |
 | 集群与数据传输 | 至少两个 Worker。并发首次解析只有一个归属。对比不同文件大小下 Controller 与 Worker 的字节计数，确认控制面无文件、命令、日志和终端载荷。验证缓存命中无需控制面往返 |
 | 故障恢复 | 验证旧租约、节点失联、Redis 清空、Controller 重启、卷错挂、迁移和恢复。测试响应丢失后 SDK 不重复执行命令或写入 |
-| 管理与认证 | 验证首次引导、重启、轮换、撤销、越权拒绝、不同用途的 Token 不可混用、传输 Token 单次使用、会话保护、策略部分失败和回滚。核对管理接口与控制台权限一致 |
+| 管理与认证 | 验证首次引导、重启、轮换、撤销、越权拒绝、不同用途的 Token 不可混用、传输 Token 单次使用、会话保护、策略部分失败和回滚。核对管理接口与 Admin 权限一致 |
 | 同版本联调 | Go、Python、Node 在单机与集群运行相同场景。覆盖 HTTP、WebSocket、MCP、命令、文本编辑、传输和任务。三种镜像分别核验工具清单，`full` 加测中文 LaTeX |
 
 沿用[测试与报告复现流程](benchmarks/README.md)，保留旧数据，新增真实网络和持久卷测试。分别记录冷启动与缓存命中、P50/P95/P99、成功吞吐、拒绝率、资源峰值和隔离检查结果。通过验收后统一发布服务、镜像、SDK、破坏性变更说明和新版 LaTeX 测试报告，官网同步更新。

@@ -1,4 +1,4 @@
-"""Validate the version shared by the service, clients, console and docs."""
+"""Validate the version shared by the service, clients, admin and docs."""
 
 import argparse
 import json
@@ -31,7 +31,7 @@ def version_for_release(tag=None):
         "website/src/site.ts": match("website/src/site.ts", r"^export const version = '([^']+)'$"),
         "CHANGELOG.md": match("CHANGELOG.md", r"^## (\d+\.\d+\.\d+)(?:\s|$)"),
     }
-    for directory in ("console", "sdk/node"):
+    for directory in ("admin", "sdk/node"):
         package = f"{directory}/package.json"
         lock = f"{directory}/package-lock.json"
         data = json.loads(content(lock))

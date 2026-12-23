@@ -9,10 +9,10 @@ import (
 	"github.com/xy200303/runbox/internal/infrastructure/cache"
 )
 
-func TestConsoleDisabledAndLoginLimit(t *testing.T) {
+func TestAdminUIDisabledAndLoginLimit(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.AdminEnabled = true
-	cfg.ConsoleEnabled = false
+	cfg.AdminUIEnabled = false
 	c := cache.Memory()
 	defer c.Close()
 	app := New(cfg, nil, nil, c, nil)
@@ -26,7 +26,7 @@ func TestConsoleDisabledAndLoginLimit(t *testing.T) {
 	if status := request(app.AdminHandler()).Code; status != 404 {
 		t.Fatal(status)
 	}
-	cfg.ConsoleEnabled = true
+	cfg.AdminUIEnabled = true
 	app = New(cfg, nil, nil, c, nil)
 	h := app.AdminHandler()
 	// A wall-clock minute can roll over while the test runs.
@@ -42,10 +42,10 @@ func TestConsoleDisabledAndLoginLimit(t *testing.T) {
 	t.Fatal("login attempts not throttled")
 }
 
-func TestConsoleOnlyOnEnabledManagementListener(t *testing.T) {
+func TestAdminUIOnlyOnEnabledManagementListener(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.AdminEnabled = true
-	cfg.ConsoleEnabled = true
+	cfg.AdminUIEnabled = true
 	c := cache.Memory()
 	defer c.Close()
 	get := func(h http.Handler, path string) int {
@@ -57,7 +57,7 @@ func TestConsoleOnlyOnEnabledManagementListener(t *testing.T) {
 	if got := get(server.AdminHandler(), "/"); got != 200 && got != 503 {
 		t.Fatal(got)
 	}
-	cfg.ConsoleEnabled = false
+	cfg.AdminUIEnabled = false
 	apiOnly := New(cfg, nil, nil, c, nil).AdminHandler()
 	cfg.AdminEnabled = false
 	disabled := New(cfg, nil, nil, c, nil).AdminHandler()

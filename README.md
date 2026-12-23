@@ -23,6 +23,8 @@ Runbox gives AI agents **persistent Linux workspaces** in one self-hosted Docker
 
 Use it for internal coding assistants, document pipelines and semi-trusted automation. **Identities share the host kernel and container namespaces.** Put hostile workloads behind a stronger isolation boundary. [Security model](docs/security.md)
 
+[How Runbox works](https://runbox.xyun.dev/en/guide/architecture) · Standalone and cluster diagrams, request flow and recovery.
+
 ## Quick start
 
 Start the full image on loopback using Docker with Linux containers, Bash, OpenSSL and curl. Keep the shell open for the next two requests.
@@ -41,7 +43,7 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.0
+  xy200303/runbox:v0.4.1
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -81,22 +83,24 @@ Keep `RUNBOX_TOKEN` on your server. A business token can select identities withi
 | [Node.js](sdk/node) | `npm install runbox-sdk` | `uploadStream` / `openPath` |
 | [Go](sdk/go) | `go get github.com/xy200303/runbox/sdk/go` | `Upload` / `OpenPath` |
 
-Try a targeted edit with the Python client. Writes need no version token. Coordinate concurrent updates in the calling agent.
+Try a targeted edit with the Python SDK. Writes need no version token. Coordinate concurrent updates in the calling agent.
+
+Use `Client` for files and commands on port 8099. Use `AdminClient` on port 8100 only for administration. [SDK examples](https://runbox.xyun.dev/en/guide/clients) · [Token guide](https://runbox.xyun.dev/en/guide/tokens) · [Browser uploads](https://runbox.xyun.dev/en/guide/transfers)
 
 ```python
 import os
-from runbox import Client, Identity
+from runbox import Client
 
-client = Client(
-    "http://127.0.0.1:8099",
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
     token=os.environ["RUNBOX_TOKEN"],
-    identity=Identity("alice"),
+    identity="alice",
 )
-client.write_text("hello.py", "print('hello')\n")
-client.edit_text("hello.py", [
+sandbox.write_text("hello.py", "print('hello')\n")
+sandbox.edit_text("hello.py", [
     {"old_text": "hello", "new_text": "Runbox", "start_line": 1}
 ])
-print(client.exec("python3 hello.py")["stdout"])  # Runbox
+print(sandbox.exec("python3 hello.py")["stdout"])  # Runbox
 ```
 
 For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. Use `GET /v1/capabilities` to check the runner. [SDK method reference](docs/agent-api.md) · [Examples](examples/) · [File API](docs/api.md)
@@ -105,15 +109,15 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. Use `G
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.4.0-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.4.0-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.4.0` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.4.1-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.4.1-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.4.1` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an API. Rolling tags are `latest-minimal`, `latest-toolbox` and `latest`. See [installed tools](docs/toolchain.md) or [build from source](docs/deployment.md).
 
 ## Operate Runbox
 
-Run `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` with a private `.env`. Use a fresh v0.4 volume. The [console](https://runbox.xyun.dev/en/guide/operations) and management API use a separate listener and admin token. Configure the gateway, create scoped tokens, approve Workers and copy a join command. [Cluster routing](https://runbox.xyun.dev/en/guide/cluster) keeps commands and files on the assigned Worker.
+Run `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` with a private `.env`. Use a fresh v0.4 volume. The [Admin](https://runbox.xyun.dev/en/guide/operations) and management API use a separate listener and admin token. Configure the gateway, create scoped tokens, approve Workers and copy a join command. [Cluster routing](https://runbox.xyun.dev/en/guide/cluster) keeps commands and files on the assigned Worker.
 
 ## Performance and limits
 

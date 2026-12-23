@@ -1,0 +1,150 @@
+---
+icon: Workflow
+title: Runbox 的工作原理
+description: 从上传 LaTeX 文件到下载 PDF，图解 Runbox 的单机与集群架构、身份与权限、调度、命令执行、资源限制和故障恢复。
+---
+
+假设你在做一个能生成报告的 AI 助手。用户 Alice 在网页里说，“帮我把这份中文报告编译成 PDF”。模型可以写出 LaTeX 代码，但还需要一个装有编译器的 Linux 环境来保存文件、运行命令、取回 PDF。**Runbox 负责这部分工作。**
+
+你的网站负责登录、业务权限和调用模型。Agent 决定要执行哪些步骤。Runbox 接收后端发来的请求，在指定用户的目录中执行，再返回退出码、日志和文件。整个过程可以在一台机器上完成，也可以把不同用户分配到多台机器。
+
+## 从一台机器开始
+
+默认单机模式下，`runboxd` 直接接收业务请求、维护身份、执行命令并管理文件。SDK 无需选路。单机和集群使用同一套文件与执行接口，因此可以先[在本地跑通示例](/guide/quickstart)。
+
+<Standalone lang="zh" />
+
+每次运行普通命令时，服务会启动 Linux 进程，无需为每个请求重新创建容器。进程结束后，挂载卷中的文件还在。下一条命令能读到上一条命令生成的文件，但新启动的 Python 进程不会自动记住上次定义的变量。
+
+## 扩展到多台机器
+
+有了多台执行机器，先要解决一个问题。Alice 上次在 B 节点保存了文件，这次请求怎么找到 B？图中左侧负责决定“谁可以用、去哪个节点”，右侧负责“在哪儿执行、文件放在哪儿”。图中的端口是服务的默认端口，外部可以通过 HTTPS 代理访问。
+
+<Architecture lang="zh" />
+
+- **业务后端**使用 `Client`。它知道正在登录的人是谁，负责把网站里的用户和项目映射为 Runbox 身份。
+- **Controller** 保存身份和 Worker 的对应关系。首次访问时分配节点，后续访问时找到原节点，给 SDK 返回短期有效的访问凭证。
+- **Worker** 是实际运行 Linux 命令的机器。编译器在这里运行，源文件和 PDF 也保存在这里。文件上传下载、命令输出、终端输入都直接往返于客户端和 Worker。
+- **Admin** 是管理入口。运维人员可以在网页上改策略、看运行情况、管理 Token 和批准节点。其他平台使用 `AdminClient` 调用同一套管理 API。编译一份报告不需要 Admin 权限。
+
+### 单机和集群如何选择
+
+| 问题 | 单机 | 集群 |
+| --- | --- | --- |
+| SDK 首先连接谁 | 直接连接单机服务 | 先问 Controller，再直连 Worker |
+| 文件存在哪里 | 本机的持久卷 | 所属 Worker 的独立持久卷 |
+| 身份和配置存在哪里 | 默认 SQLite，可选 PostgreSQL | Controller 用 PostgreSQL 保存节点归属、授权和策略。Worker 用本地 SQLite 记录用户映射等状态 |
+| 缓存怎么用 | 默认进程内存，可选 Redis | Controller 用 Redis 处理心跳、负载和调度协调 |
+| 何时考虑扩容 | 一台机器能承载当前任务 | 有多个独立工作区，需要把负载分散到多台机器 |
+
+`minimal`、`toolbox`、`full` 决定镜像中装了什么工具。`standalone`、`controller`、`worker` 决定进程承担什么职责。下面用到 XeLaTeX，因此执行编译的节点需要 `full` 镜像。
+
+## 跟着 Alice 编译一份报告
+
+<ExecutionFlow lang="zh" />
+
+图中分开画出上传、执行和下载，因为它们是三个独立的请求。每次请求都要通过相应的权限和资源检查。下面逐步看数据怎样流动。
+
+### 第一步，确认要使用哪个工作区
+
+假设 Alice 在 Acme 公司工作。网站后端验证登录状态后，选择命名空间 `acme` 和身份 `alice`。这两个值一起定位她的工作区。个人应用也可以只传一个身份。
+
+| 调用方 | 命名空间 | 身份 | 结果 |
+| --- | --- | --- | --- |
+| 报告服务，业务 Token A | acme | alice | 写入 `report.tex` |
+| 下载服务，业务 Token B | acme | alice | 有读取权限时能读到同一份文件 |
+| 另一家公司的服务 | beta | alice | 使用另一个目录 |
+| 单标识应用 | 省略 | alice | 又一个独立目录 |
+
+**Token 决定能做什么，身份决定使用哪个工作区。** 后端应从已验证的用户会话生成身份。若允许浏览器任意指定身份，拥有多个工作区访问权的后端可能会替用户打开别人的目录。需要按项目独立存放文件时，可以将项目 ID 编入身份。
+
+Runbox 把身份和可选的命名空间按固定规则计算成目录名。同样的输入总能算出同样的名字，所以轮换 Token 后仍能找到文件。数据库负责记录节点归属、Linux 用户映射等长期状态。详见[身份与工作区](/guide/identity)。
+
+### 第二步，找到实际执行的机器
+
+以两台 Worker 为例。Alice 第一次访问时，Controller 从已批准、健康且满足要求的节点中选出一台，假设是 Worker B。它保存这次分配，把 B 的 HTTPS 地址和短期 JWT 返回给后端 SDK。
+
+SDK 缓存这条路由。接下来上传、编译和下载都直接连接 B。路由快到期时，SDK 再向 Controller 刷新。只要原分配没变，刷新后还是 B。新增 Worker C 可以接收新的身份，Alice 的文件仍留在 B。
+
+<CallFlow kind="cluster" lang="zh" />
+
+图中的第 1、2 步只在需要查询路由时发生。第 8 步是 Worker 自己定期上报的心跳，和某次下载是否结束无关。节点通过心跳报告状态、接收策略并续租。租约是节点在一段时间里继续服务这份数据的许可。
+
+### 第三步，把源文件交给 Worker
+
+你的后端可以直接将文件流传给 SDK。若网页上传的是大文件，且浏览器可以访问 B，也可以使用[预签名直传](/guide/transfers)。
+
+例如，Alice 要上传 500 MiB 的附件。后端先检查她有没有上传权限，再向 B 申请只允许写入指定文件的链接。浏览器拿到链接后将 500 MiB 直接发给 B。业务后端和 Controller 都不用转发这些字节。Worker JWT 始终留在后端。
+
+无论走哪条路径，Worker 都会检查相对路径，并以工作区对应的 Linux 用户权限读写文件。示例里的 `report.tex` 相对 Alice 的工作目录。调用方无需知道宿主机目录、哈希值或 UID。
+
+### 第四步，运行命令并判断是否成功
+
+Worker 检查调用者能否执行命令，并根据生效的资源设置决定是否接收请求。接收后，执行进程使用 Alice 的 Linux 用户和工作目录，读取刚才写入的源文件。下面是后端调用的核心步骤，`sandbox` 是前面[初始化好的 Client](/guide/clients)。
+
+```python
+result = sandbox.exec(
+    "mkdir -p out && "
+    "xelatex -no-shell-escape -halt-on-error "
+    "-interaction=nonstopmode -output-directory=out report.tex",
+    timeout=120,
+)
+if result["exit_code"] == 0:
+    sandbox.download_path("out/report.pdf", "report.pdf")
+else:
+    print(result.get("stderr", ""), result.get("stdout", ""))
+```
+
+HTTP 请求成功表示服务返回了结果。编译是否成功还要看 `exit_code`。例如漏写一个大括号时，编译器可能返回非零退出码。Agent 可以读取 `out/report.log`，修改源文件后再试。涉及目录、交叉引用或多轮编译时可用 [latexmk 完整示例](/guide/latex)。
+
+### 第五步，取回 PDF
+
+编译成功后，`download_path` 的第一个参数是沙箱内路径，第二个参数是调用方本地路径。也可以直接把下载流写进网站的 HTTP 响应。PDF 保留在 Alice 的工作区，下次再来仍能下载，直到文件被覆盖、删除或被保留策略清理。
+
+`out/` 方便 Runbox 在命令结束后列出产物。文件也能放在其他相对目录，知道路径就可以下载。对只关心退出码的命令，可以用 `skip_outputs=True` 跳过扫描。实测 `out/` 有一万个文件时，短命令耗时中位数从 102.07 ms 降到 2.92 ms。[查看测试条件与图表](/validation)
+
+## 命令要跑很久，或者要连续交互怎么办
+
+| 需求 | 选择 | 需要记住的事 |
+| --- | --- | --- |
+| 等编译结果 | 普通命令 | 返回退出码、标准输出和错误输出。连接中断可能取消执行 |
+| 一边执行一边显示进度 | 流式命令 | 逐段接收日志，连接需要保持 |
+| 用户关掉网页后还要继续 | 后台任务 | 后端保存任务 ID，后续按偏移量读日志。服务重启会丢失进程和任务状态 |
+| 连续运行多段 Python | 解释器会话 | 同一会话保留变量，按顺序执行。结束时主动关闭 |
+| 像使用 Shell 那样输入命令 | WebSocket 终端 | 双向传送键盘输入和终端输出，断开后终端关闭 |
+
+HTTP、WebSocket 和 MCP 是应用与 Runbox 通信的方式。MCP 允许 Agent 发现和调用工具，WebSocket 适合双向终端，HTTP 支持普通请求与文件流。它们共享工作区、身份和资源策略。[查看 Agent 调用示例](/guide/agent)
+
+## 多个用户同时操作会怎样
+
+不同身份使用不同的 Linux UID 和工作目录。同一身份可以并行上传、下载和运行多条命令。调用方如果让两个任务同时改写 `report.tex`，就需要自行协调顺序。独立构建可分别写入 `build/101/` 和 `build/102/`。
+
+**并发数和资源用量是两个问题。** 一条编译命令也可能占用大量内存。可以在 [Admin](/guide/operations) 给全局、命名空间或具体身份配置资源策略。默认并发值 0 表示不设并行上限，队列值 0 表示繁忙时不排队。启用并发限制后，如果没有可用位置也不能排队，请求会收到 `409 busy`。
+
+容器的内存、CPU 和进程数限制保护整台宿主机。要进一步按身份限制资源，需要主机提供 cgroup v2 委派。网络策略和限速还需要 eBPF 支持。默认 Compose 没有开启这些能力。不同工作区共享 Linux 内核，运行互不信任的代码时还要规划更强的隔离层。[部署与加固](/guide/deploy)
+
+## 断线、重启和节点离线的区别
+
+| 发生了什么 | 文件和任务会怎样 | 调用方怎么处理 |
+| --- | --- | --- |
+| 网页关闭 | 文件仍在。已受理的后台任务可以继续 | 用任务 ID 查状态。丢失命令响应时，先核对结果再决定是否重试 |
+| 服务重启，原卷仍在 | 文件与用户映射保留，内存里的会话、终端和任务状态结束 | 重新连接，按路径检查文件，重建会话 |
+| Worker B 离线 | 文件仍在 B 的卷上。系统不会把 Alice 静默切到空目录 | 优先恢复 B。更换节点时先停止原节点写入，再恢复整卷 |
+| 卷丢失 | Controller 中的分配记录无法还原 PDF | 从文件备份恢复，核对卷标记、UID 映射和实际文件 |
+
+因此，部署时要备份实际存放数据的卷。集群的 PostgreSQL 也需要备份，保留节点归属、策略和授权记录。具体操作见[加入与恢复 Worker](/guide/cluster)和[排查常见故障](/guide/troubleshooting)。
+
+## 代码从哪里看
+
+想对照源码时，可以按请求顺序阅读。`runboxd` 用 Go 实现，Admin 用 React 构建并嵌入服务，文档网站由 Fumapress 独立构建。
+
+| 想了解的部分 | 仓库位置 |
+| --- | --- |
+| 服务启动、角色选择 | `cmd/runboxd`、`internal/config` |
+| HTTP、WebSocket、MCP 接口 | `internal/server` |
+| 凭证、身份、节点归属与调度 | `internal/auth`、`internal/identity`、`internal/node`、`internal/scheduler` |
+| 资源设置、执行器与会话 | `internal/settings`、`internal/resource`、`internal/runner`、`internal/executor`、`internal/session` |
+| 文件系统、GORM 数据库和缓存 | `internal/workspace`、`internal/fileops`、`internal/store`、`internal/infrastructure` |
+| 管理页面、SDK 和镜像 | `admin`、`sdk`、`deploy` |
+
+[打开源码](https://github.com/xy200303/runbox) · [阅读设计方案](https://github.com/xy200303/runbox/blob/main/docs/design-v0.4.0.zh-CN.md)

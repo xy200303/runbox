@@ -2,6 +2,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -21,19 +22,20 @@ import (
 
 // Server binds a runner and configuration to HTTP handlers.
 type Server struct {
-	cfg        config.Config
-	state      *store.Store
-	policy     *settings.Service
-	controller *node.Controller
-	worker     *node.Worker
-	tokens     *auth.Service
-	cache      cache.Cache
-	runner     *runner.Runner
-	log        *slog.Logger
-	handler    http.Handler
-	started    time.Time
-	features   map[string]bool
-	metrics    *metrics
+	cfg         config.Config
+	state       *store.Store
+	policy      *settings.Service
+	controller  *node.Controller
+	worker      *node.Worker
+	tokens      *auth.Service
+	cache       cache.Cache
+	transferKey []byte
+	runner      *runner.Runner
+	log         *slog.Logger
+	handler     http.Handler
+	started     time.Time
+	features    map[string]bool
+	metrics     *metrics
 
 	readyMu  sync.Mutex
 	readyAt  time.Time
@@ -49,17 +51,19 @@ func New(cfg config.Config, r *runner.Runner, tokens *auth.Service, ephemeral ca
 	cfg.RestoreToken = ""
 	cfg.JoinKey, cfg.JoinToken, cfg.DBDSN, cfg.RedisURL = "", "", "", ""
 	s := &Server{
-		tokens:   tokens,
-		cache:    ephemeral,
-		cfg:      cfg,
-		runner:   r,
-		log:      logger,
-		started:  time.Now(),
-		features: detectFeatures(),
-		metrics:  &metrics{},
+		tokens:      tokens,
+		cache:       ephemeral,
+		transferKey: []byte(rand.Text() + rand.Text()),
+		cfg:         cfg,
+		runner:      r,
+		log:         logger,
+		started:     time.Now(),
+		features:    detectFeatures(),
+		metrics:     &metrics{},
 	}
 
 	s.features["transfers"] = !cfg.AllowAnonymous
+	s.features["presigned_urls"] = !cfg.AllowAnonymous
 	if r != nil {
 		s.features["identity_cgroup_v2"] = r.HasGroups()
 		s.features["identity_network"] = r.ResourceCapabilities().Network

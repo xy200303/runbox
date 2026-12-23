@@ -1,11 +1,15 @@
 package server
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,7 +55,10 @@ func (s *Server) createTransfer(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	var req sandbox.TransferRequest
+	var req struct {
+		sandbox.TransferRequest
+		Presign bool `json:"presign"`
+	}
 	if err := decodeObject(c, &req); err != nil {
 		s.fail(c, err)
 		return
@@ -93,18 +100,26 @@ func (s *Server) createTransfer(c *gin.Context) {
 	if parent.ExpiresAt != nil && parent.ExpiresAt.Before(expires) {
 		expires = *parent.ExpiresAt
 	}
-	grant := transferGrant{TransferRequest: req, Subject: key, Namespace: id.Namespace, Volume: s.runner.State().VolumeID(), Parent: parent.Digest, ExpiresAt: expires}
+	grant := transferGrant{TransferRequest: req.TransferRequest, Subject: key, Namespace: id.Namespace, Volume: s.runner.State().VolumeID(), Parent: parent.Digest, ExpiresAt: expires}
 	data, err := json.Marshal(grant)
 	if err != nil {
 		s.fail(c, err)
 		return
 	}
 	raw := transferPrefix + rand.Text() + rand.Text()
+	out := sandbox.Transfer{Method: req.Method, Path: req.Path, MaxBytes: req.MaxBytes, ExpiresAt: expires}
+	if req.Presign {
+		// A public request ID must never work as a bearer credential.
+		raw = "url_" + rand.Text()
+		out.URL = s.signedPath(raw, grant)
+	} else {
+		out.Token = raw
+	}
 	if err = s.cache.Put(c.Request.Context(), cacheKey("transfer", raw), string(data), expires.Sub(now)); err != nil {
 		s.fail(c, unavailable())
 		return
 	}
-	writeJSON(c, http.StatusCreated, sandbox.Transfer{Token: raw, Method: req.Method, Path: req.Path, MaxBytes: req.MaxBytes, ExpiresAt: expires})
+	writeJSON(c, http.StatusCreated, out)
 }
 
 // Preflight authorizes no data. The actual response is readable only at
@@ -124,15 +139,72 @@ func (s *Server) transferPreflight(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// The issuer is the only process serving this volume. A restart invalidates
+// outstanding links. Never derive a public endpoint from an incoming Host.
+func (s *Server) signedPath(id string, g transferGrant) string {
+	q := url.Values{
+		"path": {g.Path}, "id": {id},
+		"expires": {strconv.FormatInt(g.ExpiresAt.UnixMilli(), 10)},
+	}
+	q.Set("signature", hex.EncodeToString(s.pathMAC(g.Method, g.Origin, q)))
+	return s.cfg.AdvertiseURL + "/v1/path?" + q.Encode()
+}
+
+func (s *Server) pathMAC(method, origin string, q url.Values) []byte {
+	mac := hmac.New(sha256.New, s.transferKey)
+	mac.Write([]byte(method + "\n" + s.cfg.AdvertiseURL + "/v1/path\n" + origin + "\n" + q.Encode()))
+	return mac.Sum(nil)
+}
+
+// Verify the request before consuming the one-use grant. A CORS preflight
+// goes through OPTIONS and never reaches this handler.
+func (s *Server) verifyPath(r *http.Request, q url.Values) (string, error) {
+	for _, key := range []string{"id", "path", "expires", "signature"} {
+		if len(q[key]) != 1 || q.Get(key) == "" {
+			return "", sandbox.BadRequest("incomplete or duplicate signed URL parameter")
+		}
+	}
+	if len(q) != 4 || len(r.Header.Values("Authorization")) != 0 || len(r.Header.Values("Origin")) > 1 {
+		return "", sandbox.BadRequest("unexpected signed URL parameters or credentials")
+	}
+	id := q.Get("id")
+	sig, err := hex.DecodeString(q.Get("signature"))
+	q.Del("signature")
+	if err != nil || !strings.HasPrefix(id, "url_") || !hmac.Equal(sig, s.pathMAC(r.Method, r.Header.Get("Origin"), q)) {
+		return "", sandbox.Forbidden("invalid URL signature")
+	}
+	expiry, err := strconv.ParseInt(q.Get("expires"), 10, 64)
+	if err != nil || expiry <= time.Now().UnixMilli() {
+		return "", sandbox.Unauthorized("expired URL")
+	}
+	return id, nil
+}
+
 func (s *Server) pathAuth(permission string) gin.HandlerFunc {
 	normal := s.requireAuth(permission)
 	return func(c *gin.Context) {
+		q, err := url.ParseQuery(c.Request.URL.RawQuery)
 		fields := strings.Fields(c.GetHeader("Authorization"))
-		if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") || !strings.HasPrefix(fields[1], transferPrefix) || len(c.Request.Header.Values("Authorization")) != 1 {
+		var raw string
+		switch {
+		case err != nil:
+			err = sandbox.BadRequest("invalid path query")
+		case q.Has("signature") || q.Has("expires") || q.Has("id"):
+			raw, err = s.verifyPath(c.Request, q)
+		case len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") && strings.HasPrefix(fields[1], transferPrefix) && len(c.Request.Header.Values("Authorization")) == 1:
+			if len(q) != 1 || len(q["path"]) != 1 {
+				err = sandbox.BadRequest("expected exactly one path")
+			} else {
+				raw = fields[1]
+			}
+		default:
 			normal(c)
 			return
 		}
-		if err := s.consumeTransfer(c, fields[1], permission); err != nil {
+		if err == nil {
+			err = s.consumeTransfer(c, raw, permission, q.Get("path"))
+		}
+		if err != nil {
 			c.Abort()
 			s.fail(c, err)
 			return
@@ -143,7 +215,7 @@ func (s *Server) pathAuth(permission string) gin.HandlerFunc {
 
 // Take binds consumption to one request even with concurrent clients.
 // A failed or interrupted transfer needs a fresh token.
-func (s *Server) consumeTransfer(c *gin.Context, raw, permission string) error {
+func (s *Server) consumeTransfer(c *gin.Context, raw, permission, path string) error {
 	ctx := c.Request.Context()
 	data, err := s.cache.Take(ctx, cacheKey("transfer", raw))
 	if err != nil && !errors.Is(err, cache.ErrMiss) {
@@ -155,14 +227,10 @@ func (s *Server) consumeTransfer(c *gin.Context, raw, permission string) error {
 		return sandbox.Unauthorized("invalid, expired or consumed transfer token")
 	}
 	h := c.Request.Header
-	query, err := url.ParseQuery(c.Request.URL.RawQuery)
-	if err != nil || len(query) != 1 || len(query["path"]) != 1 {
-		return sandbox.BadRequest("expected exactly one path")
-	}
-	if _, err = sandbox.NormalizeRel(query.Get("path")); err != nil {
+	if _, err = sandbox.NormalizeRel(path); err != nil {
 		return err
 	}
-	if c.Request.Method != g.Method || query.Get("path") != g.Path || permission != transferPermission(g.Method) ||
+	if c.Request.Method != g.Method || path != g.Path || permission != transferPermission(g.Method) ||
 		len(h.Values("Origin")) > 1 || h.Get("Origin") != g.Origin || (g.Origin != "" && !validOrigin(g.Origin)) ||
 		len(h.Values("Range")) > 1 || strings.Contains(h.Get("Range"), ",") {
 		return sandbox.Forbidden("request outside transfer scope")

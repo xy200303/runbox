@@ -22,7 +22,7 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.0
+  xy200303/runbox:v0.4.1
 ```
 
 Wait for `curl -fsS http://127.0.0.1:8099/ready` to succeed. The full image includes XeLaTeX. [Compare all three images](/en/guide/deploy) to select a smaller toolchain.
@@ -49,6 +49,8 @@ Expect `exit_code: 0` in the JSON response and `hello` from the download. To fet
 
 Install one SDK in your own project. Use an ES module for Node.js or an existing Go module for Go.
 
+The examples call the execution API on port 8099. `sandbox` is an instance of `Client` scoped to Alice. For settings and access management, see [Client and AdminClient](/en/guide/clients).
+
 <Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
 <Tab value="Python">
 
@@ -58,15 +60,15 @@ python -m pip install runbox-sdk
 
 ```python
 import os
-from runbox import Client, Identity
+from runbox import Client
 
-client = Client(
-    "http://127.0.0.1:8099",
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
     token=os.environ["RUNBOX_TOKEN"],
-    identity=Identity("alice"),
+    identity="alice",
 )
-client.write_text("hello.py", "print(6 * 7)")
-result = client.exec("python3 hello.py")
+sandbox.write_text("hello.py", "print(6 * 7)")
+result = sandbox.exec("python3 hello.py")
 print(result["stdout"])
 ```
 
@@ -80,13 +82,13 @@ npm install runbox-sdk
 ```js
 import { Client } from 'runbox-sdk'
 
-const client = new Client({
+const sandbox = new Client({
   baseUrl: 'http://127.0.0.1:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
 })
 
-const result = await client.exec('python3 -c "print(6 * 7)"')
+const result = await sandbox.exec('python3 -c "print(6 * 7)"')
 console.log(result.stdout)
 ```
 
@@ -104,18 +106,18 @@ import (
     "context"
     "fmt"
     "os"
-    sandbox "github.com/xy200303/runbox/sdk/go"
+    runbox "github.com/xy200303/runbox/sdk/go"
 )
 
 func main() {
-    client, err := sandbox.NewClient(sandbox.ClientOptions{
+    sandbox, err := runbox.NewClient(runbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
         Token: os.Getenv("RUNBOX_TOKEN"),
-        Identity: sandbox.NewIdentity("alice"),
+        Identity: runbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
-    result, err := client.Run(context.Background(),
-        sandbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
+    result, err := sandbox.Run(context.Background(),
+        runbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
     if err != nil { panic(err) }
     fmt.Println(result.Stdout)
 }
@@ -125,5 +127,7 @@ func main() {
 </Tabs>
 
 ## Next steps
+
+[How Runbox works](/en/guide/architecture) follows a report from source to PDF on one host and in a cluster.
 
 Check `GET /v1/capabilities` before enabling agent features. Learn how to [stream events, edit text or use MCP](/en/guide/agent), [compile a PDF](/en/guide/latex) or [deploy behind a gateway](/en/guide/deploy).

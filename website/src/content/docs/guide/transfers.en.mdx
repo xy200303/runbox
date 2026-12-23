@@ -1,0 +1,88 @@
+---
+icon: CloudUpload
+title: Presigned browser transfers
+description: Upload or download a file directly between the browser and its Worker using a one-use URL. Includes a Python backend and browser fetch example.
+---
+
+## Choose a path for the bytes
+
+Alice wants to upload a 5 MiB PDF to `inbox/report.pdf` in her workspace.
+
+| Situation | File path through the system | What the browser receives |
+| --- | --- | --- |
+| Private Worker or server-side content inspection | Browser → application backend → Worker | Your application's result |
+| Publicly reachable HTTPS Worker and limited backend bandwidth | Browser → Worker | A short-lived, one-use URL |
+
+The first option uses [SDK streaming](/en/guide/files) without a temporary file. The second follows the familiar [COS presigned URL](https://cloud.tencent.com/document/product/436/35153) workflow. Runbox verifies its own signature format.
+
+> Presigned URLs require the v0.4.1 server and SDK or later. Single-use bearer credentials from v0.4.0 still work. Check `features.presigned_urls` at `/v1/capabilities` on the data node.
+
+## Who authorizes the upload?
+
+<CallFlow kind="transfer" lang="en" />
+
+On first use the SDK also [resolves the Worker at the Controller](/en/guide/cluster). The backend keeps the business token, Worker JWT and full route private. Only the signed URL reaches the browser.
+
+## Step 1. Issue a URL on your backend
+
+Authenticate the user and authorize the upload in your application. This example assumes the authenticated user is Alice at Acme. Select the identity, destination and size limit on the server. Connect `upload_link()` to your own `POST /api/report/upload-url` endpoint and disable caching of the response.
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="https://control.example.com",
+    token=os.environ["RUNBOX_TOKEN"],
+    namespace="acme",
+    identity="alice",
+    cluster=True,
+)
+
+def upload_link():
+    return {"url": sandbox.presign(
+        "PUT", "inbox/report.pdf", max_bytes=5 * 1024 * 1024,
+        origin="https://app.example.com", ttl_seconds=60,
+    )}
+```
+
+For standalone mode, use the browser-facing HTTPS service origin and omit `cluster=True`. Go uses `sandbox.Presign(ctx, request)`. Node.js uses `await sandbox.presign(request)`. Set `origin` to your website's exact HTTPS origin, including a non-default port if applicable, without a path or trailing slash.
+
+## Step 2. Upload raw bytes in the browser
+
+Pass the file input's `File` object to this function. It first contacts your own backend, then the Worker. Preserve all query parameters. Use the raw file body and omit identity and Authorization headers.
+
+```js
+async function upload(file) {
+  const grant = await fetch('/api/report/upload-url', { method: 'POST' })
+  if (!grant.ok) throw new Error('Cannot authorize upload: ' + grant.status)
+  const { url } = await grant.json()
+  const result = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!result.ok) throw new Error('Upload failed: ' + result.status)
+}
+```
+
+A new file returns `201` and a replacement returns `200`. Coordinate concurrent writes in your application or assign separate filenames.
+
+## Downloads and retries
+
+Issue a separate GET link for the result. Use `fetch(url, { credentials: 'omit' })` in the browser. Opening the URL in an address bar may omit the required Origin header.
+
+```python
+url = sandbox.presign(
+    "GET", "out/report.pdf", max_bytes=20 * 1024 * 1024,
+    origin="https://app.example.com",
+)
+```
+
+- Expiry defaults to 60 seconds and is capped at 300 seconds and the remaining lifetime of the issuer. The URL contains no file bytes.
+- One request consumes the link. OPTIONS preflight does not. After interruption, expiry or a Worker restart, check for a successful write before requesting a fresh URL.
+- Treat the URL as a secret. Use HTTPS and redact query strings from proxies, analytics and error reports.
+- For `403` check origin, method and URL. For `413` check size. For `415` check Content-Type. See [troubleshooting](/en/guide/troubleshooting).

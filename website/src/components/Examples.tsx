@@ -5,29 +5,29 @@ const snippets = [
   {
     label: 'Python', lang: 'python', install: 'python -m pip install runbox-sdk',
     code: `import os
-from runbox import Client, Identity
+from runbox import Client
 
-client = Client(
-    "http://127.0.0.1:8099",
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
     token=os.environ["RUNBOX_TOKEN"],
-    identity=Identity("alice"),
+    identity="alice",
 )
-client.write_text("main.py", "print(6 * 7)")
-result = client.exec("python3 main.py")
+sandbox.write_text("main.py", "print(6 * 7)")
+result = sandbox.exec("python3 main.py")
 print(result["stdout"])  # 42`,
   },
   {
     label: 'Node.js', lang: 'js', install: 'npm install runbox-sdk',
     code: `import { Client } from 'runbox-sdk'
 
-const client = new Client({
+const sandbox = new Client({
   baseUrl: 'http://127.0.0.1:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
 })
 
-await client.writeText('main.py', 'print(6 * 7)')
-const result = await client.exec('python3 main.py')
+await sandbox.writeText('main.py', 'print(6 * 7)')
+const result = await sandbox.exec('python3 main.py')
 console.log(result.stdout) // 42`,
   },
   {
@@ -38,20 +38,20 @@ import (
     "context"
     "fmt"
     "os"
-    sandbox "github.com/xy200303/runbox/sdk/go"
+    runbox "github.com/xy200303/runbox/sdk/go"
 )
 
 func main() {
-    c, err := sandbox.NewClient(sandbox.ClientOptions{
+    sandbox, err := runbox.NewClient(runbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
         Token: os.Getenv("RUNBOX_TOKEN"),
-        Identity: sandbox.NewIdentity("alice"),
+        Identity: runbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
     ctx := context.Background()
-    err = c.WriteText(ctx, "main.py", "print(6 * 7)")
+    err = sandbox.WriteText(ctx, "main.py", "print(6 * 7)")
     if err != nil { panic(err) }
-    r, err := c.Run(ctx, sandbox.ExecRequest{
+    r, err := sandbox.Run(ctx, runbox.ExecRequest{
         Command: "python3 main.py",
     })
     if err != nil { panic(err) }

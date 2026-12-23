@@ -57,3 +57,49 @@
 .prose { line-height: 1.85; overflow-wrap: anywhere }
 .prose :is(h1,h2,h3) { color: var(--rb-ink); letter-spacing: -.025em }
 .prose :where(td,th) { min-width: 5.5rem }
+
+.rb-flow { container-type: inline-size; padding: 1rem; }
+.rb-flow figcaption { font-size: .95rem; font-weight: 600; margin: 0 0 .8rem; }
+.rb-flow svg { width: 100%; text-anchor: middle; fill: currentColor; }
+.rb-flow ol { list-style: decimal; padding-left: 1.35rem; }
+.rb-flow li { font-size: .875rem; line-height: 1.55; padding: .35rem .1rem; }
+.rb-flow strong { display: block; font-weight: 600; }
+@container (width >= 540px) {
+  .rb-flow ol { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+}
+@container (width < 540px) {
+  .rb-flow svg { display: none; }
+}
+.rb-flow .rb-stream { color: #006c68; }
+.rb-flow .rb-control { color: #2053ac; }
+.dark .rb-flow .rb-stream { color: #61ded1; }
+.dark .rb-flow .rb-control { color: #94baff; }
+.rb-flow g text { fill: currentColor; }
+.rb-map svg { font-size: 15px; }
+.rb-map .rb-box { fill: var(--color-fd-background); stroke: var(--color-fd-border); }
+.rb-map .rb-node { font-size: 18px; font-weight: 650; }
+.rb-map g rect:not(.rb-box) { fill: currentColor; fill-opacity: .06; stroke: currentColor; stroke-opacity: .42; }
+.rb-map g path { stroke: currentColor; stroke-width: 2; fill: none; marker-end: url(#rb-tip); }
+.rb-map g path + text, .rb-map g path + text + text { paint-order: stroke; stroke: var(--color-fd-card); stroke-width: 8; stroke-linejoin: round; }
+.rb-pipeline { container-type: inline-size; }
+.rb-pipeline figcaption { margin-bottom: .8rem; font-weight: 600; }
+.rb-pipeline ol { list-style: none; padding: 0; }
+.rb-pipeline li { display: grid; position: relative; gap: .25rem 1rem; grid-template-columns: 2rem 8rem minmax(0,1fr); align-items: center; font-size: .93rem; line-height: 1.6; padding-block: .6rem; }
+.rb-pipeline li span { text-align: center; font: 500 .87rem/2rem var(--font-mono); border-radius: 50%; color: white; background: #2053ac; }
+.rb-pipeline li:nth-child(n + 4) span { background: #006c68; }
+.rb-pipeline li + li::before { content: ''; position: absolute; top: 0; left: 3rem; right: 0; border-top: 1px solid var(--color-fd-border); }
+.rb-pipeline li:not(:last-child)::after { content: ''; position: absolute; left: calc(1rem - 1px); top: calc(50% + 1rem); height: calc(100% - 2rem); border-left: 2px solid var(--color-fd-border); }
+@container (width < 520px) {
+  .rb-pipeline li { grid-template-columns: 2rem 1fr; }
+  .rb-pipeline li div { grid-column: 2; }
+  .rb-pipeline li:not(:last-child)::after { top: calc(.6rem + 2rem); }
+}
+.rb-local { text-align: center; font-size: .89rem; line-height: 1.6; }
+.rb-local figcaption { margin-bottom: .8rem; text-align: left; font-size: .95rem; font-weight: 600; }
+.rb-local > div { border: 1px solid var(--color-fd-border); border-radius: .8rem; padding: .85rem; background: var(--color-fd-card); }
+.rb-local > .rb-process { border-color: #648bcc; background: color-mix(in srgb, #5585d5 8%, var(--color-fd-background)); }
+.rb-local > span { display: block; font-size: .82rem; color: var(--color-fd-muted-foreground); padding-block: .52rem; }
+.rb-local p { margin: .25rem 0; }
+.rb-local section { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-top: .6rem; }
+.rb-local section > div { border-radius: .5rem; padding: .6rem .25rem; background: var(--color-fd-background); }
+.rb-local code { display: block; font-size: .84rem; font-weight: 600; }

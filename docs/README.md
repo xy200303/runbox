@@ -16,7 +16,7 @@
 
 ## v0.4.0 verification status
 
-The [December 22 report](benchmarks/README.md) covers a Linux development binary mounted read-only over existing tool images. See the [binary and image digests](benchmarks/data/v0.4.0/environment.json). The [PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) includes eight figures, 18 tables and an appendix with sample checksums.
+The [December 22–23 report](benchmarks/README.md) covers a Linux development binary mounted read-only over existing tool images. See the [binary and image digests](benchmarks/data/v0.4.0/environment.json). The [PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) includes 12 figures, 25 tables and an appendix with sample checksums.
 
 | Area | Evidence and outstanding checks |
 | --- | --- |
@@ -33,7 +33,7 @@ The [December 22 report](benchmarks/README.md) covers a Linux development binary
 - [Architecture](architecture.md)
 - [Runbox v0.4.0 设计方案（Token 鉴权、单标识与多租户）](design-v0.4.0.zh-CN.md)
 - [v0.4.0 单机验证指南](standalone-v0.4.0.zh-CN.md)
-- [v0.4.0 管理控制台](console-v0.4.0.zh-CN.md)
+- [v0.4.0 Admin](admin-v0.4.0.zh-CN.md)
 - [v0.4.0 分级资源策略与内核能力](resource-policies-v0.4.0.zh-CN.md)
 - [v0.4.0 集群接入与双 Worker 联调](cluster-v0.4.0.zh-CN.md)
 - [Design comparisons](comparison.md)

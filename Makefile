@@ -4,19 +4,19 @@ GO ?= go
 TEST_IMAGE ?= runbox:ci
 BINARY := bin/runboxd$(shell $(GO) env GOEXE)
 
-.PHONY: build test test-race test-integration test-sdk-integration test-storage test-cluster test-policy test-soak console-build test-console fuzz vet fmt fmt-check check run \
+.PHONY: build test test-race test-integration test-sdk-integration test-storage test-cluster test-policy test-soak admin-build test-admin fuzz vet fmt fmt-check check run \
 	docker docker-full docker-minimal docker-toolbox sdk-test sdk-python-test sdk-node-test website-build clean
 
-console-build:
-	npm --prefix console ci
-	npm --prefix console run build
+admin-build:
+	npm --prefix admin ci
+	npm --prefix admin run build
 
-test-console:
-	npm --prefix console run format:check
-	npm --prefix console test
-	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_console.py
+test-admin:
+	npm --prefix admin run format:check
+	npm --prefix admin test
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_admin.py
 
-build: console-build
+build: admin-build
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/runboxd
 
 test:

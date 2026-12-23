@@ -89,6 +89,19 @@ func TestLiveSDK(t *testing.T) {
 	if err != nil || downloadResponse.StatusCode != 200 || string(payload) != "go" {
 		t.Fatal("transfer failed", downloadResponse.StatusCode, err)
 	}
+	signed, err := data.Presign(ctx, sandbox.TransferRequest{Method: "GET", Path: "目录/输入 file", MaxBytes: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedData, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusOK || string(signedData) != "go" {
+		t.Fatal("presigned download failed")
+	}
 	plain, err := data.Run(ctx, sandbox.ExecRequest{Command: "echo check > out/probe", SkipOutputs: true})
 	if err != nil || plain.ExitCode != 0 || len(plain.Files) != 0 {
 		t.Fatal("skip_outputs failed", err)

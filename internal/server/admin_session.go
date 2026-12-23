@@ -37,7 +37,7 @@ func unavailable() error {
 	return sandbox.NewError(503, "unavailable", "temporary state is unavailable")
 }
 
-func consoleOrigin(r *http.Request) bool {
+func adminOrigin(r *http.Request) bool {
 	origins := r.Header.Values("Origin")
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
 		return false
@@ -49,7 +49,7 @@ func consoleOrigin(r *http.Request) bool {
 }
 
 func (s *Server) loginLimit(c *gin.Context) {
-	if !consoleOrigin(c.Request) {
+	if !adminOrigin(c.Request) {
 		s.fail(c, sandbox.Forbidden("same-origin HTTPS required"))
 		c.Abort()
 		return
@@ -74,7 +74,7 @@ func (s *Server) loginLimit(c *gin.Context) {
 }
 
 func (s *Server) sessionResponse(c *gin.Context, t auth.Token, session adminSession) {
-	writeJSON(c, http.StatusOK, consoleSessionView{
+	writeJSON(c, http.StatusOK, adminSessionView{
 		Role: s.cfg.Role, Version: s.cfg.Version, GrantExpiresAt: t.ExpiresAt, TokenID: t.ID,
 		Permissions: t.Permissions, Namespaces: t.Namespaces, CSRFToken: session.CSRF, ExpiresAt: session.ExpiresAt,
 	})
@@ -120,8 +120,8 @@ func (s *Server) session(c *gin.Context) (auth.Token, adminSession, string, erro
 	if len(cookies) != 1 || cookies[0].Value == "" {
 		return fail(sandbox.Unauthorized("missing session"))
 	}
-	if !consoleOrigin(c.Request) {
-		return fail(sandbox.Forbidden("untrusted console origin"))
+	if !adminOrigin(c.Request) {
+		return fail(sandbox.Forbidden("untrusted Admin origin"))
 	}
 	key := cacheKey("session", cookies[0].Value)
 	raw, err := s.cache.Get(c.Request.Context(), key)

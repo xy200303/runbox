@@ -8,7 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/xy200303/runbox/console"
+	"github.com/xy200303/runbox/admin"
 	"github.com/xy200303/runbox/internal/auth"
 	"github.com/xy200303/runbox/internal/resource"
 	"github.com/xy200303/runbox/internal/settings"
@@ -28,10 +28,10 @@ func (s *Server) AdminHandler() http.Handler {
 	api := engine.Group("/admin/v1")
 	require := func(permission string) gin.HandlerFunc { return s.authorize(auth.Admin, permission) }
 	api.GET("/openapi.json", require(""), s.adminSpecification())
-	if s.cfg.ConsoleEnabled {
+	if s.cfg.AdminUIEnabled {
 		for _, path := range []string{"/", "/mark.svg", "/SHADCN-ADMIN-LICENSE.txt", "/assets/:file"} {
-			engine.GET(path, gin.WrapF(console.Serve))
-			engine.HEAD(path, gin.WrapF(console.Serve))
+			engine.GET(path, gin.WrapF(admin.Serve))
+			engine.HEAD(path, gin.WrapF(admin.Serve))
 		}
 		api.POST("/session", s.loginLimit, require(""), s.login)
 		api.GET("/session", s.currentSession)

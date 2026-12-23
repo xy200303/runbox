@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Include kernel, container, cluster, console and toolchain tests
+        description: Include kernel, container, cluster, admin and toolchain tests
         type: boolean
         default: false
   workflow_call:
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - name: check matching service, SDK, console and website versions
+      - name: check matching service, SDK, admin and website versions
         run: |
           version=$(python validation/verify_release.py)
           echo "RUNBOX_CI_VERSION=$version" >> "$GITHUB_ENV"
@@ -161,10 +161,10 @@ jobs:
         run: RUNBOX_CHECK_IMAGE_HEALTH=1 make test-cluster
       - name: verify layered policies in standalone and cluster modes
         run: make test-policy
-      - name: exercise the embedded management console in Chrome
+      - name: exercise the embedded Admin UI in Chrome
         run: |
-          npm --prefix console ci
-          make test-console
+          npm --prefix admin ci
+          make test-admin
 
   toolchains:
     if: inputs.full

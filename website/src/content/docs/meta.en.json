@@ -1,7 +1,8 @@
 {
   "pages": [
-    "---Getting started---", "guide/quickstart", "guide/identity", "guide/deploy", "guide/operations", "guide/cluster",
-    "---Development---", "guide/agent", "guide/api", "guide/latex",
+    "---Getting started---", "guide/quickstart", "guide/architecture", "guide/clients", "guide/tokens", "guide/identity",
+    "---Development---", "guide/files", "guide/transfers", "guide/agent", "guide/latex", "guide/api",
+    "---Operations---", "guide/deploy", "guide/operations", "guide/cluster", "guide/troubleshooting",
     "---Evaluation---", "validation"
   ]
 }

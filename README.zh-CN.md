@@ -23,6 +23,8 @@ Runbox 是一个可自托管的 **AI Agent 代码沙箱**。只需一个 Docker 
 
 适合内部编程助手、文档生成和半可信的自动化任务。**各身份共享宿主机内核及容器命名空间。** 如果要运行互不信任的租户提交的代码，请使用额外的强隔离层。[查看安全边界](docs/security.md)
 
+[Runbox 的工作原理](https://runbox.xyun.dev/guide/architecture) · 图解单机与集群架构、请求流程和故障恢复。
+
 ## 快速开始
 
 准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。下面的命令启动 full 镜像，仅监听本机回环地址。请在同一个终端继续操作。
@@ -41,7 +43,7 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.0
+  xy200303/runbox:v0.4.1
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -83,20 +85,22 @@ curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
 
 下面用 Python 客户端修改一行代码并执行。写入无需提供版本号，并发修改同一个文件时由调用方协调顺序。
 
+执行命令和读写文件用 `Client`，默认连接 8099。管理设置和授权用 `AdminClient`，默认连接 8100。[三种语言的初始化示例](https://runbox.xyun.dev/guide/clients) · [选择 Token](https://runbox.xyun.dev/guide/tokens) · [网页直传流程图](https://runbox.xyun.dev/guide/transfers)
+
 ```python
 import os
-from runbox import Client, Identity
+from runbox import Client
 
-client = Client(
-    "http://127.0.0.1:8099",
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
     token=os.environ["RUNBOX_TOKEN"],
-    identity=Identity("alice"),
+    identity="alice",
 )
-client.write_text("hello.py", "print('hello')\n")
-client.edit_text("hello.py", [
+sandbox.write_text("hello.py", "print('hello')\n")
+sandbox.edit_text("hello.py", [
     {"old_text": "hello", "new_text": "Runbox", "start_line": 1}
 ])
-print(client.exec("python3 hello.py")["stdout"])  # Runbox
+print(sandbox.exec("python3 hello.py")["stdout"])  # Runbox
 ```
 
 Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `GET /v1/capabilities` 检查服务端能力。[三种 SDK 方法对照](docs/agent-api.md) · [运行示例](examples/) · [文件读写与命令执行](docs/agent-file-operations.zh-CN.md)
@@ -105,15 +109,15 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `
 
 | 版本 | 固定标签 | 适合 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.4.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.4.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.4.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.4.1-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.4.1-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.4.1` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同接口。对应的滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [从源码构建](docs/deployment.md)
 
 ## 运维与扩容
 
-配置私有 `.env` 和全新的 v0.4 数据卷后，执行 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 启用[管理控制台](https://runbox.xyun.dev/guide/operations)。管理 API 使用独立端口和管理 Token。可在线调整资源网关、签发租户凭据、复制加入命令并审批节点。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属 Worker，文件和命令无需经 Controller 转发。
+配置私有 `.env` 和全新的 v0.4 数据卷后，执行 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 启用[Admin](https://runbox.xyun.dev/guide/operations)。管理 API 使用独立端口和管理 Token。可在线调整资源网关、签发租户凭据、复制加入命令并审批节点。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属 Worker，文件和命令无需经 Controller 转发。
 
 ## 性能与使用边界
 

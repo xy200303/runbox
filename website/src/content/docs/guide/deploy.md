@@ -84,7 +84,7 @@ security_opt:
 
 ## 资源上限
 
-默认 Compose 为整个容器设置 2 CPU、2 GiB 内存和 256 个进程。`RUNBOX_MAX_CONCURRENCY`、`RUNBOX_MAX_IDENTITY_CONCURRENCY` 和 `RUNBOX_MAX_QUEUE` 默认均为 0。调用方自行协调并行度。启用限制后，无法排队的请求返回 `409 busy`。在[控制台](/guide/operations)设置身份预算和卷低水位，新身份分配可在空间不足时暂停。
+默认 Compose 为整个容器设置 2 CPU、2 GiB 内存和 256 个进程。`RUNBOX_MAX_CONCURRENCY`、`RUNBOX_MAX_IDENTITY_CONCURRENCY` 和 `RUNBOX_MAX_QUEUE` 默认均为 0。调用方自行协调并行度。启用限制后，无法排队的请求返回 `409 busy`。在[Admin](/guide/operations)设置身份预算和卷低水位，新身份分配可在空间不足时暂停。
 
 ## 反向代理
 

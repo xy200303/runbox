@@ -54,6 +54,10 @@ def verify_python(base, token):
         req = urllib.request.Request(url, headers={"Authorization": "Bearer " + transfer["token"]})
         with urllib.request.urlopen(req, timeout=5) as resp:
             assert resp.read() == b"round trip"
+        signed = client.presign("GET", "data/输入 文件.txt", max_bytes=10)
+        assert signed.startswith(base + "/v1/path?") and "signature=" in signed
+        with urllib.request.urlopen(signed, timeout=5) as resp:
+            assert resp.read() == b"round trip"
         plain = client.exec("echo check > out/probe", skip_outputs=True, files=[FileUpload("extra", data=b"x")])
         assert plain["exit_code"] == 0 and not plain.get("files")
         assert client.read_text("out/probe")["content"] == "check\n"

@@ -2,9 +2,9 @@
 
 ## v0.4.0 测量与复现
 
-2026-12-22 在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。性能统计来自该开发构建。镜像构建与工具清单在 [CI](https://github.com/xy200303/runbox/actions/workflows/ci.yml) 中单独核验。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，沿用历史版的双语摘要、两级目录、`report-style.tex` 和证据附录。报告包含 7 张统计图、1 张数据流向图和 18 张表。`render_v040.py` 根据保存的样本重绘统计图，数据流向图由 TikZ 绘制。
+2026-12-22 至 23 日在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。性能统计来自该开发构建。镜像构建与工具清单在 [CI](https://github.com/xy200303/runbox/actions/workflows/ci.yml) 中单独核验。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，沿用历史版的双语摘要、两级目录、`report-style.tex` 和证据附录。报告包含 11 张统计图、1 张数据流向图和 25 张表。`render_v040.py` 根据保存的样本重绘统计图，数据流向图由 TikZ 绘制。
 
-在本目录执行以下命令生成统计、矢量图和报告。请准备 Python 3.11、Matplotlib 3.10.8、含 ctex、TikZ、tcolorbox 的 XeLaTeX，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。
+在本目录执行以下命令生成统计、矢量图和报告。请准备 Python 3.11、Matplotlib 3.10.8、含 ctex、TikZ、tcolorbox 的 XeLaTeX，以及 Windows 中文字体（含 SimHei）、Times New Roman 和 Cascadia Mono。
 
 ```powershell
 python -X utf8 summarize_v040.py
@@ -17,7 +17,22 @@ New-Item -ItemType Directory -Force -Path build | Out-Null
 python ../../tests/integration/verify_soak.py data/v0.4.0/soak.jsonl
 ```
 
-运行 `python -X utf8 verify_v040.py` 可检查重编后的 PDF。需要安装 `pypdf` 6.x。脚本核对 15 页正文与附录、38 个目录跳转和书签、8 个图题、18 个表题与 5 份样本摘要。也可将待检查 PDF 的文件路径作为参数传给脚本。
+运行 `python -X utf8 verify_v040.py` 可检查重编后的 PDF。需要安装 `pypdf` 6.x。脚本核对 20 页正文与附录、53 个目录跳转和书签、12 个图题、25 个表题与 6 份样本摘要。也可将待检查 PDF 的文件路径作为参数传给脚本。
+
+运行 `python -X utf8 package_v040.py` 可在仓库中更新官网 PDF、4 张增补图和源文件包。下载源码包的读者只需要前面的编译和验证步骤。归档内集成脚本随当前源码维护，新增的预签名链接测试与 Admin 命名调整发生在采样之后，不改变报告中的原始记录。
+
+## 增补测试
+
+12 月 23 日沿用原服务二进制，`validation/interaction_probe.py` 记录会话、文本分页、产物扫描、连接复用和 Admin 查询的逐次耗时。用 `data/v0.4.0/interaction.json` 中的镜像与二进制摘要核对环境。下例在仓库根目录的 Bash 运行，先设置本地开发镜像名 `IMAGE` 和服务程序绝对路径 `BINARY`。新样本写到独立文件，避免覆盖历史数据。
+
+```bash
+docker run --rm --network none --read-only --cpus=2 --memory=2g --pids-limit=256 \
+  --security-opt no-new-privileges:true --tmpfs /tmp:rw,exec,nosuid,size=1024m,nr_inodes=600000 \
+  -e BENCHMARK_IMAGE="$(docker image inspect --format '{{.Id}}' "$IMAGE")" \
+  -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/validation:/v:ro" \
+  -v "$BINARY:/usr/local/bin/runboxd:ro" --entrypoint /usr/local/bin/tini \
+  "$IMAGE" -- python3 /v/interaction_probe.py > interaction-new.json
+```
 
 复跑性能测量时，按[单机指南](../standalone-v0.4.0.zh-CN.md#复现实测)的 Linux 容器参数，使用 tini 启动 `python3 /v/workspace_scale.py`、`python3 /v/report_probe.py` 和 `python3 /v/gateway_parallel.py --clients 8 --compare-outputs`。各脚本标准输出是对应同名 JSON。每次使用新容器，保留 2 CPU、2 GiB、1 GiB tmpfs 和 600000 inode 设置。先另存历史数据。协议、策略、集群和浏览器验证见 `tests/integration`。短测仅用于验证本轮操作的完整性及资源回收。
 
@@ -63,7 +78,7 @@ make test-soak TEST_IMAGE=runbox:dev-040
 
 2026-12-21 的结果来自含未提交修改的工作区。PDF 使用 XeLaTeX 排版，章节结构和排版样式参照 TideGraph 技术报告。测量值来自 Runbox 自身的测试，未引入其他项目或历史版本的数据。
 
-旧版资料留在仓库中。请在仓库根目录执行以下命令。需要含 ctex、TikZ、tcolorbox 的 XeLaTeX 环境，以及 Windows 中文字体、Times New Roman 和 Cascadia Mono。图表已随源码提供。
+旧版资料留在仓库中。请在仓库根目录执行以下命令。需要含 ctex、TikZ、tcolorbox 的 XeLaTeX 环境，以及 Windows 中文字体（含 SimHei）、Times New Roman 和 Cascadia Mono。图表已随源码提供。
 
 ```powershell
 Set-Location docs/benchmarks

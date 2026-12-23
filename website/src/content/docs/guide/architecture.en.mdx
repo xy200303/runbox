@@ -1,0 +1,150 @@
+---
+icon: Workflow
+title: How Runbox works
+description: Follow a LaTeX file from upload to PDF. Learn how Runbox routes requests, locates files, runs Linux processes, enforces limits and recovers after an outage.
+---
+
+Alice asks your AI assistant to turn a report into a PDF. The model can write LaTeX. It still needs a Linux environment with a compiler, a place to save the source and a way to retrieve the finished document. **Runbox provides that environment.**
+
+Your application authenticates Alice and checks what she can do. The agent chooses the steps. Runbox executes those steps in her workspace and returns exit codes, logs and files. All of this can run on one host or across several machines.
+
+## Start with one machine
+
+In standalone mode, `runboxd` handles authentication, files and execution locally. The SDK connects directly without a route lookup. You can [start locally](/en/guide/quickstart) and use the same file and execution operations in a cluster.
+
+<Standalone lang="en" />
+
+The service creates a Linux process for the command. It does not start a separate container for every request. A project can outlive the process because its files live on the volume. The next command can reopen the files, but a new Python process starts with fresh variables.
+
+## Scale to multiple machines
+
+In the cluster diagram, the left side manages access and placement. The right side runs code and stores files. Ports shown are service defaults. An HTTPS proxy may expose different public ports.
+
+<Architecture lang="en" />
+
+- **Application backend** uses `Client`. It knows the signed-in user and maps each user or project to a Runbox identity.
+- **Controller** records which Worker owns each identity. It chooses a Worker on first use and returns its address and a short-lived access credential to the SDK.
+- **Worker** runs the compiler and stores the source and PDF. Files, output and terminal input travel directly between the client and the Worker.
+- **Admin** lets operators inspect usage, manage tokens, approve Workers and change policies. Platforms use `AdminClient` to access the same Admin API. Compiling a report requires only business permissions.
+
+### Compare deployments
+
+| Question | Standalone | Cluster |
+| --- | --- | --- |
+| Where does the SDK connect? | One service | Controller for placement, then the assigned Worker |
+| Where do files live? | Local persistent volume | A private volume on the assigned Worker |
+| Where is state stored? | SQLite by default, PostgreSQL optional | PostgreSQL for assignments, grants and policies. Private SQLite on each Worker for local identity records |
+| What is cached? | In-process by default, Redis optional | Controller uses Redis for heartbeats, load and scheduling coordination |
+| When should I choose it? | Work fits on one host | Independent workspaces need capacity across machines |
+
+The `minimal`, `toolbox` and `full` images select installed tools. The `standalone`, `controller` and `worker` roles select responsibilities. Choose `full` for the node that compiles this document.
+
+## Follow Alice's report
+
+<ExecutionFlow lang="en" />
+
+Upload, execute and download are separate requests. Each has its own permission and resource checks.
+
+### 1. Identify the workspace
+
+After verifying Alice's session, the backend selects the namespace `acme` and identity `alice`. A single-tenant application can omit the namespace.
+
+| Caller | Namespace | Identity | Result |
+| --- | --- | --- | --- |
+| Report service with business token A | acme | alice | Writes `report.tex` |
+| Download service with business token B | acme | alice | Reads the same file if authorized |
+| A different company | beta | alice | Separate directory |
+| Single-identity application | Omitted | alice | Another separate directory |
+
+**The token determines permissions. The identity determines the workspace.** Derive the identity from the authenticated application session. Accepting an arbitrary identity from a browser could let it select another user's workspace through a privileged backend. Include a project ID in the identity if projects need separate directories.
+
+Runbox computes a stable directory name from the identity and optional namespace. Rotating credentials leaves it unchanged. Persistent records track assignments and Linux user mappings. See [identity and workspaces](/en/guide/identity).
+
+### 2. Find the right machine
+
+Suppose there are two Workers. On Alice's first request, the Controller picks a healthy, approved Worker with the required capabilities, say Worker B. It records the choice and returns B's HTTPS address and a short-lived JWT to the backend SDK.
+
+The SDK caches the route. Upload, compilation and download go directly to B. When the route needs refreshing, the SDK asks the Controller again. Adding Worker C lets the cluster accept new identities there. Alice's files remain on B.
+
+<CallFlow kind="cluster" lang="en" />
+
+Steps 1 and 2 only happen when the client needs a route. Step 8 runs periodically, independently of downloads. In each heartbeat the Worker reports its status, receives policy updates and renews the lease that allows it to continue serving the volume.
+
+### 3. Send the source to the Worker
+
+Your application can stream an incoming file through the SDK. If a browser can reach B over HTTPS, a large attachment can also use a [presigned URL](/en/guide/transfers).
+
+For example, the backend checks Alice's permission and asks B for a one-use upload URL for one specific file. The browser sends the 500 MiB attachment directly to B. The backend and Controller handle none of those bytes. The Worker JWT stays on the backend.
+
+The Worker checks the relative path and performs file operations under the workspace's Linux user. The application needs only `report.tex`. The host directory, hash and UID are internal details.
+
+### 4. Run the compiler and check the result
+
+The Worker checks execution permissions and resource settings. If admitted, the process runs as Alice's Linux user with access to the uploaded source. Here `sandbox` is the [initialized Client](/en/guide/clients).
+
+```python
+result = sandbox.exec(
+    "mkdir -p out && "
+    "xelatex -no-shell-escape -halt-on-error "
+    "-interaction=nonstopmode -output-directory=out report.tex",
+    timeout=120,
+)
+if result["exit_code"] == 0:
+    sandbox.download_path("out/report.pdf", "report.pdf")
+else:
+    print(result.get("stderr", ""), result.get("stdout", ""))
+```
+
+A successful HTTP response means Runbox returned a result. Check `exit_code` to determine whether compilation succeeded. A missing brace can cause the compiler to exit with an error. The agent can read `out/report.log`, fix the source and try again. For cross-references or multiple passes use the [latexmk example](/en/guide/latex).
+
+### 5. Retrieve the PDF
+
+The first argument of `download_path` is the sandbox path. The second is a local destination. Your backend can also stream the response to the browser. Alice can fetch the PDF again until it is overwritten, deleted or removed by a retention policy.
+
+Runbox lists artifacts in `out/` after a command. Other directories can also be downloaded by path. If you only need the exit code, `skip_outputs=True` skips discovery. With 10,000 files in `out/`, the median time of a short command fell from 102.07 ms to 2.92 ms. [Test conditions and data](/en/validation)
+
+## Long-running work and interaction
+
+| Goal | Method | Behavior |
+| --- | --- | --- |
+| Wait for a result | Regular command | Returns exit code and output. A disconnect may cancel execution |
+| Show progress | Streaming command | Returns incremental output while connected |
+| Continue after the page closes | Background job | Save the job ID and read logs by offset. A service restart loses the process and job state |
+| Run related Python snippets | Interpreter session | Preserves variables and executes calls in order. Close when finished |
+| Interact with a shell | WebSocket terminal | Bidirectional input and output. Closing the connection closes the terminal |
+
+MCP lets agents discover and invoke tools. WebSocket is used for terminals. HTTP supports ordinary requests and file streams. All share the same workspace, identity and resource rules. [Agent examples](/en/guide/agent)
+
+## What happens when many users work at once?
+
+Different identities have separate Linux UIDs and directories. One identity can upload, download and execute commands concurrently. Coordinate edits to the same file in the caller. Use separate paths such as `build/101/` and `build/102/` for parallel builds.
+
+**Request counts and resource usage measure different things.** Even one compiler process can use substantial memory. [Admin](/en/guide/operations) lets you set global, namespace and identity policies. A concurrency setting of zero means unlimited parallelism. A queue of zero means no waiting. With a positive concurrency limit and no available slot or queue space, admission returns `409 busy`.
+
+Container limits bound aggregate memory, CPU and process count. Per-identity kernel controls require cgroup v2 delegation. Network policies and rate limits additionally require eBPF. Default Compose leaves those capabilities disabled. Workspaces share the Linux kernel. Use an additional isolation layer for hostile workloads. [Deployment guide](/en/guide/deploy)
+
+## Disconnects, restarts and outages
+
+| Event | What survives? | What should the application do? |
+| --- | --- | --- |
+| Browser closes | Files remain and accepted background jobs may continue | Query the job ID. Check results before retrying a lost command |
+| Service restarts with the same volume | Files and UID mappings remain. Live sessions, terminals and jobs end | Reconnect, check files and recreate sessions |
+| Worker B goes offline | The data stays on B's volume. Alice is never silently assigned an empty directory | Recover B or fence the original writer before relocating the entire volume |
+| Volume is lost | The Controller's assignment cannot recreate the PDF | Restore a backup, including the volume marker, UID mapping and files |
+
+Back up the actual volumes as well as the cluster's PostgreSQL database. See [registration and recovery](/en/guide/cluster) and [troubleshooting](/en/guide/troubleshooting).
+
+## Read the source
+
+The Go service embeds the React Admin UI. The Fumapress documentation site builds independently.
+
+| Responsibility | Repository path |
+| --- | --- |
+| Startup and roles | `cmd/runboxd`, `internal/config` |
+| HTTP, WebSocket and MCP | `internal/server` |
+| Grants, identities, placement | `internal/auth`, `internal/identity`, `internal/node`, `internal/scheduler` |
+| Settings, resource limits, execution | `internal/settings`, `internal/resource`, `internal/runner`, `internal/executor`, `internal/session` |
+| Files, GORM persistence and cache | `internal/workspace`, `internal/fileops`, `internal/store`, `internal/infrastructure` |
+| UI, clients and images | `admin`, `sdk`, `deploy` |
+
+[Source code](https://github.com/xy200303/runbox) · [Architecture notes](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)

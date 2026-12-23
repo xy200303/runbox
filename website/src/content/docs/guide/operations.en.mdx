@@ -1,0 +1,44 @@
+---
+icon: SlidersHorizontal
+title: Admin
+description: Enable a private management listener, sign in with a token, tune resource policies and connect a platform using OpenAPI.
+---
+
+## Sign in
+
+<CallFlow kind="admin" lang="en" />
+
+Set a random `RUNBOX_TOKEN` in a private `.env` file in the repository root. Standalone mode defaults to SQLite and an in-memory cache. The management overlay binds the admin port to host loopback.
+
+```bash
+docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build
+docker compose exec runbox runboxd admin token show
+```
+
+If you omitted `RUNBOX_ADMIN_TOKEN`, claim the initial token once in a trusted terminal. Point a private HTTPS reverse proxy at port 8100 and sign in with the admin token. The Admin UI uses a short-lived cookie and a CSRF token. Keep the business listener separate.
+
+## Change settings online
+
+- Check running operations, mean queue wait, rejection rate and storage warnings. Select a namespace to see resource usage and sample coverage for active identities.
+- Node and identity concurrency default to unlimited. Queue capacity defaults to zero. Coordinate conflicting writes in your application.
+- Identity overrides take priority over namespace and global defaults. Running jobs retain their original limits. Preview shorter retention periods before saving. Cleanup skips active workspaces.
+- Per-identity memory, CPU and PID limits need delegated Linux cgroup v2. Network modes and bandwidth limits also need eBPF. Default Compose runs without these capabilities.
+
+## Integrate a platform
+
+Use an independent `AdminClient` with a management token. Download the OpenAPI 3.1 document from the management listener.
+
+```bash
+curl -fsS "$RUNBOX_ADMIN_URL/admin/v1/openapi.json" \
+  -H "Authorization: Bearer $RUNBOX_ADMIN_TOKEN" -o runbox-admin.json
+```
+
+Scope operators by permission and namespace. Inspect `GET /admin/v1/audit` for changes. In [cluster mode](/en/guide/cluster), the Admin UI also generates Worker join commands.
+
+## What changes without a restart?
+
+1. Record the current effective limits in Admin and check running, waiting and rejected requests.
+2. Update one setting for the intended scope. Check effective values and test with a new request. Running jobs retain their original task budgets.
+3. Verify policy receipts on every affected Worker, then review the audit log. If the change was unintended, restore the previous value or clear the override to inherit the parent policy.
+
+The listener, database, cache and volume are startup settings. Use `RUNBOX_ADMIN_ENABLED=true` to enable the listener and `RUNBOX_ADMIN_UI_ENABLED=false` to serve only the API in v0.4.1. See [token roles](/en/guide/tokens) and [SDK examples](/en/guide/clients).

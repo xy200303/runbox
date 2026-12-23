@@ -46,7 +46,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
             <a className="rb-primary" href={guide + '/quickstart'}>
               {en ? 'Get started' : '快速开始'}<ArrowRight size={17} />
             </a>
-            <a href={guide + '/api'}>{en ? 'API reference' : 'API 参考'}</a>
+            <a href={guide + '/architecture'}>{en ? 'How it works' : '工作原理'}</a>
           </div>
           <PullCommand tag={'v' + version} en={en} />
         </div>
@@ -103,7 +103,9 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
 
       <footer className="rb-foot">
         <a className="rb-brand" href={root || '/'}><img alt="" width="32" height="32" src="/assets/logo.svg?v=star" />Runbox</a>
-        <a href={guide + '/operations'}>{en ? 'Console' : '管理控制台'}</a>
+        <a href={guide + '/clients'}>SDK</a>
+        <a href={guide + '/transfers'}>{en ? 'Browser uploads' : '网页直传'}</a>
+        <a href={guide + '/operations'}>Admin</a>
         <a href={guide + '/cluster'}>{en ? 'Cluster' : '集群部署'}</a>
         <a href={repo}>GitHub</a>
         <a href="https://hub.docker.com/r/xy200303/runbox">Docker Hub</a>

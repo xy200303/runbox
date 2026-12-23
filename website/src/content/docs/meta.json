@@ -1,7 +1,8 @@
 {
   "pages": [
-    "---开始使用---", "guide/quickstart", "guide/identity", "guide/deploy", "guide/operations", "guide/cluster",
-    "---开发指南---", "guide/agent", "guide/api", "guide/latex",
-    "---评估---", "validation"
+    "---开始使用---", "guide/quickstart", "guide/architecture", "guide/clients", "guide/tokens", "guide/identity",
+    "---开发指南---", "guide/files", "guide/transfers", "guide/agent", "guide/latex", "guide/api",
+    "---部署与运维---", "guide/deploy", "guide/operations", "guide/cluster", "guide/troubleshooting",
+    "---实测与选型---", "validation"
   ]
 }

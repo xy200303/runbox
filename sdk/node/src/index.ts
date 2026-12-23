@@ -10,7 +10,7 @@ import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRan
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const VERSION = '0.4.0'
+const VERSION = '0.4.1'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 
@@ -161,7 +161,7 @@ export function canonicalKey(selector: Identity): string {
 }
 
 class HttpClient {
-  private readonly routes?: Routes
+  protected readonly routes?: Routes
   protected readonly baseUrl: string
   protected readonly token: string
   protected readonly identity?: Identity
@@ -684,6 +684,14 @@ export class Client extends HttpClient {
 
   createTransfer(request: TransferRequest, identity?: Identity): Promise<Transfer> {
     return this.json('POST', '/v1/transfers', request, identity)
+  }
+
+  /** Return only the single-use upload or download URL for a browser. */
+  async presign(request: TransferRequest, identity?: Identity): Promise<string> {
+    const { url } = await this.json<{ url?: string }>('POST', '/v1/transfers', { ...request, presign: true }, identity)
+    if (!this.routes && url?.startsWith('/v1/path?')) return this.url(url)
+    if (!url?.startsWith('https://')) throw new Error('missing or invalid Runbox presigned URL')
+    return url
   }
 
   createSession(runtime: Session['runtime'], options: SessionOptions = {}): Promise<Session> {

@@ -40,7 +40,7 @@ curl -fsS "$url/v1/files/batch" "${headers[@]}" \
   -F 'files=@report.tex' -F 'files=@copy.tex'
 ```
 
-Send `manifest` before `files` for batch uploads and command attachments. Files commit individually in order. Earlier commits survive a later failure. For browser transfers use `POST /v1/transfers` to issue a single-use token bound to method, path, size and origin.
+Send `manifest` before `files` for batch uploads and command attachments. Files commit individually in order. Earlier commits survive a later failure. For [browser transfers](/en/guide/transfers), the backend sends `presign: true` to `POST /v1/transfers`. Return only the signed URL to the browser.
 
 ## Handling errors
 

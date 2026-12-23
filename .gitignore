@@ -14,6 +14,7 @@ __pycache__/
 
 build/
 /output/pdf/
+/output/runbox-guide.html
 /output/v040-linux/
 /output/go-cache-040/
 /output/go-temp-040/

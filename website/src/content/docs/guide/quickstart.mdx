@@ -22,21 +22,21 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.0
+  xy200303/runbox:v0.4.1
 ```
 
 ```bash
 curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"v0.4.0","uptime_seconds":2}
+# {"status":"healthy","version":"v0.4.1","uptime_seconds":2}
 ```
 
 上面使用固定版本的 full 镜像。其他标签提供不同的工具集。完整工具清单见[部署与加固](/guide/deploy)。
 
 | 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
-| `v0.4.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
-| `v0.4.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
-| `v0.4.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
+| `v0.4.1-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
+| `v0.4.1-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
+| `v0.4.1` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
 ## 2. 执行命令
 
@@ -89,6 +89,8 @@ curl -fsS "http://localhost:8099/v1/archive?path=out" \
 
 在同一个终端中安装你需要的 SDK。示例从环境变量读取上一步生成的密钥。使用 Node.js 时请选择 ES 模块，Go 示例应放在已初始化的 Go 模块中。
 
+以下代码在 `alice` 的工作区里执行命令。变量 `sandbox` 是连到 8099 端口的 `Client` 实例。要查看设置或管理权限，请看 [Client 与 AdminClient](/guide/clients)。
+
 <Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
 <Tab value="Python">
 
@@ -98,15 +100,15 @@ python -m pip install runbox-sdk
 
 ```python
 import os
-from runbox import Client, Identity
+from runbox import Client
 
-client = Client(
-    "http://127.0.0.1:8099",
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
     token=os.environ["RUNBOX_TOKEN"],
-    identity=Identity("alice"),
+    identity="alice",
 )
-client.write_text("hello.py", "print(6 * 7)")
-result = client.exec("python3 hello.py")
+sandbox.write_text("hello.py", "print(6 * 7)")
+result = sandbox.exec("python3 hello.py")
 print(result["stdout"])
 ```
 
@@ -120,13 +122,13 @@ npm install runbox-sdk
 ```js
 import { Client } from 'runbox-sdk'
 
-const client = new Client({
+const sandbox = new Client({
   baseUrl: 'http://127.0.0.1:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
 })
 
-const result = await client.exec('python3 -c "print(6 * 7)"')
+const result = await sandbox.exec('python3 -c "print(6 * 7)"')
 console.log(result.stdout)
 ```
 
@@ -144,18 +146,18 @@ import (
     "context"
     "fmt"
     "os"
-    sandbox "github.com/xy200303/runbox/sdk/go"
+    runbox "github.com/xy200303/runbox/sdk/go"
 )
 
 func main() {
-    client, err := sandbox.NewClient(sandbox.ClientOptions{
+    sandbox, err := runbox.NewClient(runbox.ClientOptions{
         BaseURL: "http://127.0.0.1:8099",
         Token: os.Getenv("RUNBOX_TOKEN"),
-        Identity: sandbox.NewIdentity("alice"),
+        Identity: runbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
-    result, err := client.Run(context.Background(),
-        sandbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
+    result, err := sandbox.Run(context.Background(),
+        runbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
     if err != nil { panic(err) }
     fmt.Println(result.Stdout)
 }
@@ -180,6 +182,7 @@ docker compose up -d --build
 
 ## 下一步
 
+- [Runbox 的工作原理](/guide/architecture) · 从编译一份 PDF 看懂单机、集群和工作区。
 - [Agent 接入](/guide/agent) · 流式执行、后台任务、终端、补丁与 MCP。
 - [编译中文 LaTeX](/guide/latex) · 从写入源文件到下载 PDF。
 - [身份模型](/guide/identity) · 两种身份写法、规范化、UID 分配与隔离边界。

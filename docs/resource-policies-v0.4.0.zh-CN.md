@@ -1,8 +1,8 @@
 # Runbox v0.4.0 分级资源策略
 
-在[控制台](console-v0.4.0.zh-CN.md)的「租户与身份」中，打开「默认策略」设置所有身份的默认值。选择一个命名空间后可以修改其策略，也可以在表格中单独调整某个身份。修改配置不需要重建容器。
+在[Admin](admin-v0.4.0.zh-CN.md)的「租户与身份」中，打开「默认策略」设置所有身份的默认值。选择一个命名空间后可以修改其策略，也可以在表格中单独调整某个身份。修改配置不需要重建容器。
 
-![控制台显示命名空间上传上限和字段来源](benchmarks/data/v0.4.0-dev/console/controller-policy.png)
+![Admin 显示命名空间上传上限和字段来源](benchmarks/data/v0.4.0-dev/console/controller-policy.png)
 
 ## 如何生效
 
@@ -14,7 +14,7 @@
 
 ## 管理接口
 
-管理入口接受管理 Token 或控制台会话。读取需要 `monitor.read` 或 `policies.write`，修改需要 `policies.write`。受限管理员只能访问获准的命名空间和其中的身份，不能读写全局默认策略。通过身份哈希操作时，服务从已有分配或本地身份记录确认归属。
+管理入口接受管理 Token 或 Admin 会话。读取需要 `monitor.read` 或 `policies.write`，修改需要 `policies.write`。受限管理员只能访问获准的命名空间和其中的身份，不能读写全局默认策略。通过身份哈希操作时，服务从已有分配或本地身份记录确认归属。
 
 | GET 和 PATCH 路径 | 范围 |
 | --- | --- |
@@ -31,7 +31,7 @@ curl -fsS -X PATCH "$RUNBOX_ADMIN_URL/admin/v1/namespaces/acme/policy" \
   -d '{"max_upload_bytes":4194304,"max_timeout_seconds":120}'
 ```
 
-用同一路径提交 `{"max_upload_bytes":null}` 清除上传限制的覆盖。控制台的「恢复上次策略」会重新提交上次更改前的字段值。多个操作者同时编辑时，由调用方协调写入顺序。修改、审计事件 `policy.update` 与集群中涉及的分配更新在同一事务内提交。
+用同一路径提交 `{"max_upload_bytes":null}` 清除上传限制的覆盖。Admin 的「恢复上次策略」会重新提交上次更改前的字段值。多个操作者同时编辑时，由调用方协调写入顺序。修改、审计事件 `policy.update` 与集群中涉及的分配更新在同一事务内提交。
 
 | 字段 | 取值与含义 |
 | --- | --- |
@@ -49,7 +49,7 @@ curl -fsS -X PATCH "$RUNBOX_ADMIN_URL/admin/v1/namespaces/acme/policy" \
 
 ## 集群确认
 
-Controller 保存后唤醒 Worker。每台 Worker 只接收已分配身份的合并策略，每批最多 128 个身份。`GET /admin/v1/nodes` 中的 `policy_pending` 是尚未由当前 Worker 进程确认的分配数量，`policy_failed` 是已报告能力缺失的数量。控制台在「资源配置」显示这两项。计数包括新分配和重启后的同步。
+Controller 保存后唤醒 Worker。每台 Worker 只接收已分配身份的合并策略，每批最多 128 个身份。`GET /admin/v1/nodes` 中的 `policy_pending` 是尚未由当前 Worker 进程确认的分配数量，`policy_failed` 是已报告能力缺失的数量。Admin 在「资源配置」显示这两项。计数包括新分配和重启后的同步。
 
 Worker 确认表示策略已载入网关。内核控制文件在身份下次准入时写入。如果写入失败，操作返回 `503 resource_unavailable`。应用需要确认新配置时，应等待涉及的 Worker 处于就绪状态且两项计数归零，再发起新请求。已有路由的客户端在同步完成前仍可能使用旧预算。恢复原设置同样需要等待下发。
 
@@ -57,7 +57,7 @@ Worker 确认表示策略已载入网关。内核控制文件在身份下次准�
 
 `RUNBOX_CGROUP_ROOT` 默认为空。可在单机或 Worker 启动时提供已委派给该服务的 cgroup v2 子树绝对路径。该路径应由服务专用，属主为 root，组和其他用户不可写。需要可创建子组、可写的 CPU、内存、交换空间和进程控制文件，以及允许 [CLONE_INTO_CGROUP](https://man7.org/linux/man-pages/man2/clone.2.html) 的启动环境。控制器的启用与委派见 [Linux cgroup v2 文档](https://docs.kernel.org/admin-guide/cgroup-v2.html)。
 
-进程启动时在临时子组探测能力，配置了不可用的路径会导致启动失败。未配置委派的节点仍支持普通网关策略。无能力的范围提交需要内核的覆盖时，整个补丁返回 `409 missing_capability`。默认 Compose 不提供委派。控制台的容器指标反映整台实例，身份策略响应中的可选 `usage` 来自该身份的资源组。
+进程启动时在临时子组探测能力，配置了不可用的路径会导致启动失败。未配置委派的节点仍支持普通网关策略。无能力的范围提交需要内核的覆盖时，整个补丁返回 `409 missing_capability`。默认 Compose 不提供委派。Admin 的容器指标反映整台实例，身份策略响应中的可选 `usage` 来自该身份的资源组。
 
 ## 复核
 

@@ -16,7 +16,7 @@ assert(read('sitemap-index.xml').includes('<loc>' + origin + '/sitemap-0.xml</lo
 assert(search.i18n)
 const ids = new Set(search.internalDocumentIDStore.internalIdToId)
 
-for (const path of ['/', '/guide/quickstart', '/guide/agent', '/guide/api', '/guide/identity',
+for (const path of ['/', '/guide/quickstart', '/guide/architecture', '/guide/clients', '/guide/tokens', '/guide/files', '/guide/transfers', '/guide/troubleshooting', '/guide/agent', '/guide/api', '/guide/identity',
   '/guide/deploy', '/guide/operations', '/guide/cluster', '/guide/latex', '/validation']) {
   assert(urls.has(origin + path), 'Missing public page: ' + path)
 }
@@ -47,7 +47,13 @@ for (const url of urls) {
   assert(head.includes(`type="text/markdown" href="${md}"`), 'Missing Markdown alternate: ' + url)
   assert(index.includes(`](${url})`) && index.includes(`](${origin}${md})`), 'Missing from llms.txt: ' + url)
   assert(text.startsWith('# ') && full.includes(text), 'Missing from full text: ' + md)
-  assert(!/^<(?:Tabs?|Throughput)\b/m.test(text), 'Unrendered component in ' + md)
+  assert(!/^<(?:Tabs?|Throughput|CallFlow|Architecture|ExecutionFlow|Standalone)\b/m.test(text), 'Unrendered component in ' + md)
+  if (slug === '/guide/architecture') {
+    for (const diagram of ['rb-local', 'rb-map', 'rb-pipeline', 'rb-flow']) {
+      assert(html.includes('class="' + diagram) || html.includes(' ' + diagram + ' '), 'Missing ' + diagram + ' on ' + url)
+    }
+    assert(text.includes('workspaces/') && text.includes('→ Worker'), 'Missing flow in Markdown for ' + url)
+  }
   if (slug) {
     assert(ids.has(pathname), 'Missing from full-text search: ' + url)
     assert(entries.some(item => item.href === pathname), 'Missing from search.json: ' + url)

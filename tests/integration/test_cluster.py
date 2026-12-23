@@ -297,7 +297,7 @@ def verify(c):
     rows = eventually(lambda: c.nodes() if len(c.nodes()) == 2 else None)
     assert {row["status"] for row in rows} == {"pending"}
     for key in ("volume_id", "endpoint"):
-        registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.0")
+        registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.1")
         registration[key] = rows[0][key]
         c.call("controller", "POST", "/cluster/v1/nodes/join", JOIN, 409, registration)
     assert len({row["node_id"] for row in rows}) == len({row["volume_id"] for row in rows}) == 2
@@ -331,6 +331,13 @@ def verify(c):
     assert "private-output" in result["stdout"]
     ticket = c.call(owner, "POST", "/v1/transfers", token, 201,
                     {"path": "code/sample", "method": "GET", "max_bytes": len(data)})
+    signed = c.call(owner, "POST", "/v1/transfers", token, 201,
+                    {"path": "code/sample", "method": "GET", "max_bytes": len(data), "presign": True})
+    assert "token" not in signed and signed["url"].startswith(c.url(owner) + "/v1/path?")
+    assert token not in signed["url"] and BUSINESS not in signed["url"]
+    link = signed["url"].removeprefix(c.url(owner))
+    assert c.call(owner, "GET", link) == data
+    c.call(owner, "GET", link, expected=401)
     assert c.call(owner, "GET", path, ticket["token"]) == data
     c.call(owner, "GET", path, ticket["token"], 401)
     print("12-way first placement, two workers, scoped JWT, 1 MiB upload, command and download passed", flush=True)
@@ -342,7 +349,7 @@ def verify(c):
     wm = c.metrics(owner, token)
     assert cm["runbox_upload_bytes_total"] == cm["runbox_download_bytes_total"] == cm["runbox_exec_total"] == 0
     assert wm["runbox_upload_bytes_total"] == (5 << 20) + 1024
-    assert wm["runbox_download_bytes_total"] == (6 << 20) + 1024
+    assert wm["runbox_download_bytes_total"] == (7 << 20) + 1024
     print("Controller file bytes 0, Worker upload", wm["runbox_upload_bytes_total"],
           "download", wm["runbox_download_bytes_total"], flush=True)
     verify_monitor(c, route)
@@ -403,7 +410,7 @@ def verify(c):
     old_id = config["token_id"]
     rotated = c.admin("POST", "cluster/join/rotate")
     assert rotated["token_id"] != old_id
-    registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.0")
+    registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.1")
     c.call("controller", "POST", "/cluster/v1/nodes/join", JOIN, 401, registration)
     c.admin("PATCH", "cluster/join", body={"enabled": False})
     new = c.admin("POST", "cluster/join/reveal")["join_token"]
@@ -455,7 +462,7 @@ def verify(c):
     eventually(lambda: c.call(owner, "GET", "/ready", expected=(200, 503))["status"] == "ready")
     c.call(owner, "GET", path, recovered["access_token"], 401)
     c.call("controller", "POST", "/cluster/v1/nodes/join", restore, 401,
-           dict(volume_id=move["volume_id"], endpoint=move["endpoint"], restore=True, version="0.4.0"))
+           dict(volume_id=move["volume_id"], endpoint=move["endpoint"], restore=True, version="0.4.1"))
     rebound = c.resolve()
     assert rebound["endpoint"] == c.url(owner) and rebound["node_id"] == route["node_id"]
     assert c.call(owner, "GET", path, rebound["access_token"]) == data

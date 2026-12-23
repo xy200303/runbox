@@ -33,7 +33,7 @@ func Defaults() Config {
 		},
 		Addr:            ":8099",
 		AdminAddr:       "127.0.0.1:8100",
-		ConsoleEnabled:  true,
+		AdminUIEnabled:  true,
 		MaxRequestBytes: 200 << 20,
 		MaxAttachments:  64,
 		ShutdownTimeout: 30 * time.Second,

@@ -39,8 +39,10 @@ func FromEnv(get func(string) string) (Config, error) {
 	if cfg.AdminEnabled, err = parseBool(get("RUNBOX_ADMIN_ENABLED"), false); err != nil {
 		return Config{}, fmt.Errorf("RUNBOX_ADMIN_ENABLED: %w", err)
 	}
-	if cfg.ConsoleEnabled, err = parseBool(get("RUNBOX_CONSOLE_ENABLED"), true); err != nil {
-		return Config{}, fmt.Errorf("RUNBOX_CONSOLE_ENABLED: %w", err)
+	// Respect an explicit UI opt-out on existing 0.4 deployments.
+	ui := stringOr(get("RUNBOX_ADMIN_UI_ENABLED"), get("RUNBOX_CONSOLE_ENABLED"))
+	if cfg.AdminUIEnabled, err = parseBool(ui, true); err != nil {
+		return Config{}, fmt.Errorf("RUNBOX_ADMIN_UI_ENABLED: %w", err)
 	}
 	cfg.Root = stringOr(get("RUNBOX_ROOT"), cfg.Root)
 	cfg.CgroupRoot = get("RUNBOX_CGROUP_ROOT")

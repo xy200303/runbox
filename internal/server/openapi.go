@@ -19,7 +19,7 @@ import (
 // values, configured addresses and workspace identifiers are never included.
 func (s *Server) adminSpecification() gin.HandlerFunc {
 	document := sync.OnceValues(func() ([]byte, error) {
-		return adminOpenAPI(s.cfg.Version, s.controller != nil, s.cfg.ConsoleEnabled)
+		return adminOpenAPI(s.cfg.Version, s.controller != nil, s.cfg.AdminUIEnabled)
 	})
 	return func(c *gin.Context) {
 		data, err := document()
@@ -35,7 +35,7 @@ type adminEndpoint struct {
 	method, path, operation, permission, input, output string
 }
 
-func managementEndpoints(cluster, console bool) []adminEndpoint {
+func managementEndpoints(cluster, adminUI bool) []adminEndpoint {
 	events := auth.Monitor
 	if cluster {
 		events += "|" + auth.NodesRead
@@ -77,16 +77,16 @@ func managementEndpoints(cluster, console bool) []adminEndpoint {
 			adminEndpoint{"post", "/nodes/{id}/relocate", "relocateNode", auth.NodesWrite, "Relocation", "RestoreGrant"},
 			adminEndpoint{"delete", "/nodes/{id}", "removeNode", auth.NodesWrite, "", ""})
 	}
-	if console {
+	if adminUI {
 		routes = append(routes,
-			adminEndpoint{"get", "/session", "currentSession", "", "", "ConsoleSession"},
-			adminEndpoint{"post", "/session", "login", "", "", "ConsoleSession"},
+			adminEndpoint{"get", "/session", "currentSession", "", "", "AdminSession"},
+			adminEndpoint{"post", "/session", "login", "", "", "AdminSession"},
 			adminEndpoint{"delete", "/session", "logout", "", "", ""})
 	}
 	return routes
 }
 
-type consoleSessionView struct {
+type adminSessionView struct {
 	Role           string     `json:"role"`
 	Version        string     `json:"version"`
 	GrantExpiresAt *time.Time `json:"grant_expires_at"`
@@ -97,7 +97,7 @@ type consoleSessionView struct {
 	ExpiresAt      time.Time  `json:"expires_at"`
 }
 
-func adminSchemas(cluster, console bool) (gin.H, error) {
+func adminSchemas(cluster, adminUI bool) (gin.H, error) {
 	types := gin.H{
 		"CleanupRequest": cleanupRequest{}, "CleanupPreview": sandbox.CleanupPreview{},
 		"Error": sandbox.Error{}, "Settings": sandbox.Settings{}, "TokenGrant": sandbox.TokenGrant{},
@@ -118,8 +118,8 @@ func adminSchemas(cluster, console bool) (gin.H, error) {
 			Partial    bool                    `json:"partial,omitempty"`
 		}{},
 	}
-	if console {
-		types["ConsoleSession"] = consoleSessionView{}
+	if adminUI {
+		types["AdminSession"] = adminSessionView{}
 	}
 	if cluster {
 		types["Relocation"] = sandbox.Relocation{}
@@ -172,27 +172,27 @@ func adminSchemas(cluster, console bool) (gin.H, error) {
 	return schemas, nil
 }
 
-func adminOpenAPI(version string, cluster, console bool) ([]byte, error) {
+func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 	if version == "" {
 		version = sandbox.Version
 	}
-	schemas, err := adminSchemas(cluster, console)
+	schemas, err := adminSchemas(cluster, adminUI)
 	if err != nil {
 		return nil, err
 	}
 	schemes := gin.H{"ManagementToken": gin.H{"type": "http", "scheme": "bearer"}}
-	if console {
-		schemes["ConsoleCookie"] = gin.H{"type": "apiKey", "in": "cookie", "name": sessionCookie}
+	if adminUI {
+		schemes["AdminCookie"] = gin.H{"type": "apiKey", "in": "cookie", "name": sessionCookie}
 		schemes["CSRF"] = gin.H{"type": "apiKey", "in": "header", "name": "X-CSRF-Token"}
 	}
 	media := func(model string) gin.H {
 		return gin.H{"application/json": gin.H{"schema": gin.H{"$ref": "#/components/schemas/" + model}}}
 	}
 	paths := map[string]gin.H{}
-	for _, ep := range managementEndpoints(cluster, console) {
+	for _, ep := range managementEndpoints(cluster, adminUI) {
 		security := []gin.H{{"ManagementToken": []string{}}}
-		if console && ep.operation != "login" {
-			cookie := gin.H{"ConsoleCookie": []string{}}
+		if adminUI && ep.operation != "login" {
+			cookie := gin.H{"AdminCookie": []string{}}
 			if ep.method != "get" {
 				cookie["CSRF"] = []string{}
 			}
@@ -243,7 +243,7 @@ func adminOpenAPI(version string, cluster, console bool) ([]byte, error) {
 				gin.H{"name": "after", "in": "query", "schema": gin.H{"type": "string", "pattern": "^[0-9a-f]{64}$"}})
 		}
 		if ep.path == "/session" && ep.method != "get" {
-			params = append(params, gin.H{"name": "Origin", "in": "header", "required": true, "schema": gin.H{"type": "string", "format": "uri"}, "description": "Same-origin HTTPS console origin"})
+			params = append(params, gin.H{"name": "Origin", "in": "header", "required": true, "schema": gin.H{"type": "string", "format": "uri"}, "description": "Same-origin HTTPS Admin origin"})
 		}
 		if len(params) > 0 {
 			op["parameters"] = params
@@ -254,6 +254,6 @@ func adminOpenAPI(version string, cluster, console bool) ([]byte, error) {
 		paths[ep.path][ep.method] = op
 	}
 	return json.Marshal(gin.H{"openapi": "3.1.0", "info": gin.H{"title": "Runbox Management API", "version": version,
-		"description": "Use the separate management listener. Cookie-authenticated changes require the HTTPS console origin and CSRF header."},
+		"description": "Use the separate management listener. Cookie-authenticated changes require the HTTPS Admin origin and CSRF header."},
 		"servers": []gin.H{{"url": "/admin/v1"}}, "paths": paths, "components": gin.H{"schemas": schemas, "securitySchemes": schemes}})
 }

@@ -1,10 +1,10 @@
 # Deployment
 
-Use a new database and data volume for v0.4.0. Follow the [cutover checklist](migration.md) for an existing installation or the [cluster guide](cluster-v0.4.0.zh-CN.md) for multiple Workers.
+Upgrades from v0.4.0 to v0.4.1 keep the existing database and volume. Use a new database and volume when migrating from v0.3 or earlier. Follow the [cutover checklist](migration.md) for an existing installation or the [cluster guide](cluster-v0.4.0.zh-CN.md) for multiple Workers.
 
 ## Image variants
 
-All v0.4.0 variants share the same API. See the [Linux toolchain](toolchain.md)
+All v0.4.1 variants share the same API. See the [Linux toolchain](toolchain.md)
 for a detailed package list.
 
 | Target | Contents | Use |
@@ -41,9 +41,9 @@ The [manual release workflow](../CONTRIBUTING.md#releases) publishes these multi
 ```text
 xy200303/runbox:latest
 xy200303/runbox:latest-minimal
-xy200303/runbox:v0.4.0
-xy200303/runbox:v0.4.0-minimal
-xy200303/runbox:v0.4.0-toolbox
+xy200303/runbox:v0.4.1
+xy200303/runbox:v0.4.1-minimal
+xy200303/runbox:v0.4.1-toolbox
 ```
 
 Pin a version tag or digest in production.
@@ -72,7 +72,7 @@ files. To change the image default instead, rebuild with
 
 ### Restricted networks
 
-Use these mirrors for Go and runtime packages. Console and BPF stages also need their own registries.
+Use these mirrors for Go and runtime packages. Admin and BPF stages also need their own registries.
 
 ```bash
 docker build -f deploy/Dockerfile.full \
@@ -135,11 +135,11 @@ zombies.
 The repository's `docker-compose.yml` includes the read-only root, tmpfs,
 capability drop, resource limits and health check.
 
-### Management API and embedded console
+### Management API and embedded Admin
 
 Use `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` for a separate admin listener on `127.0.0.1:8100`. Supply a distinct `RUNBOX_ADMIN_TOKEN` at first startup or retrieve the generated value once within ten minutes with `docker exec runbox runboxd admin token show`. Protect this output. Existing installations use persisted token records.
 
-Serve the console on its own HTTPS origin, preserve Host and Origin, and disable buffering on `/admin/v1/events`. Set `RUNBOX_CONSOLE_ENABLED=false` for API-only management. The [console guide](console-v0.4.0.zh-CN.md) covers permissions and rollback. Compose publishes the business port on all host interfaces by default. Limit its exposure to trusted clients.
+Serve the Admin UI on its own HTTPS origin, preserve Host and Origin, and disable buffering on `/admin/v1/events`. Set `RUNBOX_ADMIN_UI_ENABLED=false` for API-only management. The [Admin guide](admin-v0.4.0.zh-CN.md) covers permissions and rollback. Compose publishes the business port on all host interfaces by default. Limit its exposure to trusted clients.
 
 ## TLS and reverse proxy
 

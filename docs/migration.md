@@ -6,7 +6,11 @@ Use a new volume and a new database. Keep the previous service, its matching SDK
 
 1. Inventory callers, namespaces, identities, file paths and artifacts that must survive. Export required files using the running service before switching versions.
 2. Build the [image](deployment.md) and all clients from the same release. Start a separate instance. The root Compose file uses `runbox-workspace-v04`. For PostgreSQL, provision separate state. Leave existing database files and volume markers untouched.
-3. Inject `RUNBOX_TOKEN` for business operations. Enable the [management listener](console-v0.4.0.zh-CN.md) separately. Keep its credentials out of application requests. Use scoped tokens for different callers.
+3. Inject `RUNBOX_TOKEN` for business operations. Enable the [management listener](admin-v0.4.0.zh-CN.md) separately. Keep its credentials out of application requests. Use scoped tokens for different callers.
+
+## Admin naming
+
+From v0.4.1, the source tree uses `admin/`, `make admin-build` and `make test-admin`. `RUNBOX_ADMIN_ENABLED` controls the listener. To keep the API and hide the UI, set `RUNBOX_ADMIN_UI_ENABLED=false`. The v0.4.0 image used `RUNBOX_CONSOLE_ENABLED=false`. Version 0.4.1 accepts the older variable if the new one is unset. Set both during a rolling update if the fleet includes older images.
 
 ## Update clients
 

@@ -1,6 +1,6 @@
 # HTTP API
 
-Runbox v0.4.0 requires a matching SDK and a new data volume. Use Linux for workspace execution. The default business listener is on port 8099.
+For presigned URLs, use Runbox v0.4.1 and matching SDKs. Existing v0.4.0 volumes remain usable. Use Linux for workspace execution. The default business listener is on port 8099.
 
 ## Authentication and identity
 
@@ -52,7 +52,7 @@ No authentication. Suitable for container probes.
 ```json
 {
   "status": "healthy",
-  "version": "v0.4.0",
+  "version": "v0.4.1",
   "uptime_seconds": 42
 }
 ```
@@ -235,9 +235,20 @@ curl -fsS http://localhost:8099/v1/files/batch \
 
 ## POST /v1/transfers
 
-A trusted backend can mint a single-use transfer for a browser. Send a body such as
-`{"method":"PUT","path":"project/report.tex","max_bytes":1048576,"origin":"https://app.example","ttl_seconds":60}`.
-Use the resulting bearer token directly on the designated Worker or standalone service at `/v1/path?path=project/report.tex` with the specified method and no identity headers. Expiry defaults to 60 seconds and is bounded by 300 seconds and the parent grant. Request a new grant after failure or interruption.
+A trusted backend authorizes one upload or download. Use the normal business credentials and identity, or let the cluster SDK call the assigned Worker with its access JWT. Pass `presign: true` for a URL. Check `features.presigned_urls` on the data node when using mixed versions.
+
+```json
+{"method":"PUT","path":"project/report.tex","max_bytes":1048576,"origin":"https://app.example","ttl_seconds":60,"presign":true}
+```
+
+The 201 response has `url`, `expires_at`, `method`, `path` and `max_bytes`. A Worker uses its configured HTTPS origin. A standalone server returns a relative path. The SDK resolves it against the configured base URL. HTTP integrations should use their trusted public origin. Send only the resulting URL to the browser.
+
+- Send the raw body with `Content-Type: application/octet-stream` for PUT. Use GET for downloads. Omit Authorization, cookies and identity headers. Preserve the path, id, expiry and signature query parameters.
+- The signature binds the method, endpoint, origin and query. The one-use grant binds the identity, volume, parent authorization, file path and maximum size. Set the exact HTTPS origin of the webpage for cross-origin fetch. Omit it only for requests without Origin.
+- Expiry defaults to 60 seconds, capped at 300 seconds and the parent grant. OPTIONS does not consume the grant. Obtain a new URL after failure, interruption or issuer restart. Never log signed query strings.
+- Existing clients that omit `presign` receive `token` in place of `url`. Use that one-use bearer with `/v1/path?path=project/report.tex`. Never send a business token or Worker JWT to the browser.
+
+See the [browser flow and examples](https://runbox.xyun.dev/en/guide/transfers).
 
 ## GET /v1/path?path=out/report.csv
 
@@ -324,7 +335,7 @@ the WebSocket terminal, Git patches and MCP Streamable HTTP.
 
 ## Management API
 
-Use an admin token on the separate management listener. `GET /admin/v1/openapi.json` describes the routes enabled for this role. The console uses the same API. See [operations](https://runbox.xyun.dev/en/guide/operations) and [cluster routing](https://runbox.xyun.dev/en/guide/cluster).
+Use an admin token on the separate management listener. `GET /admin/v1/openapi.json` describes the routes enabled for this role. The Admin UI uses the same API. See [operations](https://runbox.xyun.dev/en/guide/operations) and [cluster routing](https://runbox.xyun.dev/en/guide/cluster).
 
 ## Versioning
 

@@ -18,7 +18,7 @@ type Config struct {
 	AdminEnabled    bool
 	AdminAddr       string
 	AdminToken      string
-	ConsoleEnabled  bool
+	AdminUIEnabled  bool
 	AllowAnonymous  bool
 	MaxRequestBytes int64
 	MaxAttachments  int

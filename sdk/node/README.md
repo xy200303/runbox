@@ -10,7 +10,7 @@ npm install runbox-sdk
 
 ## Quick start
 
-Use this SDK with the v0.4.0 server and a fresh data volume.
+Use the v0.4.1 server for presigned file URLs. Existing v0.4.0 installations can keep their data volumes.
 
 For a cluster, set `cluster: true` and pass the HTTPS Controller origin as the base URL.
 The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
@@ -223,3 +223,7 @@ const view = await admin.updatePolicy(target, { max_upload_bytes: 4 * 1024 * 102
 console.log(view.effective.max_upload_bytes, view.sources.max_upload_bytes)
 // To restore inheritance, send { max_upload_bytes: null }.
 ```
+
+## Browser uploads
+
+On the trusted backend, use `Client` for sandbox operations and `AdminClient` for management. With a business client named `sandbox`, issue one signed URL using `await sandbox.presign({ method: 'PUT', path: 'in/report.pdf', max_bytes: 5242880, origin: 'https://app.example' })`. Return only the URL to the browser. Keep business and Worker credentials private. Send raw bytes with `Content-Type: application/octet-stream`. [View the request flow](https://runbox.xyun.dev/en/guide/transfers).

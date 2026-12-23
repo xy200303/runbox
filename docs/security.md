@@ -13,7 +13,7 @@ steal a token or attack the host.
 
 **Application boundary**. A business token grants operations within its scope. The upstream application authenticates end users and supplies `X-Runbox-Identity` and optionally `X-Runbox-Namespace`. Anyone with the token can act within that grant. Never forward identity headers from an untrusted client.
 
-**Credentials**. Keep business, administration, cluster join and node credentials separate. Controller-issued short-lived access tokens bind the Worker and workspace. After revocation, check Worker acknowledgements and outstanding expiry in the console. Keep the management listener and local recovery socket private.
+**Credentials**. Keep business, administration, cluster join and node credentials separate. Controller-issued short-lived access tokens bind the Worker and workspace. After revocation, check Worker acknowledgements and outstanding expiry in the Admin UI. Keep the management listener and local recovery socket private.
 
 ## Trust boundaries
 

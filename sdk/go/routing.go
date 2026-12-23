@@ -31,7 +31,7 @@ func (c *Client) isDataPath(path string) bool {
 }
 
 // Resolve returns a short-lived Worker route for the bound identity.
-// Keep AccessToken on the backend. Only give browsers one-time transfer tokens.
+// Keep AccessToken on the backend. Use Presign to give a browser one-use file access.
 func (c *Client) Resolve(ctx context.Context) (Route, error) {
 	if c.routes == nil {
 		return Route{}, BadRequest("cluster mode is disabled")

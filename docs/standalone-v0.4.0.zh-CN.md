@@ -1,6 +1,6 @@
 # Runbox v0.4.0 单机验证指南
 
-本页适用于 v0.4.0 源码。请使用同版本的 SDK 和镜像。集群、控制台和完整验收标准见[设计方案](design-v0.4.0.zh-CN.md)。
+本页适用于 v0.4 系列，预签名 URL 需要 v0.4.1 及以上版本。请使用同版本的 SDK 和镜像。集群、Admin 和完整验收标准见[设计方案](design-v0.4.0.zh-CN.md)。
 
 ## 启动隔离的测试实例
 
@@ -22,7 +22,7 @@ export RUNBOX_ADMIN_URL=http://127.0.0.1:18100
 curl -fsS "$RUNBOX_URL/ready"
 ```
 
-等待服务就绪。默认 Compose 只启用业务入口。可用 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 单独启用管理 API 和[内嵌控制台](console-v0.4.0.zh-CN.md)，此时宿主机默认使用 8099 和 8100。管理 API 仅应通过受保护的网络访问，容器网络内还需限制其他容器的访问。
+等待服务就绪。默认 Compose 只启用业务入口。可用 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 单独启用管理 API 和[内嵌 Admin](admin-v0.4.0.zh-CN.md)，此时宿主机默认使用 8099 和 8100。管理 API 仅应通过受保护的网络访问，容器网络内还需限制其他容器的访问。
 
 ## 选择数据库和缓存
 
@@ -50,9 +50,9 @@ test -n "$RUNBOX_ADMIN_TOKEN"
 
 若丢失所有管理权限，受信主机管理员可在容器内执行 `runboxd admin token reset`。此操作撤销全部旧管理 Token，返回新凭据并记录审计。它不会轮换业务 Token。领取与重置使用私有状态目录下的本地套接字。
 
-### 控制台会话
+### Admin 会话
 
-管理入口可独立设置 `RUNBOX_CONSOLE_ENABLED=false` 关闭会话接口，管理 API 仍可使用管理 Token。启用后，受保护的 HTTPS 同源页面可用管理 Bearer Token 调用 `POST /admin/v1/session`，得到最长 15 分钟的 `Secure`、`HttpOnly`、`SameSite=Strict` Cookie 和 CSRF 值。反向代理需保留外部 Host。登录按来源 IP 每分钟最多 10 次。`GET /admin/v1/session` 读取会话权限。使用 Cookie 变更配置或通过 `DELETE /admin/v1/session` 登出时，必须携带同源 Origin 和 `X-CSRF-Token`。父 Token 轮换、撤销或过期后会话失效。
+管理入口可独立设置 `RUNBOX_ADMIN_UI_ENABLED=false` 关闭会话接口，管理 API 仍可使用管理 Token。启用后，受保护的 HTTPS 同源页面可用管理 Bearer Token 调用 `POST /admin/v1/session`，得到最长 15 分钟的 `Secure`、`HttpOnly`、`SameSite=Strict` Cookie 和 CSRF 值。反向代理需保留外部 Host。登录按来源 IP 每分钟最多 10 次。`GET /admin/v1/session` 读取会话权限。使用 Cookie 变更配置或通过 `DELETE /admin/v1/session` 登出时，必须携带同源 Origin 和 `X-CSRF-Token`。父 Token 轮换、撤销或过期后会话失效。
 
 ### 监控和停止任务
 
@@ -113,35 +113,32 @@ PY
 
 ## 浏览器直传
 
-后端先鉴权，再为具体业务对象选定身份和路径。下面的 Python 示例为网页申请一次 PUT 权限。
+业务后端验证用户权限后，选择身份、路径和大小上限。v0.4.1 支持预签名链接，网页只拿到 URL。以下示例中的 `base_url` 必须是浏览器可访问的 HTTPS 地址。
 
 ```python
-with Client(base_url, business_token, "alice", namespace="team") as client:
-    grant = client.create_transfer(
+from runbox import Client
+
+with Client(base_url=base_url, token=business_token, identity="alice", namespace="team") as sandbox:
+    url = sandbox.presign(
         "PUT", "drafts/report.tex", max_bytes=1048576,
         origin="https://app.example.com", ttl_seconds=60,
     )
 ```
 
-Go 使用 `Client.CreateTransfer`，Node 使用 `client.createTransfer`。HTTP 请求为 `POST /v1/transfers`，同样携带业务 Token 和身份头。传输凭证默认 60 秒有效，最长 300 秒，不能超过上级 Token 的有效期。网页仅需获得此次授权和可信的 HTTPS 数据入口。
-
 ```js
-const url = new URL('/v1/path', dataEndpoint)
-url.searchParams.set('path', grant.path)
 const response = await fetch(url, {
-  method: grant.method,
+  method: 'PUT',
   credentials: 'omit',
   redirect: 'error',
-  headers: {
-    Authorization: 'Bearer ' + grant.token,
-    'Content-Type': 'application/octet-stream',
-  },
+  headers: { 'Content-Type': 'application/octet-stream' },
   body: file,
 })
-if (!response.ok) throw new Error('上传未完成，请重新申请传输凭证')
+if (!response.ok) throw new Error('请检查上传结果并按需申请新链接')
 ```
 
-下载用 GET 重新申请凭证，省略请求体和 Content-Type。单个 Range 请求也要单独申请，大小限制针对整个文件。凭证仅能使用一次，包括请求失败或中断的情况。不要把凭证放入 URL，也不要附加身份头。跨域直传需指定完整 HTTPS 来源，不含尾部斜杠。省略 `origin` 时只接受不带 Origin 的请求。传输会拒绝多重硬链接，并用工作区 UID 检查文件权限。
+Go 使用 `sandbox.Presign`，Node.js 使用 `sandbox.presign`。HTTP 请求为 `POST /v1/transfers`，指定 `presign: true`。单机 API 返回相对路径，SDK 会补全地址。已发布的 v0.4.0 客户端未指定该字段时仍使用一次性 Bearer 凭证，参阅[接口说明](api.md#post-v1transfers)。
+
+链接默认有效 60 秒，上限 300 秒，受上级授权过期时间限制。下载用 GET 另签一条链接，不附加身份头或 Authorization。每个 Range 请求分别签发，大小限制针对整个文件。跨域请求指定完整 HTTPS 来源，不含尾部斜杠。省略 `origin` 时只接受不带 Origin 的请求。代理日志应去掉查询参数。传输会拒绝多重硬链接，并以工作区 UID 检查文件权限。
 
 ## 资源网关与并行请求
 

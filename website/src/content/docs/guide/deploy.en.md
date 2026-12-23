@@ -8,9 +8,9 @@ description: Compare the three Runbox images, persist SQLite and workspaces, con
 
 | Pinned tag | Rolling tag | Contents |
 | --- | --- | --- |
-| `v0.4.0-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
-| `v0.4.0-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
-| `v0.4.0` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
+| `v0.4.1-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
+| `v0.4.1-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
+| `v0.4.1` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
 
 Use [xy200303/runbox](https://hub.docker.com/r/xy200303/runbox/tags) with the [Docker command](/en/guide/quickstart). To build from source, clone the repository, copy `.env.example` to `.env` and set `RUNBOX_TOKEN` to a fresh secret. Run `docker compose up -d --build` for full or build a single target directly.
 
@@ -22,7 +22,7 @@ docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
 
 Mount a dedicated volume at `/workspace`. Keep `.runbox-volume`, `workspaces/` and `state/` together. Stop the service for a consistent cold backup or use SQLite's backup API with a coordinated filesystem snapshot. Copying only a live `runbox.db` can omit WAL data.
 
-The runner starts as root and drops to each identity's UID. Keep the read-only root filesystem, restricted capabilities and temporary mount from the quick start. Limit CPU, memory and process count at the container level. Use the [console](/en/guide/operations) to set identity limits on nodes with cgroup delegation.
+The runner starts as root and drops to each identity's UID. Keep the read-only root filesystem, restricted capabilities and temporary mount from the quick start. Limit CPU, memory and process count at the container level. Use the [Admin](/en/guide/operations) to set identity limits on nodes with cgroup delegation.
 
 ## Configure the gateway
 
