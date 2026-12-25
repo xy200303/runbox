@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="#一键安装">一键安装</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="https://runbox.xyun.dev/guide/agent">Agent 接入</a> ·
   <a href="https://runbox.xyun.dev/guide/api">HTTP API</a> ·
@@ -25,20 +26,67 @@ Runbox 是一个可自托管的 **AI Agent 代码沙箱**。宿主机运行 `run
 
 [Runbox 的工作原理](https://runbox.xyun.dev/guide/architecture) · 图解单机与集群架构、请求流程和故障恢复。
 
-## 快速开始
+## 一键安装
 
-### 方式一：宿主机系统包一键安装（推荐）
-
-准备一台装有 Docker 的 Debian/Ubuntu 或 RHEL/Rocky/Fedora Linux 主机，安装 `runbox` 系统包（含 `runbox` 运维命令与 `runboxd` 服务）。首次启动会自动在 `/etc/runbox/runboxd.env` 生成访问密钥，并在后台拉取 `xy200303/runbox:v0.5.0` 全功能镜像。
+在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）宿主机上执行一键脚本，自动安装 `runbox` 运维工具与 `runboxd.service` 守护服务。首次启动会在 `/etc/runbox/runboxd.env`（权限 `0600`）生成访问密钥，并在后台自动拉取 `xy200303/runbox:v0.5.0` 全功能沙箱镜像。
 
 ```bash
+# 单机一键安装（宿主机已安装 Docker）
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+
+# 裸机一键安装（宿主机未装 Docker 时自动安装并启动 Docker Engine）
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh -s -- --with-docker
+
+# 查看服务、三态容器池与镜像就绪状态
 sudo runbox status
+sudo runbox doctor
 ```
 
-### 方式二：单容器直接运行
+传入脚本参数可直接初始化内置 SQLite 主从集群，或指定更轻量的默认池镜像：
 
-准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。下面的命令启动 full 镜像，仅监听本机回环地址。请在同一个终端继续操作。
+```bash
+# 1. 在首台机器一键安装主节点（内置 SQLite，默认同时参与本机任务调度）
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- --role primary --advertise https://node1.example.com:8099
+
+# 2. 在新增计算宿主机一键安装并自动加入主节点
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- \
+  --controller https://node1.example.com:8099 \
+  --join-token rbj_... \
+  --advertise https://node2.example.com:8099
+```
+
+| 脚本参数 | 作用 |
+| --- | --- |
+| `--with-docker` | 宿主机缺少 `docker` 时自动安装并启动 Docker Engine |
+| `--image full\|minimal\|toolbox` | 预设容器池默认拉取的镜像版本（默认 `full`） |
+| `--role standalone\|primary\|worker` | 写入 `/etc/runbox/runboxd.env` 中的 `RUNBOX_ROLE` 并重启服务 |
+| `--controller <url> --join-token <tok> --advertise <url>` | 安装完成后立即调用 `runbox join` 加入指定主节点 |
+| `--version v0.5.0` | 安装指定版本（省略时自动获取最新 Release） |
+
+也可以直接下载 `.deb` 或 `.rpm` 安装包，用系统包管理器安装：
+
+```bash
+# Debian / Ubuntu（ARM64 机器将 amd64 换为 arm64）
+curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox_0.5.0_amd64.deb
+sudo apt-get install -y ./runbox_0.5.0_amd64.deb
+
+# RHEL / Rocky / AlmaLinux / Fedora（ARM64 机器将 x86_64 换为 aarch64）
+curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox-0.5.0-1.x86_64.rpm
+sudo dnf install -y ./runbox-0.5.0-1.x86_64.rpm
+```
+
+## 快速开始
+
+如果已通过上面的一键脚本完成宿主机安装，先在当前终端读取自动生成的业务密钥：
+
+```bash
+export RUNBOX_TOKEN="$(sudo sed -n 's/^RUNBOX_TOKEN=//p' /etc/runbox/runboxd.env)"
+curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
+```
+
+如果在本地开发机（如 macOS 或 Windows Docker Desktop）直接试用单容器模式，请运行以下命令：
 
 ```bash
 export RUNBOX_TOKEN="$(openssl rand -hex 32)"

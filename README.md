@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="#one-line-installation">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="https://runbox.xyun.dev/en/guide/agent">Agent guide</a> ·
   <a href="https://runbox.xyun.dev/en/guide/api">HTTP API</a> ·
@@ -25,20 +26,67 @@ Use it for internal coding assistants, document pipelines and semi-trusted autom
 
 [How Runbox works](https://runbox.xyun.dev/en/guide/architecture) · Standalone and cluster diagrams, request flow and recovery.
 
-## Quick start
+## One-line installation
 
-### Option A: One-line host package install (`apt` / `dnf` / `yum`)
-
-On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host with Docker installed, install the `runbox` package (`runbox` CLI + `runboxd` systemd service). On first startup `runboxd` generates bootstrap tokens in `/etc/runbox/runboxd.env` and pulls `xy200303/runbox:v0.5.0` automatically:
+Install the `runbox` Linux package (`/usr/bin/runbox` CLI + `runboxd.service` systemd daemon) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/AlmaLinux/Fedora (`.rpm`). On first startup, `runboxd` generates bootstrap tokens in `/etc/runbox/runboxd.env` (`0600`) and automatically pulls the `full` sandbox image (`xy200303/runbox:v0.5.0`) in the background.
 
 ```bash
+# Single host (Docker already installed)
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+
+# Bare host (also install and start Docker Engine automatically)
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh -s -- --with-docker
+
+# Check service, container pool and image readiness
 sudo runbox status
+sudo runbox doctor
 ```
 
-### Option B: Single Docker container
+Use installer flags to bootstrap a zero-dependency SQLite cluster or pick a smaller default sandbox image:
 
-Start the full image on loopback using Docker with Linux containers, Bash, OpenSSL and curl. Keep the shell open for the next two requests.
+```bash
+# 1. Install a cluster Primary node (built-in SQLite, schedulable locally by default)
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- --role primary --advertise https://node1.example.com:8099
+
+# 2. Install a Worker node and join it to the Primary in one step
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- \
+  --controller https://node1.example.com:8099 \
+  --join-token rbj_... \
+  --advertise https://node2.example.com:8099
+```
+
+| Installer flag | Purpose |
+| --- | --- |
+| `--with-docker` | Install and start Docker Engine automatically when `docker` is missing |
+| `--image full\|minimal\|toolbox` | Pre-select the default host container pool image variant (`full` by default) |
+| `--role standalone\|primary\|worker` | Set `RUNBOX_ROLE` in `/etc/runbox/runboxd.env` and restart `runboxd` |
+| `--controller <url> --join-token <tok> --advertise <url>` | Configure and join this host to a Primary or Controller immediately |
+| `--version v0.5.0` | Pin a specific GitHub Release version instead of `latest` |
+
+You can also install the `.deb` or `.rpm` release asset directly via `apt-get` or `dnf`:
+
+```bash
+# Debian / Ubuntu (replace amd64 with arm64 on ARM hosts)
+curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox_0.5.0_amd64.deb
+sudo apt-get install -y ./runbox_0.5.0_amd64.deb
+
+# RHEL / Rocky / AlmaLinux / Fedora (replace x86_64 with aarch64 on ARM hosts)
+curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox-0.5.0-1.x86_64.rpm
+sudo dnf install -y ./runbox-0.5.0-1.x86_64.rpm
+```
+
+## Quick start
+
+If you installed the host package above, load the generated business token into your current shell:
+
+```bash
+export RUNBOX_TOKEN="$(sudo sed -n 's/^RUNBOX_TOKEN=//p' /etc/runbox/runboxd.env)"
+curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
+```
+
+Or run a single self-contained Docker container on loopback (for example on macOS, Windows or a local dev box):
 
 ```bash
 export RUNBOX_TOKEN="$(openssl rand -hex 32)"
