@@ -28,61 +28,48 @@ Use it for internal coding assistants, document pipelines and semi-trusted autom
 
 ## One-line installation
 
-Install the `runbox` Linux package (`/usr/bin/runbox` CLI + `runboxd.service` systemd daemon) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/AlmaLinux/Fedora (`.rpm`). On first startup, `runboxd` generates bootstrap tokens in `/etc/runbox/runboxd.env` (`0600`) and automatically pulls the `full` sandbox image (`xy200303/runbox:v0.5.0`) in the background.
+Run the installer on Debian/Ubuntu (`.deb`) or RHEL/Rocky/AlmaLinux/Fedora (`.rpm`) to launch the **interactive setup wizard** (first choose `简体中文` or `English`, then pick `standalone`, `primary`, or `worker`, with optional one-click Docker Engine installation):
 
 ```bash
-# Single host (Docker already installed)
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
-
-# Bare host (also install and start Docker Engine automatically)
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh -s -- --with-docker
-
-# Check service, container pool and image readiness
-sudo runbox status
-sudo runbox doctor
 ```
 
-Use installer flags to bootstrap a zero-dependency SQLite cluster or pick a smaller default sandbox image:
+You can also install `.deb` / `.rpm` packages directly via `apt-get` or `dnf` (starts in `standalone` mode with auto-generated tokens out of the box), or pass `-y` for unattended automation:
 
 ```bash
-# 1. Install a cluster Primary node (built-in SQLite, schedulable locally by default)
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- --role primary --advertise https://node1.example.com:8099
-
-# 2. Install a Worker node and join it to the Primary in one step
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- \
-  --controller https://node1.example.com:8099 \
-  --join-token rbj_... \
-  --advertise https://node2.example.com:8099
-```
-
-| Installer flag | Purpose |
-| --- | --- |
-| `--with-docker` | Install and start Docker Engine automatically when `docker` is missing |
-| `--image full\|minimal\|toolbox` | Pre-select the default host container pool image variant (`full` by default) |
-| `--role standalone\|primary\|worker` | Set `RUNBOX_ROLE` in `/etc/runbox/runboxd.env` and restart `runboxd` |
-| `--controller <url> --join-token <tok> --advertise <url>` | Configure and join this host to a Primary or Controller immediately |
-| `--version v0.5.0` | Pin a specific GitHub Release version instead of `latest` |
-
-You can also install the `.deb` or `.rpm` release asset directly via `apt-get` or `dnf`:
-
-```bash
-# Debian / Ubuntu (replace amd64 with arm64 on ARM hosts)
+# Debian / Ubuntu direct package install (replace amd64 with arm64 on ARM hosts)
 curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox_0.5.0_amd64.deb
 sudo apt-get install -y ./runbox_0.5.0_amd64.deb
 
-# RHEL / Rocky / AlmaLinux / Fedora (replace x86_64 with aarch64 on ARM hosts)
+# RHEL / Rocky / AlmaLinux / Fedora direct package install (replace x86_64 with aarch64 on ARM hosts)
 curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox-0.5.0-1.x86_64.rpm
 sudo dnf install -y ./runbox-0.5.0-1.x86_64.rpm
+
+# Unattended CI / Ansible install (-y skips interactive prompts)
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- -y --with-docker --role primary --advertise https://box1.example.com:8099
 ```
+
+Manage the service lifecycle, switch deployment modes and scale out to a cluster using the `runbox` CLI:
+
+| Command | Purpose |
+| --- | --- |
+| `sudo runbox setup` | Re-open the bilingual interactive wizard (language -> deployment mode -> image & ports) |
+| `sudo runbox start` / `stop` / `restart` | Start, stop or restart `runboxd.service` and wait for readiness |
+| `sudo runbox status` / `sudo runbox logs -f` | Inspect host role, 3-tier container pool and cluster nodes, or follow live logs |
+| `sudo runbox token --raw` | Print the raw business token (`export RUNBOX_TOKEN="$(sudo runbox token --raw)"`) |
+| `sudo runbox mode` | Switch between `standalone`, `primary` and `worker` interactively or via flags |
+| `sudo runbox cluster init --advertise <url> --restart` | Promote a standalone host in-place to a SQLite cluster Primary without losing workspaces |
+| `sudo runbox join-command` / `sudo runbox join` | Print ready-to-paste Worker join commands on Primary, or join a Worker interactively |
+| `sudo runbox schedule on\|off` | Enable or pause local sandbox container scheduling on a Primary online |
+| `sudo runbox pull [full\|toolbox\|minimal] --save` | Pull and switch the default host container pool image |
 
 ## Quick start
 
 If you installed the host package above, load the generated business token into your current shell:
 
 ```bash
-export RUNBOX_TOKEN="$(sudo sed -n 's/^RUNBOX_TOKEN=//p' /etc/runbox/runboxd.env)"
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
 

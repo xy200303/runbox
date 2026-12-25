@@ -8,10 +8,11 @@ description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go �
 
 ## 1. 安装宿主机服务或启动单容器
 
-在装有 Docker 的 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上，可直接通过一键脚本安装 `runbox` 系统包。`runboxd` 启动后会在 `/etc/runbox/runboxd.env` 生成密钥，并在后台自动拉取 `xy200303/runbox:v0.5.0` 镜像：
+在 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上执行一键脚本，会打开双语交互安装向导（先选语言，再选单机或集群模式，未装 Docker 时可自动安装）。装完后可用 `runbox start|stop|restart|mode|status` 管理服务，并用 `runbox token --raw` 读取自动生成的业务密钥：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 sudo runbox status
 ```
 

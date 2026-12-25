@@ -27,9 +27,9 @@ Use `Cluster: true` in Go or `cluster: true` in Node.js. After a lost command or
 
 ## Add a Worker
 
-1. **Zero-dependency Primary (recommended)**: install the `runbox` package on your first host and set `RUNBOX_ROLE=primary`. It runs on built-in SQLite and in-memory state with local execution enabled by default (`schedulable=true`, toggleable anytime in Admin). Switch to PostgreSQL and Redis when deploying two or more stateless Primary instances for high availability.
-2. Open the Cluster Nodes page in [Admin](/en/guide/operations) and generate a `runbox join` command.
-3. On each additional host, run `sudo runbox join https://primary.example.com:8099 --token rbj_... --advertise https://worker2.example.com:8099 --restart`. Once approved and healthy, the host receives placements directly.
+1. **Promote an existing single host or initialize a fresh Primary**: promote any existing standalone installation in-place with `sudo runbox cluster init --advertise https://primary.example.com:8099 --restart` (all existing local workspaces are automatically bound to the Primary host without data migration), or pick Primary mode in `sudo runbox setup`. It runs on built-in SQLite and in-memory state with local execution enabled by default (`sudo runbox schedule off|on` toggles local scheduling live). Switch to PostgreSQL and Redis when deploying two or more stateless Primary instances for high availability.
+2. Run `sudo runbox join-command` on the Primary (or open the Cluster Nodes page in [Admin](/en/guide/operations)) to print a ready-to-paste Worker join command.
+3. On each additional host, run `sudo runbox join` interactively (or pass `--token rbj_... --advertise https://worker2.example.com:8099 --restart`). Once approved and healthy, the host receives placements directly.
 
 ## Live migration and offline volume recovery
 

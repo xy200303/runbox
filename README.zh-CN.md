@@ -28,61 +28,48 @@ Runbox 是一个可自托管的 **AI Agent 代码沙箱**。宿主机运行 `run
 
 ## 一键安装
 
-在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）宿主机上执行一键脚本，自动安装 `runbox` 运维工具与 `runboxd.service` 守护服务。首次启动会在 `/etc/runbox/runboxd.env`（权限 `0600`）生成访问密钥，并在后台自动拉取 `xy200303/runbox:v0.5.0` 全功能沙箱镜像。
+在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）主机上运行一键脚本，即可进入**交互式安装向导**（首步选择语言，随后选择单机部署、初始化集群主节点或加入已有集群，未装 Docker 时可自动安装 Docker Engine）：
 
 ```bash
-# 单机一键安装（宿主机已安装 Docker）
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
-
-# 裸机一键安装（宿主机未装 Docker 时自动安装并启动 Docker Engine）
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh -s -- --with-docker
-
-# 查看服务、三态容器池与镜像就绪状态
-sudo runbox status
-sudo runbox doctor
 ```
 
-传入脚本参数可直接初始化内置 SQLite 主从集群，或指定更轻量的默认池镜像：
+也可以直接通过 `apt-get` / `dnf` 安装系统包（默认以单机 `standalone` 模式启动并自动生成密钥），或传入 `-y` 参数执行非交互自动化安装：
 
 ```bash
-# 1. 在首台机器一键安装主节点（内置 SQLite，默认同时参与本机任务调度）
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- --role primary --advertise https://node1.example.com:8099
-
-# 2. 在新增计算宿主机一键安装并自动加入主节点
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- \
-  --controller https://node1.example.com:8099 \
-  --join-token rbj_... \
-  --advertise https://node2.example.com:8099
-```
-
-| 脚本参数 | 作用 |
-| --- | --- |
-| `--with-docker` | 宿主机缺少 `docker` 时自动安装并启动 Docker Engine |
-| `--image full\|minimal\|toolbox` | 预设容器池默认拉取的镜像版本（默认 `full`） |
-| `--role standalone\|primary\|worker` | 写入 `/etc/runbox/runboxd.env` 中的 `RUNBOX_ROLE` 并重启服务 |
-| `--controller <url> --join-token <tok> --advertise <url>` | 安装完成后立即调用 `runbox join` 加入指定主节点 |
-| `--version v0.5.0` | 安装指定版本（省略时自动获取最新 Release） |
-
-也可以直接下载 `.deb` 或 `.rpm` 安装包，用系统包管理器安装：
-
-```bash
-# Debian / Ubuntu（ARM64 机器将 amd64 换为 arm64）
+# Debian / Ubuntu 直接安装 .deb 包（ARM64 将 amd64 换为 arm64）
 curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox_0.5.0_amd64.deb
 sudo apt-get install -y ./runbox_0.5.0_amd64.deb
 
-# RHEL / Rocky / AlmaLinux / Fedora（ARM64 机器将 x86_64 换为 aarch64）
+# RHEL / Rocky / AlmaLinux / Fedora 直接安装 .rpm 包（ARM64 将 x86_64 换为 aarch64）
 curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox-0.5.0-1.x86_64.rpm
 sudo dnf install -y ./runbox-0.5.0-1.x86_64.rpm
+
+# 自动化静默安装示例（-y 跳过交互提问）
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
+  sudo sh -s -- -y --with-docker --role primary --advertise https://box1.example.com:8099
 ```
+
+安装完成后，所有服务启停、模式切换与集群扩容均通过 `runbox` 命令完成：
+
+| 常用命令 | 作用 |
+| --- | --- |
+| `sudo runbox setup` | 重新打开双语交互向导（选择中英文 -> 选择部署模式 -> 配置镜像与端口） |
+| `sudo runbox start` / `stop` / `restart` | 启动、停止、重启 `runboxd` 服务并等待就绪 |
+| `sudo runbox status` / `sudo runbox logs -f` | 查看节点角色、三态容器池与集群状态，或实时跟随服务日志 |
+| `sudo runbox token --raw` | 输出纯文本业务密钥（支持 `export RUNBOX_TOKEN="$(sudo runbox token --raw)"`） |
+| `sudo runbox mode` | 交互式（或指定 `standalone` / `primary` / `worker`）切换服务类型 |
+| `sudo runbox cluster init --advertise <url> --restart` | 将单机原地无损升级为内置 SQLite 集群主节点（历史工作区自动绑定本机） |
+| `sudo runbox join-command` / `sudo runbox join` | 在主节点打印入群命令；在新机器交互式或命令行加入集群 |
+| `sudo runbox schedule on\|off` | 在线开启或暂停主节点的本机沙箱容器调度 |
+| `sudo runbox pull [full\|toolbox\|minimal] --save` | 拉取并切换宿主机容器池默认沙箱镜像 |
 
 ## 快速开始
 
-如果已通过上面的一键脚本完成宿主机安装，先在当前终端读取自动生成的业务密钥：
+如果已通过一键脚本或系统包完成宿主机安装，先导出本机业务密钥：
 
 ```bash
-export RUNBOX_TOKEN="$(sudo sed -n 's/^RUNBOX_TOKEN=//p' /etc/runbox/runboxd.env)"
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
 

@@ -610,7 +610,7 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
   const { session } = useAuth()
   const { t } = useUI()
   const [opts, set] = useState<JoinOptions>(() => ({
-    mode: 'package',
+    mode: session.role === 'primary' ? 'package' : 'docker',
     endpoint: '',
     name: 'runbox-worker-' + crypto.randomUUID().slice(0, 8),
     image: 'full',

@@ -27,9 +27,9 @@ Go 配置 `Cluster: true`，Node.js 配置 `cluster: true`。写入或命令丢�
 
 ## 加入节点
 
-1. **零外部依赖起步（推荐）**：在首台机器安装系统包并设置 `RUNBOX_ROLE=primary`。它默认使用内置 SQLite 与内存缓存，同时兼任本机计算节点（`schedulable=true`，可在 Admin 节点页随时暂停或开启本机调度）。需要部署两个以上无状态主节点做高可用时，再把数据库与缓存切到 PostgreSQL 和 Redis。
-2. 打开 [Admin](/guide/operations) 的集群节点页，选择“系统包服务 (`runbox join`)”生成加入命令。
-3. 在新计算宿主机执行 `sudo runbox join https://primary.example.com:8099 --token rbj_... --advertise https://worker2.example.com:8099 --restart`。批准后节点即可接收新工作区。
+1. **从单机原地升级或全新初始化主节点**：已有单机实例只需运行 `sudo runbox cluster init --advertise https://primary.example.com:8099 --restart`，历史所有工作区会自动绑定到本机节点且不丢任何文件；全新机器也可在一键安装向导（或 `sudo runbox setup`）中直接选择主节点模式。主节点默认使用内置 SQLite 与内存缓存并参与本机调度，可随时通过 `sudo runbox schedule off|on` 开关本机容器调度；需要多主无状态高可用时再切换 PostgreSQL 和 Redis。
+2. 在主节点执行 `sudo runbox join-command`（或打开 [Admin](/guide/operations) 的集群节点页）获取带 Join Token 的入群命令。
+3. 在新计算宿主机执行 `sudo runbox join`（支持交互式提示填写，或传入 `--token rbj_... --advertise https://worker2.example.com:8099 --restart`）。批准后节点即可接收新工作区。
 
 ## 在线热迁移与离线恢复
 

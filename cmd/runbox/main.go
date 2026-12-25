@@ -13,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -30,13 +29,24 @@ var version = sandbox.Version
 const defaultEnvFile = "/etc/runbox/runboxd.env"
 
 func main() {
-	if err := runCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+	stdin := io.Reader(os.Stdin)
+	if ttyPath := os.Getenv("RUNBOX_INSTALL_TTY"); ttyPath != "" && ttyPath != "-" {
+		if f, err := os.Open(ttyPath); err == nil {
+			defer f.Close()
+			stdin = f
+		}
+	}
+	if err := runCLIWithInput(os.Args[1:], stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "runbox:", err)
 		os.Exit(1)
 	}
 }
 
 func runCLI(args []string, stdout, stderr io.Writer) error {
+	return runCLIWithInput(args, nil, stdout, stderr)
+}
+
+func runCLIWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return nil
@@ -48,6 +58,20 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 	case "help", "-h", "--help":
 		printUsage(stdout)
 		return nil
+	case "setup", "init":
+		return cmdSetup(args[1:], stdin, stdout)
+	case "mode":
+		return cmdMode(args[1:], stdin, stdout)
+	case "cluster":
+		return cmdCluster(args[1:], stdin, stdout)
+	case "schedule":
+		return cmdSchedule(args[1:], stdout)
+	case "join-command":
+		return cmdJoinCommand(args[1:], stdout)
+	case "start", "stop", "restart":
+		return cmdServiceAction(args[0], args[1:], stdout)
+	case "logs":
+		return cmdLogs(args[1:], stdout)
 	case "status":
 		return cmdStatus(args[1:], stdout)
 	case "doctor":
@@ -55,7 +79,7 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 	case "pull":
 		return cmdPull(args[1:], stdout)
 	case "join":
-		return cmdJoin(args[1:], stdout)
+		return cmdJoinWithInput(args[1:], stdin, stdout)
 	case "relocate":
 		return cmdRelocate(args[1:], stdout)
 	case "token":
@@ -69,14 +93,27 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, `Usage: runbox <command> [options]
 
-Commands:
-  status      Show daemon health, container pool state and cluster nodes
-  doctor      Check Docker Engine, gVisor runtime, image and host directories
-  pull        Pull or switch the sandbox container image (full, toolbox, minimal)
-  join        Configure this host as a cluster worker node
-  relocate    Live-migrate workspaces from one host node to another
-  token       Show, reset or issue authentication tokens
-  version     Print the installed Runbox version`)
+Setup & Mode Switching:
+  setup          Interactive bilingual wizard (language -> deployment mode -> config)
+  mode           Switch service mode (standalone, primary, worker, controller)
+  cluster        Manage cluster promotion (init, join, join-command, schedule)
+  join           Join this host to a cluster Primary / Controller
+  join-command   Print ready-to-run Worker join commands from a Primary
+  schedule       Enable or pause local container scheduling on a Primary (on|off)
+
+Service Lifecycle:
+  start          Start the runboxd systemd service
+  stop           Stop the runboxd systemd service
+  restart        Restart the runboxd systemd service
+  status         Show daemon role, health, container pool state and cluster nodes
+  logs           View or follow (-f) runboxd service logs
+  doctor         Check Docker Engine, gVisor runtime, image and host directories
+
+Images, Workspaces & Credentials:
+  pull           Pull or switch the sandbox container image (full, toolbox, minimal)
+  relocate       Live-migrate workspaces from one host node to another
+  token          Show configured tokens (--raw, --admin) or recover container bootstrap token
+  version        Print the installed Runbox version`)
 }
 
 func readEnvFile(path string) map[string]string {
@@ -253,12 +290,14 @@ func cmdStatus(args []string, stdout io.Writer) error {
 	}
 
 	report := struct {
+		Role     string               `json:"role"`
 		DataURL  string               `json:"data_url"`
 		Health   sandbox.Health       `json:"health"`
 		Ready    string               `json:"ready"`
 		Overview *sandbox.Overview    `json:"overview,omitempty"`
 		Nodes    []sandbox.NodeStatus `json:"nodes,omitempty"`
 	}{
+		Role:    firstNonEmpty(fileEnv["RUNBOX_ROLE"], "standalone"),
 		DataURL: dataURL,
 		Health:  health,
 		Ready:   readyStatus,
@@ -281,8 +320,8 @@ func cmdStatus(args []string, stdout io.Writer) error {
 		return enc.Encode(report)
 	}
 
-	fmt.Fprintf(stdout, "Daemon:   %s (%s, ready=%s, version=%s, uptime=%ds)\n",
-		dataURL, health.Status, readyStatus, health.Version, health.UptimeSeconds)
+	fmt.Fprintf(stdout, "Role:     %s\nDaemon:   %s (%s, ready=%s, version=%s, uptime=%ds)\n",
+		report.Role, dataURL, health.Status, readyStatus, health.Version, health.UptimeSeconds)
 	if report.Overview != nil {
 		fmt.Fprintf(stdout, "Workload: running=%d queued=%d active_identities=%d running_jobs=%d\n",
 			report.Overview.Running, report.Overview.Queued, report.Overview.ActiveIdentities, report.Overview.RunningJobs)
@@ -413,6 +452,10 @@ func cmdPull(args []string, stdout io.Writer) error {
 }
 
 func cmdJoin(args []string, stdout io.Writer) error {
+	return cmdJoinWithInput(args, nil, stdout)
+}
+
+func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	token := fs.String("token", "", "cluster join token (rbj_...)")
 	advertise := fs.String("advertise", "", "this host's reachable HTTPS/HTTP URL (e.g. https://node-2.example.com:8099)")
@@ -426,14 +469,34 @@ func cmdJoin(args []string, stdout io.Writer) error {
 	if fs.NArg() > 0 {
 		controllerPositional = fs.Arg(0)
 	}
-	if controllerPositional == "" || strings.TrimSpace(*token) == "" || strings.TrimSpace(*advertise) == "" {
+	tokVal := strings.TrimSpace(*token)
+	advVal := strings.TrimSpace(*advertise)
+	if (controllerPositional == "" || tokVal == "" || advVal == "") && stdin != nil {
+		existing := readEnvFile(*envFile)
+		p := newPrompter(stdin, stdout, firstNonEmpty(existing["RUNBOX_LANG"], "zh"))
+		if controllerPositional == "" {
+			controllerPositional = p.askLine(p.tr("主节点地址（如 https://box1.example.com:8099）", "Primary / Controller URL"), existing["RUNBOX_CONTROLLER_URL"])
+		}
+		if tokVal == "" {
+			tokVal = p.askLine(p.tr("集群 Join Token（形如 rbj_...）", "Cluster Join Token (rbj_...)"), "")
+		}
+		if advVal == "" {
+			defAdv := ""
+			if ip := detectHostIP(); ip != "" {
+				defAdv = "https://" + ip + ":8099"
+			}
+			advVal = p.askLine(p.tr("本机对外访问地址（供 SDK 直连）", "This Worker's reachable URL"), defAdv)
+		}
+	}
+	if controllerPositional == "" || tokVal == "" || advVal == "" {
 		return errors.New("usage: runbox join <primary-url> --token <join-token> --advertise <this-host-url> [--env-file /etc/runbox/runboxd.env] [--restart]")
 	}
-	ctrlURL, err := config.EndpointWithScheme(controllerPositional, *allowHTTP)
+	useHTTP := *allowHTTP || strings.HasPrefix(controllerPositional, "http://") || strings.HasPrefix(advVal, "http://")
+	ctrlURL, err := config.EndpointWithScheme(controllerPositional, useHTTP)
 	if err != nil {
 		return fmt.Errorf("primary URL: %w", err)
 	}
-	advURL, err := config.EndpointWithScheme(*advertise, *allowHTTP)
+	advURL, err := config.EndpointWithScheme(advVal, useHTTP)
 	if err != nil {
 		return fmt.Errorf("advertise URL: %w", err)
 	}
@@ -444,13 +507,13 @@ func cmdJoin(args []string, stdout io.Writer) error {
 		"RUNBOX_ROLE":           "worker",
 		"RUNBOX_CONTROLLER_URL": ctrlURL,
 		"RUNBOX_ADVERTISE_URL":  advURL,
-		"RUNBOX_JOIN_TOKEN":     strings.TrimSpace(*token),
+		"RUNBOX_JOIN_TOKEN":     tokVal,
 		"RUNBOX_POOL_ENABLED":   "true",
 		"RUNBOX_TOKEN":          "",
 		"RUNBOX_ADMIN_TOKEN":    "",
 		"RUNBOX_ADMIN_ENABLED":  "false",
 	}
-	if *allowHTTP {
+	if useHTTP {
 		updates["RUNBOX_ALLOW_HTTP_CLUSTER"] = "true"
 	}
 	if err := updateEnvFile(*envFile, updates); err != nil {
@@ -458,9 +521,7 @@ func cmdJoin(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "Configured %s as cluster worker joining %s (advertising %s)\n", *envFile, ctrlURL, advURL)
 	if *restart {
-		cmd := exec.Command("systemctl", "restart", "runboxd")
-		cmd.Stdout, cmd.Stderr = stdout, stdout
-		return cmd.Run()
+		return serviceControl("restart", *envFile, stdout, true)
 	}
 	return nil
 }
@@ -508,37 +569,63 @@ func cmdRelocate(args []string, stdout io.Writer) error {
 }
 
 func cmdToken(args []string, stdout io.Writer) error {
-	if len(args) == 0 || (args[0] != "show" && args[0] != "reset") {
-		return errors.New("usage: runbox token show|reset [--root /var/lib/runbox]")
+	if len(args) > 0 && (args[0] == "show" || args[0] == "reset") {
+		op := args[0]
+		fs := flag.NewFlagSet("token", flag.ContinueOnError)
+		envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
+		rootFlag := fs.String("root", "", "host data root")
+		if err := parseInterspersed(fs, args[1:]); err != nil {
+			return err
+		}
+		fileEnv := readEnvFile(*envFile)
+		root := firstNonEmpty(*rootFlag, os.Getenv("RUNBOX_ROOT"), fileEnv["RUNBOX_ROOT"], "/var/lib/runbox")
+		sockPath := filepath.Join(root, "state", "admin.sock")
+		transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
+		}}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+		resp, err := client.Post("http://local/"+op, "application/octet-stream", nil)
+		if err != nil {
+			return fmt.Errorf("cannot reach local admin socket at %s: %w", sockPath, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return errors.New("bootstrap credential unavailable or already claimed")
+		}
+		val, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, strings.TrimSpace(string(val)))
+		return nil
 	}
-	op := args[0]
+
 	fs := flag.NewFlagSet("token", flag.ContinueOnError)
 	envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
-	rootFlag := fs.String("root", "", "host data root")
-	if err := parseInterspersed(fs, args[1:]); err != nil {
+	raw := fs.Bool("raw", false, "output only the raw token string for shell substitution")
+	adminOnly := fs.Bool("admin", false, "select RUNBOX_ADMIN_TOKEN instead of RUNBOX_TOKEN")
+	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
 	fileEnv := readEnvFile(*envFile)
-	root := firstNonEmpty(*rootFlag, os.Getenv("RUNBOX_ROOT"), fileEnv["RUNBOX_ROOT"], "/var/lib/runbox")
-	sockPath := filepath.Join(root, "state", "admin.sock")
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", sockPath)
-	}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-	resp, err := client.Post("http://local/"+op, "application/octet-stream", nil)
-	if err != nil {
-		return fmt.Errorf("cannot reach local admin socket at %s: %w", sockPath, err)
+	bizTok := strings.TrimSpace(fileEnv["RUNBOX_TOKEN"])
+	admTok := strings.TrimSpace(fileEnv["RUNBOX_ADMIN_TOKEN"])
+	if *raw {
+		selected := bizTok
+		if *adminOnly {
+			selected = admTok
+		}
+		if selected == "" {
+			return fmt.Errorf("requested token is empty in %s", *envFile)
+		}
+		fmt.Fprintln(stdout, selected)
+		return nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return errors.New("bootstrap credential unavailable or already claimed")
+	if bizTok == "" && admTok == "" {
+		return fmt.Errorf("no host tokens configured in %s (worker nodes authenticate via cluster JWTs)", *envFile)
 	}
-	val, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(stdout, strings.TrimSpace(string(val)))
+	fmt.Fprintf(stdout, "Config:       %s\nRUNBOX_TOKEN: %s\nADMIN_TOKEN:  %s\n", *envFile, bizTok, admTok)
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/xy200303/runbox/internal/auth"
 	"github.com/xy200303/runbox/internal/identity"
@@ -109,10 +110,42 @@ func (c *Controller) EnableLocalNode(
 	c.localNodeID = n.ID
 	c.localHandler = ln.handleProbe
 
+	ln.adoptUnassignedLocalIdentities(ctx)
 	if err := ln.beatOnce(ctx); err != nil {
 		return nil, err
 	}
 	return ln, nil
+}
+
+// adoptUnassignedLocalIdentities binds any pre-existing standalone workspaces on
+// this volume to the Primary's local node so scaling out to additional Workers
+// never strands historical data on a fresh empty node.
+func (l *LocalNode) adoptUnassignedLocalIdentities(ctx context.Context) {
+	if l.runner == nil || l.runner.State() == nil {
+		return
+	}
+	existing, err := l.runner.State().All()
+	if err != nil || len(existing) == 0 {
+		return
+	}
+	db := l.ctrl.db.WithContext(ctx)
+	for _, id := range existing {
+		ns := ""
+		if id.Namespace != nil {
+			ns = *id.Namespace
+		}
+		a := Assignment{
+			Subject:   id.Key,
+			Namespace: ns,
+			NodeID:    l.nodeID,
+			Epoch:     l.epoch,
+			Delivery:  rand.Text(),
+			Receipt:   l.boot,
+		}
+		if db.Clauses(clause.OnConflict{DoNothing: true}).Create(&a).Error == nil {
+			l.leases.Store(id.Key, ns)
+		}
+	}
 }
 
 func (l *LocalNode) NodeID() string { return l.nodeID }
@@ -166,6 +199,7 @@ func (l *LocalNode) beatOnce(ctx context.Context) error {
 	if err := l.ctrl.db.WithContext(ctx).Save(&n).Error; err != nil {
 		return err
 	}
+	l.adoptUnassignedLocalIdentities(ctx)
 
 	// Acknowledge all pending assignments placed on the Primary's local node.
 	var pending []Assignment

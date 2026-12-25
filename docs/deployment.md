@@ -7,19 +7,21 @@ Upgrades from v0.4.x to v0.5.0 keep the existing database and workspace director
 Recommended production deployments install the `runbox` Linux package directly on each host with Docker Engine running. The package installs `/usr/bin/runbox` (host CLI), `/usr/bin/runboxd` (host daemon), `/lib/systemd/system/runboxd.service` and `/etc/runbox/runboxd.env` (`0600`).
 
 ```bash
-# Single host (standalone) — generates tokens in /etc/runbox/runboxd.env and auto-pulls xy200303/runbox:v0.5.0
+# Interactive setup wizard (prompts for language -> standalone / primary / worker -> image)
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
 
-# Zero-dependency SQLite cluster Primary (schedulable by default)
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- --role primary --advertise https://node1.example.com:8099
+# Promote an existing standalone host in-place to a SQLite cluster Primary (preserves all workspaces)
+sudo runbox cluster init --advertise https://node1.example.com:8099 --restart
+sudo runbox join-command
 
-# Enroll an additional Worker host
+# Enroll an additional Worker host (interactive when flags are omitted)
 sudo runbox join https://node1.example.com:8099 \
   --token rbj_... \
   --advertise https://node2.example.com:8099 \
   --restart
 ```
+
+Manage the daemon without touching `systemctl` or raw env files: `sudo runbox start|stop|restart|status|logs -f`, `sudo runbox setup`, `sudo runbox mode`, `sudo runbox schedule on|off`, and `sudo runbox token --raw`.
 
 Build `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages directly from source on any platform (`CGO_ENABLED=0`) with:
 

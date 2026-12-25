@@ -40,11 +40,15 @@ fi
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
   systemctl enable runboxd.service >/dev/null 2>&1 || true
-  if [ -S /var/run/docker.sock ]; then
-    systemctl restart runboxd.service || true
-  else
-    echo "runbox: Docker socket /var/run/docker.sock not found yet; start Docker and run 'sudo systemctl start runboxd'." >&2
+  if [ "${RUNBOX_SKIP_POSTINST_START:-0}" != "1" ]; then
+    if [ -S /var/run/docker.sock ]; then
+      systemctl restart runboxd.service || true
+    else
+      echo "runbox: Docker socket /var/run/docker.sock not found yet; start Docker and run 'sudo runbox start'." >&2
+    fi
   fi
 fi
 
-echo "runbox installed. Configuration: /etc/runbox/runboxd.env | Check health: sudo runbox doctor"
+if [ "${RUNBOX_SKIP_POSTINST_START:-0}" != "1" ]; then
+  echo "runbox installed (standalone ready). Switch mode or reconfigure anytime: sudo runbox setup | sudo runbox status"
+fi

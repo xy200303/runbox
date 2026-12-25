@@ -8,10 +8,11 @@ You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep thi
 
 ## Install the host package or start a container
 
-On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host with Docker installed, install the `runbox` package (`runbox` CLI + `runboxd` systemd service). On first startup `runboxd` generates tokens in `/etc/runbox/runboxd.env` and pulls `xy200303/runbox:v0.5.0` automatically:
+On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host, run the installer to open the interactive setup wizard (select language, choose standalone or cluster mode, and optionally auto-install Docker). Manage the daemon anytime with `runbox start|stop|restart|mode|status` and load the generated token with `runbox token --raw`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 sudo runbox status
 ```
 
