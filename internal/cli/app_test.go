@@ -8,9 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
@@ -335,4 +339,98 @@ func TestPortConflictDetectionAndDockerMirrorMerge(t *testing.T) {
 	if parsed["data-root"] != "/data/docker" || parsed["runtimes"] == nil {
 		t.Fatalf("daemon.json merge lost existing keys: %s", string(rawAfter))
 	}
+}
+
+var ansiEscapeRe = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+
+func stripANSI(s string) string {
+	return ansiEscapeRe.ReplaceAllString(s, "")
+}
+
+func TestHuhV2SingleRailThemeAndTimelineAlignment(t *testing.T) {
+	// 1. Verify active charm.land/huh/v2 Select, Input, and Confirm forms align every line onto column 2 ("  │  ")
+	// and never emit Charm's default neon purple (#7571F9 -> 117;113;249) or hot pink (#F780E2 -> 247;128;226).
+	tier := "full"
+	selectForm := huh.NewForm(huh.NewGroup(
+		huh.NewSelect[string]().
+			Title("选择默认沙箱容器镜像").
+			Description("使用 ↑/↓ 选择预装运行环境，按 Enter 确认").
+			Options(
+				huh.NewOption("full      全功能 · Python / Node / 编译工具 / 中文 XeLaTeX / LibreOffice / 科学计算", "full"),
+				huh.NewOption("toolbox   开发构建 · Python / Node / C/C++ 编译 / pytest / TypeScript / 代码检查", "toolbox"),
+				huh.NewOption("minimal   轻量基础 · Python / Node.js / Git / ripgrep / PDF 文本提取", "minimal"),
+			).
+			Value(&tier),
+	)).WithTheme(runboxHuhTheme()).WithWidth(92)
+	selectForm.Init()
+
+	rawView := selectForm.View()
+	if strings.Contains(rawView, "117;113;249") || strings.Contains(rawView, "247;128;226") {
+		t.Fatalf("unexpected legacy Charm neon purple/pink ANSI sequence in huh/v2 view:\n%q", rawView)
+	}
+
+	plainView := stripANSI(rawView)
+	lines := strings.Split(strings.TrimRight(plainView, "\n"), "\n")
+	if len(lines) < 5 {
+		t.Fatalf("expected multi-line select form view, got:\n%s", plainView)
+	}
+	hasSelectedArrow := false
+	for idx, line := range lines {
+		if !strings.HasPrefix(line, "  │") {
+			t.Fatalf("line %d broke single-axis column-2 rail alignment: %q\nfull view:\n%s", idx, line, plainView)
+		}
+		if strings.Contains(line, "› full") {
+			hasSelectedArrow = true
+		}
+	}
+	if !hasSelectedArrow {
+		t.Fatalf("expected '› full' active cursor indicator in select view:\n%s", plainView)
+	}
+
+	// 2. Verify timeline stepper + active prompt share the exact same column-2 rail and column-5 content start.
+	pal := paletteFor(true)
+	styledUI := uiStyles{
+		title:  lipgloss.NewStyle().Foreground(pal.brand).Bold(true),
+		ink:    lipgloss.NewStyle().Foreground(pal.ink).Bold(true),
+		label:  lipgloss.NewStyle().Foreground(pal.muted),
+		rail:   lipgloss.NewStyle().Foreground(pal.rail),
+		ok:     lipgloss.NewStyle().Foreground(pal.success).Bold(true),
+		warn:   lipgloss.NewStyle().Foreground(pal.warn).Bold(true),
+		err:    lipgloss.NewStyle().Foreground(pal.danger).Bold(true),
+		muted:  lipgloss.NewStyle().Foreground(pal.muted),
+		subtle: lipgloss.NewStyle().Foreground(pal.subtle),
+		code:   lipgloss.NewStyle().Foreground(pal.brand),
+	}
+
+	var timeline bytes.Buffer
+	styledUI.printRailHeader(&timeline, "Runbox Setup", "v0.6.0 · Linux/amd64", [][2]string{
+		{"Service", "systemd"},
+		{"Config", "/etc/runbox/runboxd.env"},
+	})
+	styledUI.printRailStep(&timeline, "界面语言", "简体中文")
+	styledUI.printRailSection(&timeline, "检测到已安装最新版本 v0.6.0", [][2]string{
+		{"当前角色", "server"},
+		{"服务监听", ":8099"},
+	})
+	styledUI.printRailStep(&timeline, "执行操作", "重新配置")
+	styledUI.printRailStep(&timeline, "部署模式", "单机服务 (server)")
+	styledUI.printRailStep(&timeline, "监听地址", ":8099")
+	styledUI.printRailStep(&timeline, "管理后台", "开启 (/admin)")
+	styledUI.printRailNote(&timeline, false, "已检测到本机 Docker 镜像加速源 (https://mirror.ccs.tencentyun.com/)，将直接复用")
+	timeline.WriteString(rawView + "\n")
+
+	plainTimeline := strings.TrimSpace(stripANSI(timeline.String()))
+	for idx, line := range strings.Split(plainTimeline, "\n") {
+		if idx == 0 {
+			// strings.TrimSpace strips leading spaces on the very first line (`┌  Runbox Setup...`)
+			if !strings.HasPrefix(line, "┌  Runbox Setup") {
+				t.Fatalf("unexpected header line: %q", line)
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, "  │") && !strings.HasPrefix(line, "  ◇") && !strings.HasPrefix(line, "  ◆") && !strings.HasPrefix(line, "  ├") && !strings.HasPrefix(line, "  └") {
+			t.Fatalf("timeline line %d misaligned from column-2 rail: %q\n%s", idx, line, plainTimeline)
+		}
+	}
+	t.Logf("Rendered single-rail charm.land/huh/v2 preview:\n%s", timeline.String())
 }

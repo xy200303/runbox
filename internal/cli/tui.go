@@ -2,55 +2,103 @@ package cli
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbles/progress"
-	"github.com/charmbracelet/huh"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/progress"
+	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/xy200303/runbox/internal/shared/docker"
 )
 
-var (
-	colorBrand   = lipgloss.AdaptiveColor{Light: "#1C50F6", Dark: "#5B8CFF"}
-	colorSuccess = lipgloss.AdaptiveColor{Light: "#059669", Dark: "#34D399"}
-	colorWarn    = lipgloss.AdaptiveColor{Light: "#D97706", Dark: "#FBBF24"}
-	colorDanger  = lipgloss.AdaptiveColor{Light: "#DC2626", Dark: "#F87171"}
-	colorMuted   = lipgloss.AdaptiveColor{Light: "#64748B", Dark: "#94A3B8"}
-	colorBorder  = lipgloss.AdaptiveColor{Light: "#CBD5E1", Dark: "#334155"}
-)
+type uiPalette struct {
+	brand   color.Color
+	ink     color.Color
+	muted   color.Color
+	subtle  color.Color
+	rail    color.Color
+	surface color.Color
+	success color.Color
+	warn    color.Color
+	danger  color.Color
+}
+
+func paletteFor(isDark bool) uiPalette {
+	ld := lipgloss.LightDark(isDark)
+	return uiPalette{
+		brand:   ld(lipgloss.Color("#1C50F6"), lipgloss.Color("#5B8CFF")),
+		ink:     ld(lipgloss.Color("#0F172A"), lipgloss.Color("#F1F5F9")),
+		muted:   ld(lipgloss.Color("#475569"), lipgloss.Color("#94A3B8")),
+		subtle:  ld(lipgloss.Color("#94A3B8"), lipgloss.Color("#64748B")),
+		rail:    ld(lipgloss.Color("#CBD5E1"), lipgloss.Color("#334155")),
+		surface: ld(lipgloss.Color("#E2E8F0"), lipgloss.Color("#1E293B")),
+		success: ld(lipgloss.Color("#059669"), lipgloss.Color("#34D399")),
+		warn:    ld(lipgloss.Color("#D97706"), lipgloss.Color("#FBBF24")),
+		danger:  ld(lipgloss.Color("#DC2626"), lipgloss.Color("#F87171")),
+	}
+}
+
+func detectDarkBackground(w io.Writer) bool {
+	if outFile, ok := w.(*os.File); ok && isTerminalWriter(w) && isTerminalReader(os.Stdin) {
+		return lipgloss.HasDarkBackground(os.Stdin, outFile)
+	}
+	return true
+}
 
 type uiStyles struct {
-	renderer *lipgloss.Renderer
-	card     lipgloss.Style
-	title    lipgloss.Style
-	label    lipgloss.Style
-	ok       lipgloss.Style
-	warn     lipgloss.Style
-	err      lipgloss.Style
-	muted    lipgloss.Style
-	code     lipgloss.Style
+	card   lipgloss.Style
+	title  lipgloss.Style
+	ink    lipgloss.Style
+	label  lipgloss.Style
+	rail   lipgloss.Style
+	ok     lipgloss.Style
+	warn   lipgloss.Style
+	err    lipgloss.Style
+	muted  lipgloss.Style
+	subtle lipgloss.Style
+	code   lipgloss.Style
 }
 
 func newUIStyles(w io.Writer) uiStyles {
-	r := lipgloss.NewRenderer(w)
+	pal := paletteFor(detectDarkBackground(w))
+	if !isTerminalWriter(w) || os.Getenv("NO_COLOR") != "" || strings.EqualFold(os.Getenv("TERM"), "dumb") {
+		plain := lipgloss.NewStyle()
+		return uiStyles{
+			card: plain.
+				Border(lipgloss.RoundedBorder()).
+				Padding(0, 2),
+			title:  plain,
+			ink:    plain,
+			label:  plain,
+			rail:   plain,
+			ok:     plain,
+			warn:   plain,
+			err:    plain,
+			muted:  plain,
+			subtle: plain,
+			code:   plain,
+		}
+	}
 	return uiStyles{
-		renderer: r,
-		card: r.NewStyle().
+		card: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder).
+			BorderForeground(pal.rail).
 			Padding(0, 2),
-		title: r.NewStyle().Foreground(colorBrand).Bold(true),
-		label: r.NewStyle().Foreground(colorMuted),
-		ok:    r.NewStyle().Foreground(colorSuccess).Bold(true),
-		warn:  r.NewStyle().Foreground(colorWarn).Bold(true),
-		err:   r.NewStyle().Foreground(colorDanger).Bold(true),
-		muted: r.NewStyle().Foreground(colorMuted),
-		code:  r.NewStyle().Foreground(colorBrand),
+		title:  lipgloss.NewStyle().Foreground(pal.brand).Bold(true),
+		ink:    lipgloss.NewStyle().Foreground(pal.ink).Bold(true),
+		label:  lipgloss.NewStyle().Foreground(pal.muted),
+		rail:   lipgloss.NewStyle().Foreground(pal.rail),
+		ok:     lipgloss.NewStyle().Foreground(pal.success).Bold(true),
+		warn:   lipgloss.NewStyle().Foreground(pal.warn).Bold(true),
+		err:    lipgloss.NewStyle().Foreground(pal.danger).Bold(true),
+		muted:  lipgloss.NewStyle().Foreground(pal.muted),
+		subtle: lipgloss.NewStyle().Foreground(pal.subtle),
+		code:   lipgloss.NewStyle().Foreground(pal.brand),
 	}
 }
 
@@ -64,7 +112,7 @@ func (s uiStyles) renderCard(heading string, rows [][2]string, footer ...string)
 	}
 	var lines []string
 	if heading != "" {
-		lines = append(lines, s.title.Render(heading))
+		lines = append(lines, s.ink.Render(heading))
 	}
 	for _, kv := range rows {
 		pad := strings.Repeat(" ", max(1, maxKey-lipgloss.Width(kv[0])+2))
@@ -76,6 +124,64 @@ func (s uiStyles) renderCard(heading string, rows [][2]string, footer ...string)
 		}
 	}
 	return s.card.Render(strings.Join(lines, "\n"))
+}
+
+// Single-axis timeline stepper helpers (`┌` -> `│` -> `◇` -> `├` -> `└`).
+// Content column is strictly locked at column 5 (`"  │  "`), matching `runboxHuhTheme()`.
+func (s uiStyles) printRailHeader(w io.Writer, title, subtitle string, rows [][2]string) {
+	head := s.ink.Render(title)
+	if subtitle != "" {
+		head += "  " + s.muted.Render(subtitle)
+	}
+	fmt.Fprintf(w, "\n  %s  %s\n", s.title.Render("┌"), head)
+	s.printRailRows(w, rows)
+	fmt.Fprintf(w, "  %s\n", s.rail.Render("│"))
+}
+
+func (s uiStyles) printRailRows(w io.Writer, rows [][2]string) {
+	maxKey := 0
+	for _, kv := range rows {
+		if kw := lipgloss.Width(kv[0]); kw > maxKey {
+			maxKey = kw
+		}
+	}
+	bar := s.rail.Render("│")
+	for _, kv := range rows {
+		pad := strings.Repeat(" ", max(1, maxKey-lipgloss.Width(kv[0])+3))
+		fmt.Fprintf(w, "  %s  %s%s%s\n", bar, s.muted.Render(kv[0]), pad, kv[1])
+	}
+}
+
+func (s uiStyles) printRailStep(w io.Writer, label, value string) {
+	fmt.Fprintf(w, "  %s  %s %s %s\n  %s\n",
+		s.ok.Render("◇"),
+		s.muted.Render(label),
+		s.subtle.Render("·"),
+		s.ink.Render(value),
+		s.rail.Render("│"),
+	)
+}
+
+func (s uiStyles) printRailNote(w io.Writer, warn bool, text string) {
+	glyph := s.ok.Render("◇")
+	if warn {
+		glyph = s.warn.Render("◆")
+	}
+	fmt.Fprintf(w, "  %s  %s\n  %s\n", glyph, s.muted.Render(text), s.rail.Render("│"))
+}
+
+func (s uiStyles) printRailSection(w io.Writer, heading string, rows [][2]string) {
+	fmt.Fprintf(w, "  %s  %s\n", s.title.Render("├"), s.ink.Render(heading))
+	s.printRailRows(w, rows)
+	fmt.Fprintf(w, "  %s\n", s.rail.Render("│"))
+}
+
+func (s uiStyles) printRailEnd(w io.Writer, ok bool, text string) {
+	glyph := s.ok.Render("✓")
+	if !ok {
+		glyph = s.muted.Render("·")
+	}
+	fmt.Fprintf(w, "  %s  %s %s\n", s.rail.Render("└"), glyph, text)
 }
 
 func isTerminalReader(r io.Reader) bool {
@@ -100,18 +206,89 @@ func isInteractiveTTY(in io.Reader, out io.Writer) bool {
 	return isTerminalReader(in) && isTerminalWriter(out)
 }
 
-func runboxHuhTheme() *huh.Theme {
-	t := huh.ThemeCharm()
-	t.Focused.Title = t.Focused.Title.Foreground(colorBrand).Bold(true)
-	t.Focused.SelectSelector = t.Focused.SelectSelector.Foreground(colorBrand)
-	t.Focused.SelectedOption = t.Focused.SelectedOption.Foreground(colorBrand).Bold(true)
-	t.Focused.FocusedButton = t.Focused.FocusedButton.Background(colorBrand).Foreground(lipgloss.Color("#FFFFFF")).Bold(true)
-	return t
+// runboxHuhTheme builds a crisp, monochrome-plus-single-accent charm.land/huh/v2 theme
+// inherited from ThemeBase (eliminating Charm's default neon purple/pink) and aligned
+// directly onto column 2's single-axis timeline rail (`"  │  "`).
+func runboxHuhTheme() huh.Theme {
+	return huh.ThemeFunc(func(isDark bool) *huh.Styles {
+		t := huh.ThemeBase(isDark)
+		pal := paletteFor(isDark)
+		railBorder := lipgloss.Border{Left: "│"}
+
+		// Put the left timeline rail on Form.Base so the field title, options/input,
+		// spacer line, and keyboard help/error footer form one continuous column-2 rail.
+		t.Form.Base = lipgloss.NewStyle().
+			MarginLeft(2).
+			BorderStyle(railBorder).
+			BorderLeft(true).
+			BorderForeground(pal.brand).
+			PaddingLeft(2)
+		t.Group.Base = lipgloss.NewStyle()
+
+		t.Focused.Base = lipgloss.NewStyle()
+		t.Focused.Card = lipgloss.NewStyle()
+		t.Focused.Title = lipgloss.NewStyle().Foreground(pal.ink).Bold(true)
+		t.Focused.NoteTitle = lipgloss.NewStyle().Foreground(pal.ink).Bold(true).MarginBottom(1)
+		t.Focused.Description = lipgloss.NewStyle().Foreground(pal.muted)
+		t.Focused.ErrorIndicator = lipgloss.NewStyle().Foreground(pal.danger).SetString(" *")
+		t.Focused.ErrorMessage = lipgloss.NewStyle().Foreground(pal.danger).SetString("× ")
+
+		t.Focused.SelectSelector = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("› ")
+		t.Focused.NextIndicator = lipgloss.NewStyle().Foreground(pal.brand).MarginLeft(1).SetString("→")
+		t.Focused.PrevIndicator = lipgloss.NewStyle().Foreground(pal.brand).MarginRight(1).SetString("←")
+		t.Focused.Option = lipgloss.NewStyle().Foreground(pal.muted)
+		t.Focused.SelectedOption = lipgloss.NewStyle().Foreground(pal.ink).Bold(true)
+		t.Focused.UnselectedOption = lipgloss.NewStyle().Foreground(pal.muted)
+
+		t.Focused.MultiSelectSelector = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("› ")
+		t.Focused.SelectedPrefix = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("[✓] ")
+		t.Focused.UnselectedPrefix = lipgloss.NewStyle().Foreground(pal.subtle).SetString("[ ] ")
+
+		t.Focused.TextInput.Prompt = lipgloss.NewStyle().Foreground(pal.brand).Bold(true)
+		t.Focused.TextInput.Cursor = lipgloss.NewStyle().Foreground(pal.brand)
+		t.Focused.TextInput.CursorText = lipgloss.NewStyle().Foreground(pal.ink)
+		t.Focused.TextInput.Text = lipgloss.NewStyle().Foreground(pal.ink)
+		t.Focused.TextInput.Placeholder = lipgloss.NewStyle().Foreground(pal.subtle)
+
+		btnBase := lipgloss.NewStyle().Padding(0, 2).MarginRight(1)
+		t.Focused.FocusedButton = btnBase.Background(pal.brand).Foreground(lipgloss.Color("#FFFFFF")).Bold(true)
+		t.Focused.BlurredButton = btnBase.Background(pal.surface).Foreground(pal.muted)
+		t.Focused.Next = t.Focused.FocusedButton
+
+		t.Blurred = t.Focused
+		t.Blurred.Base = lipgloss.NewStyle()
+		t.Blurred.Card = lipgloss.NewStyle()
+		t.Blurred.Title = lipgloss.NewStyle().Foreground(pal.muted)
+		t.Blurred.SelectSelector = lipgloss.NewStyle().SetString("  ")
+		t.Blurred.MultiSelectSelector = lipgloss.NewStyle().SetString("  ")
+		t.Blurred.NextIndicator = lipgloss.NewStyle()
+		t.Blurred.PrevIndicator = lipgloss.NewStyle()
+
+		t.Help.ShortKey = lipgloss.NewStyle().Foreground(pal.subtle).Bold(true)
+		t.Help.ShortDesc = lipgloss.NewStyle().Foreground(pal.subtle)
+		t.Help.ShortSeparator = lipgloss.NewStyle().Foreground(pal.rail)
+		t.Help.FullKey = t.Help.ShortKey
+		t.Help.FullDesc = t.Help.ShortDesc
+		t.Help.FullSeparator = t.Help.ShortSeparator
+		t.Help.Ellipsis = lipgloss.NewStyle().Foreground(pal.subtle)
+		return t
+	})
+}
+
+// runHuhField executes a single wizard prompt step on its own focused page so completed
+// prompts collapse cleanly into single-line timeline entries instead of stacking cluttered fields.
+func runHuhField(in io.Reader, out io.Writer, field huh.Field) error {
+	return huh.NewForm(huh.NewGroup(field)).
+		WithTheme(runboxHuhTheme()).
+		WithInput(in).
+		WithOutput(out).
+		Run()
 }
 
 func newGradientBar() progress.Model {
 	return progress.New(
-		progress.WithScaledGradient("#1C50F6", "#10B981"),
+		progress.WithColors(lipgloss.Color("#1C50F6"), lipgloss.Color("#10B981")),
+		progress.WithScaled(true),
 		progress.WithWidth(26),
 		progress.WithoutPercentage(),
 	)

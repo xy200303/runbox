@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/huh"
+	"charm.land/huh/v2"
 
 	"github.com/xy200303/runbox/internal/cli/platform"
 	"github.com/xy200303/runbox/internal/shared/config"
@@ -195,6 +195,7 @@ type wizardOptions struct {
 	checkOccupancy   bool
 	chinaMirror      bool
 	alreadyInstalled bool
+	railOpen         bool
 	presetAddr       string
 	presetAdminAddr  string
 }
@@ -250,37 +251,52 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 	p := newPrompter(stdin, stdout, firstNonEmpty(*langFlag, existing["RUNBOX_LANG"]))
 	useHuh := isInteractiveTTY(stdin, stdout)
 	ui := newUIStyles(stdout)
+	verStr := "v" + strings.TrimPrefix(version, "v")
 
-	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, ui.renderCard(
-		fmt.Sprintf("Runbox Setup · v%s (%s/%s)", strings.TrimPrefix(version, "v"), plat.OSName(), runtime.GOARCH),
-		[][2]string{
-			{"Service", plat.ServiceBackend()},
-			{"Config", *envFile},
-		},
-	))
+	if useHuh {
+		ui.printRailHeader(
+			stdout,
+			"Runbox Setup",
+			fmt.Sprintf("%s · %s/%s", verStr, plat.OSName(), runtime.GOARCH),
+			[][2]string{
+				{"Service", plat.ServiceBackend()},
+				{"Config", *envFile},
+			},
+		)
+	} else {
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, ui.renderCard(
+			fmt.Sprintf("Runbox Setup · %s (%s/%s)", verStr, plat.OSName(), runtime.GOARCH),
+			[][2]string{
+				{"Service", plat.ServiceBackend()},
+				{"Config", *envFile},
+			},
+		))
+	}
 
 	if normalizeLang(*langFlag) == "" {
 		if useHuh {
 			chosenLang := firstNonEmpty(p.lang, "zh")
-			err := huh.NewForm(
-				huh.NewGroup(
-					huh.NewSelect[string]().
-						Title("请选择语言 / Select language").
-						Options(
-							huh.NewOption("简体中文 (Chinese)", "zh"),
-							huh.NewOption("English", "en"),
-						).
-						Value(&chosenLang),
-				),
-			).WithTheme(runboxHuhTheme()).WithInput(stdin).WithOutput(stdout).Run()
+			err := runHuhField(
+				stdin,
+				stdout,
+				huh.NewSelect[string]().
+					Title("请选择语言 / Select language").
+					Options(
+						huh.NewOption("简体中文 (Chinese)", "zh"),
+						huh.NewOption("English", "en"),
+					).
+					Value(&chosenLang),
+			)
 			if err != nil {
 				if errors.Is(err, huh.ErrUserAborted) {
+					ui.printRailEnd(stdout, false, "已取消 / Canceled.")
 					return nil
 				}
 				return err
 			}
 			p.lang = chosenLang
+			ui.printRailStep(stdout, p.tr("界面语言", "Language"), p.tr("简体中文", "English"))
 		} else {
 			p.println("请选择语言 / Select language:")
 			p.println("  1) 简体中文 [默认 / Default]")
@@ -305,30 +321,54 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 		action := "exit"
 		curRole := firstNonEmpty(existing["RUNBOX_ROLE"], "server")
 		curAddr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
-		fmt.Fprintln(stdout, ui.renderCard(
-			p.tr("检测到已安装最新版本 v"+strings.TrimPrefix(version, "v"), "Runbox v"+strings.TrimPrefix(version, "v")+" is Already Installed"),
-			[][2]string{
-				{p.tr("当前角色", "Current role"), curRole},
-				{p.tr("服务监听", "Listen addr"), curAddr},
-			},
-		))
+		installedRows := [][2]string{
+			{p.tr("当前角色", "Current role"), curRole},
+			{p.tr("服务监听", "Listen address"), curAddr},
+		}
 		if useHuh {
-			err := huh.NewForm(
-				huh.NewGroup(
-					huh.NewSelect[string]().
-						Title(p.tr("请选择要执行的操作", "Choose an action")).
-						Options(
-							huh.NewOption(p.tr("保持现有配置并退出（推荐）", "Keep current configuration and exit"), "exit"),
-							huh.NewOption(p.tr("重新打开配置向导（修改模式 / 端口 / 镜像）", "Reconfigure deployment mode, port & image"), "setup"),
-							huh.NewOption(p.tr("重启 Runbox 后台服务", "Restart Runbox daemon service"), "restart"),
-						).
-						Value(&action),
-				),
-			).WithTheme(runboxHuhTheme()).WithInput(stdin).WithOutput(stdout).Run()
-			if err != nil || action == "exit" {
+			ui.printRailSection(
+				stdout,
+				p.tr("检测到已安装最新版本 "+verStr, "Runbox "+verStr+" is already installed"),
+				installedRows,
+			)
+			err := runHuhField(
+				stdin,
+				stdout,
+				huh.NewSelect[string]().
+					Title(p.tr("选择要执行的操作", "Choose an action")).
+					Options(
+						huh.NewOption(p.tr("保持现有配置并退出（推荐）", "Keep current configuration and exit"), "exit"),
+						huh.NewOption(p.tr("重新配置（部署模式 / 端口 / 沙箱镜像）", "Reconfigure mode, listen port & image"), "setup"),
+						huh.NewOption(p.tr("重启 Runbox 后台服务", "Restart Runbox background service"), "restart"),
+					).
+					Value(&action),
+			)
+			if err != nil {
+				if errors.Is(err, huh.ErrUserAborted) {
+					ui.printRailEnd(stdout, false, p.tr("保持现有配置，未做变更。", "Kept existing configuration."))
+					return nil
+				}
+				return err
+			}
+			if action == "exit" {
+				ui.printRailEnd(stdout, true, p.tr("保持现有配置，未做变更。", "Kept existing configuration."))
 				return nil
 			}
+			if action == "restart" {
+				ui.printRailStep(stdout, p.tr("执行操作", "Action"), p.tr("重启后台服务", "Restart service"))
+				if rErr := serviceControl("restart", *envFile, stdout, true); rErr != nil {
+					ui.printRailEnd(stdout, false, rErr.Error())
+					return rErr
+				}
+				ui.printRailEnd(stdout, true, p.tr("后台服务已重启。", "Background service restarted."))
+				return nil
+			}
+			ui.printRailStep(stdout, p.tr("执行操作", "Action"), p.tr("重新配置", "Reconfigure"))
 		} else {
+			fmt.Fprintln(stdout, ui.renderCard(
+				p.tr("检测到已安装最新版本 "+verStr, "Runbox "+verStr+" is Already Installed"),
+				installedRows,
+			))
 			p.println(p.tr("  1) 保持现有配置并退出 [默认]\n  2) 修改配置（进入配置向导）\n  3) 重启后台服务", "  1) Keep current config & exit [Default]\n  2) Reconfigure\n  3) Restart service"))
 			ans := p.askLine(p.tr("请输入编号 [1-3]", "Enter choice [1-3]"), "1")
 			switch ans {
@@ -339,9 +379,9 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 			default:
 				return nil
 			}
-		}
-		if action == "restart" {
-			return serviceControl("restart", *envFile, stdout, true)
+			if action == "restart" {
+				return serviceControl("restart", *envFile, stdout, true)
+			}
 		}
 	}
 
@@ -353,6 +393,7 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 		askImageAndPorts: true,
 		checkOccupancy:   !*noCheckPort,
 		chinaMirror:      *chinaMirror,
+		railOpen:         useHuh,
 		presetAddr:       firstNonEmpty(*portFlag, *addrFlag),
 		presetAdminAddr:  firstNonEmpty(*adminPortFlag, *adminAddrFlag),
 	})
@@ -365,13 +406,28 @@ func runInteractiveModeWizard(p *prompter, opts wizardOptions) error {
 	var sel *wizardSelections
 	var err error
 	if isInteractiveTTY(p.in, p.out) {
+		if !opts.railOpen {
+			plat := platform.Current()
+			verStr := "v" + strings.TrimPrefix(version, "v")
+			newUIStyles(p.out).printRailHeader(
+				p.out,
+				"Runbox Mode",
+				fmt.Sprintf("%s · %s/%s", verStr, plat.OSName(), runtime.GOARCH),
+				[][2]string{{p.tr("配置文件", "Config"), opts.envFile}},
+			)
+			opts.railOpen = true
+		}
 		sel, err = collectWizardSelectionsHuh(p, opts)
 	} else {
 		sel, err = collectWizardSelectionsAccessible(p, opts)
 	}
 	if err != nil {
 		if errors.Is(err, huh.ErrUserAborted) {
-			p.println(p.tr("已取消配置变更。", "Configuration canceled."))
+			if opts.railOpen {
+				newUIStyles(p.out).printRailEnd(p.out, false, p.tr("已取消配置变更。", "Configuration canceled."))
+			} else {
+				p.println(p.tr("已取消配置变更。", "Configuration canceled."))
+			}
 			return nil
 		}
 		return err
@@ -382,26 +438,47 @@ func runInteractiveModeWizard(p *prompter, opts wizardOptions) error {
 	return applyWizardSelections(p, opts, sel)
 }
 
+func modeChoiceLabel(p *prompter, modeChoice string) string {
+	switch modeChoice {
+	case "cluster-server":
+		return p.tr("集群主节点 (server + cluster)", "Cluster Server")
+	case "worker":
+		return p.tr("集群从节点 (worker)", "Cluster Worker")
+	default:
+		return p.tr("单机服务 (server)", "Single-host Server")
+	}
+}
+
+func maskSecretPreview(secret string) string {
+	s := strings.TrimSpace(secret)
+	if len(s) <= 8 {
+		return "••••••••"
+	}
+	return s[:6] + "••••" + s[len(s)-2:]
+}
+
 func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelections, error) {
 	plat := platform.Current()
 	existing := opts.existing
 	ui := newUIStyles(p.out)
 
 	modeChoice := currentModeChoice(existing)
-	if err := huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Title(p.tr("选择部署模式", "Select deployment mode")).
-				Options(
-					huh.NewOption(p.tr("单机服务 (server) · 单端口同时承载沙箱 API 与 /admin 管理台", "Single-host Server · Unified port for API & /admin console"), "server"),
-					huh.NewOption(p.tr("集群主节点 (server + cluster) · 内置 SQLite 主控，接收从节点加入", "Cluster Server · Built-in SQLite master + Worker registration"), "cluster-server"),
-					huh.NewOption(p.tr("集群从节点 (worker) · 连接主节点承载沙箱容器", "Cluster Worker · Compute host joining an existing Server"), "worker"),
-				).
-				Value(&modeChoice),
-		),
-	).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+	if err := runHuhField(
+		p.in,
+		p.out,
+		huh.NewSelect[string]().
+			Title(p.tr("选择部署模式", "Select deployment mode")).
+			Description(p.tr("使用 ↑/↓ 选择本机角色，按 Enter 确认", "Use ↑/↓ to select host role, Enter to confirm")).
+			Options(
+				huh.NewOption(p.tr("单机服务 (server)       单端口承载沙箱 API 与 /admin 管理台", "Single-host Server      Unified port for API & /admin console"), "server"),
+				huh.NewOption(p.tr("集群主节点 (cluster)    内置 SQLite 主控，接收从节点注册", "Cluster Server          Built-in SQLite master + Worker join"), "cluster-server"),
+				huh.NewOption(p.tr("集群从节点 (worker)     连接已有主节点，承载沙箱容器算力", "Cluster Worker          Compute host joining an existing Server"), "worker"),
+			).
+			Value(&modeChoice),
+	); err != nil {
 		return nil, err
 	}
+	ui.printRailStep(p.out, p.tr("部署模式", "Deployment mode"), modeChoiceLabel(p, modeChoice))
 
 	prefAddr := firstNonEmpty(opts.presetAddr, existing["RUNBOX_ADDR"], ":8099")
 	defAddr, bizPort, origPort, shifted := suggestFreeListenAddr(prefAddr, "", 0, true)
@@ -411,9 +488,9 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 		}
 	}
 	if shifted {
-		fmt.Fprintf(p.out, "  %s %s\n", ui.warn.Render("!"), p.tr(
-			fmt.Sprintf("端口 %d 已被本机其他进程占用，已自动推荐空闲地址 %s", origPort, defAddr),
-			fmt.Sprintf("Port %d is already in use; suggesting free address %s", origPort, defAddr),
+		ui.printRailNote(p.out, true, p.tr(
+			fmt.Sprintf("端口 %d 已被本机其他进程占用，已自动切换为空闲地址 %s", origPort, defAddr),
+			fmt.Sprintf("Port %d is already in use; switched default to free address %s", origPort, defAddr),
 		))
 	}
 
@@ -424,31 +501,48 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 	joinTokenInput := existing["RUNBOX_JOIN_TOKEN"]
 
 	if opts.askImageAndPorts {
-		var fields []huh.Field
-		fields = append(fields, huh.NewInput().
-			Title(p.tr("统一监听端口或地址（API 与 /admin 共用该端口，可直接填如 8099）", "Service listen port or address (serves both API & /admin, e.g. 8099)")).
-			Value(&addrInput).
-			Validate(func(v string) error {
-				norm, _, nErr := normalizeListenAddr(v, "")
-				if nErr != nil {
-					return errors.New(p.tr("请输入有效端口号 (1-65535) 或 主机:端口", "Enter a valid port (1-65535) or host:port"))
-				}
-				if opts.checkOccupancy && !isListenAddrFree(norm, true) {
-					return fmt.Errorf(p.tr("地址 %s 当前已被其他进程占用，请换一个端口", "%s is already in use by another process"), norm)
-				}
-				return nil
-			}),
-		)
-		if modeChoice == "server" {
-			fields = append(fields, huh.NewConfirm().
-				Title(p.tr("开启 /admin 网页管理后台?", "Enable /admin Web Console?")).
-				Affirmative(p.tr("开启", "Yes")).
-				Negative(p.tr("关闭", "No")).
-				Value(&adminEnabled),
-			)
-		}
-		if err := huh.NewForm(huh.NewGroup(fields...)).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+		if err := runHuhField(
+			p.in,
+			p.out,
+			huh.NewInput().
+				Prompt("› ").
+				Title(p.tr("服务监听端口或地址", "Service listen port or address")).
+				Description(p.tr("沙箱 API 与 /admin 共用该端口，可直接填端口号（如 8099 或 :8099）", "Serves both API and /admin console (e.g. 8099 or :8099)")).
+				Value(&addrInput).
+				Validate(func(v string) error {
+					norm, _, nErr := normalizeListenAddr(v, "")
+					if nErr != nil {
+						return errors.New(p.tr("请输入有效端口号 (1-65535) 或 主机:端口", "Enter a valid port (1-65535) or host:port"))
+					}
+					if opts.checkOccupancy && !isListenAddrFree(norm, true) {
+						return fmt.Errorf(p.tr("地址 %s 当前已被其他进程占用，请换一个端口", "%s is already in use by another process"), norm)
+					}
+					return nil
+				}),
+		); err != nil {
 			return nil, err
+		}
+		normAddr, _, _ := normalizeListenAddr(addrInput, "")
+		ui.printRailStep(p.out, p.tr("监听地址", "Listen address"), normAddr)
+
+		if modeChoice == "server" {
+			if err := runHuhField(
+				p.in,
+				p.out,
+				huh.NewConfirm().
+					Title(p.tr("开启 /admin 网页管理后台?", "Enable /admin Web Console?")).
+					Description(p.tr("支持在浏览器管理业务空间密钥、预热池与容器运行状态", "Manage space tokens, warm pools, and live containers in browser")).
+					Affirmative(p.tr("开启", "Enable")).
+					Negative(p.tr("关闭", "Disable")).
+					Value(&adminEnabled),
+			); err != nil {
+				return nil, err
+			}
+			adminSummary := p.tr("关闭", "Disabled")
+			if adminEnabled {
+				adminSummary = p.tr("开启 (/admin)", "Enabled (/admin)")
+			}
+			ui.printRailStep(p.out, p.tr("管理后台", "Web Console"), adminSummary)
 		}
 	}
 	addr, bizPort, _ := normalizeListenAddr(addrInput, "")
@@ -481,9 +575,13 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 			defAdv = fmt.Sprintf("https://%s:%d", localIP, bizPort)
 		}
 		advInput := defAdv
-		if err := huh.NewForm(huh.NewGroup(
+		if err := runHuhField(
+			p.in,
+			p.out,
 			huh.NewInput().
-				Title(p.tr("主节点对外访问地址（供 SDK 与从节点连接）", "Cluster Server reachable URL (for SDKs & Workers)")).
+				Prompt("› ").
+				Title(p.tr("主节点对外访问地址", "Cluster Server reachable URL")).
+				Description(p.tr("供业务 SDK 与集群从节点访问的完整地址（如 https://box1.example.com:8099）", "Reachable origin for SDKs and Workers (e.g. https://box1.example.com:8099)")).
 				Placeholder("https://box1.example.com:8099").
 				Value(&advInput).
 				Validate(func(v string) error {
@@ -493,12 +591,7 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 					}
 					return nil
 				}),
-			huh.NewConfirm().
-				Title(p.tr("主节点是否同时运行沙箱容器 (schedulable)?", "Also run sandbox containers on this host?")).
-				Affirmative(p.tr("是", "Yes")).
-				Negative(p.tr("否", "No")).
-				Value(&schedulable),
-		)).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+		); err != nil {
 			return nil, err
 		}
 		advertiseURL, _ = config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(advInput), "/"), true)
@@ -506,31 +599,78 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 		if strings.HasPrefix(advertiseURL, "http://") {
 			allowHTTP = true
 		}
+		ui.printRailStep(p.out, p.tr("主节点地址", "Advertise URL"), advertiseURL)
+
+		if err := runHuhField(
+			p.in,
+			p.out,
+			huh.NewConfirm().
+				Title(p.tr("主节点同时运行沙箱容器?", "Also run sandbox containers on this host?")).
+				Description(p.tr("开启后本机既做控制面也承载容器；关闭后仅做纯调度控制节点", "Disable if this Server should act as a dedicated control-plane node")).
+				Affirmative(p.tr("开启调度", "Yes")).
+				Negative(p.tr("仅做主控", "Control-only")).
+				Value(&schedulable),
+		); err != nil {
+			return nil, err
+		}
+		schedLabel := p.tr("仅做控制节点", "Control-plane only")
+		if schedulable {
+			schedLabel = p.tr("参与运行容器", "Schedulable")
+		}
+		ui.printRailStep(p.out, p.tr("本机调度", "Local scheduling"), schedLabel)
 
 	case "worker":
 		role = "worker"
 		adminEnabled = false
-		defAdv := existing["RUNBOX_ADVERTISE_URL"]
-		if defAdv != "" {
-			defAdv = replaceOriginPort(defAdv, bizPort)
-		} else if localIP != "" {
-			defAdv = fmt.Sprintf("https://%s:%d", localIP, bizPort)
+		for {
+			if err := runHuhField(
+				p.in,
+				p.out,
+				huh.NewInput().
+					Prompt("› ").
+					Title(p.tr("主节点地址", "Cluster Server URL")).
+					Description(p.tr("填入集群主节点的对外访问地址（如 https://box1.example.com:8099）", "Reachable URL of the Cluster Server (e.g. https://box1.example.com:8099)")).
+					Placeholder("https://box1.example.com:8099").
+					Value(&controllerInput).
+					Validate(func(v string) error {
+						_, e := config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(v), "/"), true)
+						if e != nil {
+							return errors.New(p.tr("请输入合法的 http(s)://主机[:端口]", "Expected http(s)://host[:port]"))
+						}
+						return nil
+					}),
+			); err != nil {
+				return nil, err
+			}
+			controllerURL, _ = config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(controllerInput), "/"), true)
+			if !opts.doProbe || probeHealth(controllerURL) == nil {
+				break
+			}
+			useAnyway := false
+			if err := runHuhField(
+				p.in,
+				p.out,
+				huh.NewConfirm().
+					Title(p.tr("未能连通 "+controllerURL+"/health，是否仍使用该地址?", "Could not reach "+controllerURL+"/health. Use this URL anyway?")).
+					Affirmative(p.tr("继续使用", "Use anyway")).
+					Negative(p.tr("重新输入", "Re-enter")).
+					Value(&useAnyway),
+			); err != nil {
+				return nil, err
+			}
+			if useAnyway {
+				break
+			}
 		}
-		advInput := defAdv
-		if err := huh.NewForm(huh.NewGroup(
+		ui.printRailStep(p.out, p.tr("主节点地址", "Cluster Server"), controllerURL)
+
+		if err := runHuhField(
+			p.in,
+			p.out,
 			huh.NewInput().
-				Title(p.tr("主节点地址", "Cluster Server URL")).
-				Placeholder("https://box1.example.com:8099").
-				Value(&controllerInput).
-				Validate(func(v string) error {
-					_, e := config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(v), "/"), true)
-					if e != nil {
-						return errors.New(p.tr("请输入合法的 http(s)://主机[:端口]", "Expected http(s)://host[:port]"))
-					}
-					return nil
-				}),
-			huh.NewInput().
-				Title(p.tr("集群 Join Token（形如 rbj_...）", "Cluster Join Token (rbj_...)")).
+				Prompt("› ").
+				Title(p.tr("集群 Join Token", "Cluster Join Token")).
+				Description(p.tr("在主节点执行 runbox join-command 获取（形如 rbj_...）", "Run 'runbox join-command' on the Cluster Server to get token (rbj_...)")).
 				Value(&joinTokenInput).
 				Validate(func(v string) error {
 					t := strings.TrimSpace(v)
@@ -539,29 +679,51 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 					}
 					return nil
 				}),
+		); err != nil {
+			return nil, err
+		}
+		joinTokenInput = strings.TrimSpace(joinTokenInput)
+		ui.printRailStep(p.out, "Join Token", maskSecretPreview(joinTokenInput))
+
+		defAdv := existing["RUNBOX_ADVERTISE_URL"]
+		if defAdv == "" || defAdv == controllerURL {
+			defAdv = ""
+			if localIP != "" {
+				cand := fmt.Sprintf("https://%s:%d", localIP, bizPort)
+				if cand != controllerURL {
+					defAdv = cand
+				}
+			}
+		} else {
+			defAdv = replaceOriginPort(defAdv, bizPort)
+		}
+		advInput := defAdv
+		if err := runHuhField(
+			p.in,
+			p.out,
 			huh.NewInput().
-				Title(p.tr("本机对外访问地址（供 SDK 直连）", "This Worker's reachable URL (for direct SDK traffic)")).
+				Prompt("› ").
+				Title(p.tr("本机对外访问地址", "This Worker's reachable URL")).
+				Description(p.tr("供业务 SDK 直连本机沙箱的地址，不能与主节点地址相同", "Direct URL for SDK sandbox traffic; must differ from Server URL")).
 				Value(&advInput).
 				Validate(func(v string) error {
 					normAdv, e := config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(v), "/"), true)
 					if e != nil {
 						return errors.New(p.tr("请输入合法的 http(s)://主机[:端口]", "Expected http(s)://host[:port]"))
 					}
-					normCtrl, _ := config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(controllerInput), "/"), true)
-					if normAdv == normCtrl {
+					if normAdv == controllerURL {
 						return errors.New(p.tr("从节点地址不能与主节点地址相同", "Worker URL must differ from Server URL"))
 					}
 					return nil
 				}),
-		)).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+		); err != nil {
 			return nil, err
 		}
-		controllerURL, _ = config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(controllerInput), "/"), true)
 		advertiseURL, _ = config.EndpointWithScheme(strings.TrimRight(strings.TrimSpace(advInput), "/"), true)
-		joinTokenInput = strings.TrimSpace(joinTokenInput)
 		if strings.HasPrefix(controllerURL, "http://") || strings.HasPrefix(advertiseURL, "http://") {
 			allowHTTP = true
 		}
+		ui.printRailStep(p.out, p.tr("本机对外地址", "Worker URL"), advertiseURL)
 	}
 
 	poolEnabled := true
@@ -584,25 +746,38 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 		sock := firstNonEmpty(os.Getenv("RUNBOX_DOCKER_SOCKET"), existing["RUNBOX_DOCKER_SOCKET"], plat.DefaultDockerEndpoint())
 		sysMirrors := inspectSystemDockerMirrors(sock)
 		if len(sysMirrors) > 0 {
-			fmt.Fprintf(p.out, "  %s %s\n", ui.ok.Render("✓"), p.tr(
-				"已检测到本机 Docker 自带镜像加速源 ("+strings.Join(sysMirrors, ", ")+")，将直接复用",
-				"Detected system Docker registry mirrors ("+strings.Join(sysMirrors, ", ")+"); reusing directly",
+			ui.printRailNote(p.out, false, p.tr(
+				"已检测到本机 Docker 镜像加速源 ("+strings.Join(sysMirrors, ", ")+")，将直接复用",
+				"Detected local Docker registry mirrors ("+strings.Join(sysMirrors, ", ")+"); reusing directly",
 			))
 			mergeDaemonMirrors = false
 		}
 
-		var imgFields []huh.Field
-		imgFields = append(imgFields,
+		if err := runHuhField(
+			p.in,
+			p.out,
 			huh.NewSelect[string]().
 				Title(p.tr("选择默认沙箱容器镜像", "Select default sandbox container image")).
+				Description(p.tr("使用 ↑/↓ 选择预装运行环境，按 Enter 确认", "Use ↑/↓ to choose pre-installed runtime tier, Enter to confirm")).
 				Options(
-					huh.NewOption(p.tr("full    · 全功能（Python / Node / 编译工具 / 中文 XeLaTeX / LibreOffice / 科学计算）", "full    · Python, Node, compilers, Chinese XeLaTeX, LibreOffice, scientific stack"), "full"),
-					huh.NewOption(p.tr("toolbox · 开发构建（Python / Node / C/C++ 编译 / pytest / TypeScript / 代码检查）", "toolbox · Python, Node, C/C++ build tools, pytest, TypeScript, linters"), "toolbox"),
-					huh.NewOption(p.tr("minimal · 轻量基础（Python / Node.js / Git / ripgrep / PDF 文本提取）", "minimal · Python, Node.js, Git, ripgrep, PDF text extraction"), "minimal"),
+					huh.NewOption(p.tr("full      全功能 · Python / Node / 编译工具 / 中文 XeLaTeX / LibreOffice / 科学计算", "full      Full stack · Python, Node, compilers, XeLaTeX, LibreOffice, SciPy"), "full"),
+					huh.NewOption(p.tr("toolbox   开发构建 · Python / Node / C/C++ 编译 / pytest / TypeScript / 代码检查", "toolbox   Dev & build · Python, Node, C/C++ toolchain, pytest, TypeScript"), "toolbox"),
+					huh.NewOption(p.tr("minimal   轻量基础 · Python / Node.js / Git / ripgrep / PDF 文本提取", "minimal   Lightweight · Python, Node.js, Git, ripgrep, PDF text extraction"), "minimal"),
 				).
 				Value(&tierChoice),
+		); err != nil {
+			return nil, err
+		}
+		imageSpec = resolveImageName(tierChoice, version)
+		ui.printRailStep(p.out, p.tr("默认沙箱镜像", "Default image"), tierChoice+" ("+imageSpec+")")
+
+		if err := runHuhField(
+			p.in,
+			p.out,
 			huh.NewInput().
-				Title(p.tr("一次性无状态容器预热池数量（0-64，0 表示不预热）", "Warm standby pool size (0-64, 0 disables pre-warming)")).
+				Prompt("› ").
+				Title(p.tr("容器预热池数量", "Warm standby pool size")).
+				Description(p.tr("常驻待命的空沙箱数（范围 0–64，填 0 表示按需启动不预热）", "Pre-warmed idle containers ready for instant claim (0–64, 0 disables)")).
 				Value(&warmPool).
 				Validate(func(v string) error {
 					n, e := strconv.Atoi(strings.TrimSpace(v))
@@ -611,21 +786,32 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 					}
 					return nil
 				}),
-		)
-		if len(sysMirrors) == 0 && p.lang == "zh" && !opts.chinaMirror {
-			mergeDaemonMirrors = true
-			imgFields = append(imgFields, huh.NewConfirm().
-				Title("本机 Docker 尚未配置加速源，是否写入国内镜像加速源到 daemon.json?").
-				Affirmative("配置加速").
-				Negative("暂不修改").
-				Value(&mergeDaemonMirrors),
-			)
-		}
-		if err := huh.NewForm(huh.NewGroup(imgFields...)).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+		); err != nil {
 			return nil, err
 		}
-		imageSpec = resolveImageName(tierChoice, version)
 		warmPool = strings.TrimSpace(warmPool)
+		ui.printRailStep(p.out, p.tr("预热池容量", "Warm pool size"), warmPool)
+
+		if len(sysMirrors) == 0 && p.lang == "zh" && !opts.chinaMirror {
+			mergeDaemonMirrors = true
+			if err := runHuhField(
+				p.in,
+				p.out,
+				huh.NewConfirm().
+					Title("写入国内 Docker 镜像加速源到 daemon.json?").
+					Description("本机尚未配置镜像加速源，写入后可加快沙箱镜像拉取").
+					Affirmative("配置加速").
+					Negative("暂不修改").
+					Value(&mergeDaemonMirrors),
+			); err != nil {
+				return nil, err
+			}
+			mirrorSummary := "暂不修改"
+			if mergeDaemonMirrors {
+				mirrorSummary = "写入 daemon.json"
+			}
+			ui.printRailStep(p.out, "镜像加速源", mirrorSummary)
+		}
 	}
 
 	sel := &wizardSelections{
@@ -646,21 +832,24 @@ func collectWizardSelectionsHuh(p *prompter, opts wizardOptions) (*wizardSelecti
 		mergeDaemon:   mergeDaemonMirrors,
 	}
 
-	printReviewCard(p, sel)
+	ui.printRailSection(p.out, p.tr("配置总览", "Configuration Summary"), buildReviewRows(p, sel))
 	confirmed := true
-	if err := huh.NewForm(huh.NewGroup(
+	if err := runHuhField(
+		p.in,
+		p.out,
 		huh.NewConfirm().
 			Title(p.tr("确认写入配置并应用?", "Save configuration and apply?")).
 			Affirmative(p.tr("确认应用", "Save & Apply")).
 			Negative(p.tr("取消", "Cancel")).
 			Value(&confirmed),
-	)).WithTheme(runboxHuhTheme()).WithInput(p.in).WithOutput(p.out).Run(); err != nil {
+	); err != nil {
 		return nil, err
 	}
 	if !confirmed {
-		p.println(p.tr("已取消配置变更。", "Configuration canceled."))
+		ui.printRailEnd(p.out, false, p.tr("已取消配置变更。", "Configuration canceled."))
 		return nil, nil
 	}
+	ui.printRailStep(p.out, p.tr("确认变更", "Confirmation"), p.tr("写入配置并应用", "Save & Apply"))
 	return sel, nil
 }
 
@@ -893,8 +1082,7 @@ func collectWizardSelectionsAccessible(p *prompter, opts wizardOptions) (*wizard
 	return sel, nil
 }
 
-func printReviewCard(p *prompter, sel *wizardSelections) {
-	ui := newUIStyles(p.out)
+func buildReviewRows(p *prompter, sel *wizardSelections) [][2]string {
 	rows := [][2]string{
 		{p.tr("节点角色", "Role"), sel.role},
 		{p.tr("监听地址", "Listen address"), sel.addr},
@@ -916,8 +1104,13 @@ func printReviewCard(p *prompter, sel *wizardSelections) {
 		imgDisplay := firstNonEmpty(sel.imageSpec, resolveImageName("full", version))
 		rows = append(rows, [2]string{p.tr("沙箱池镜像", "Pool image"), fmt.Sprintf("%s (warm=%s)", imgDisplay, sel.warmPool)})
 	}
+	return rows
+}
+
+func printReviewCard(p *prompter, sel *wizardSelections) {
+	ui := newUIStyles(p.out)
 	fmt.Fprintln(p.out)
-	fmt.Fprintln(p.out, ui.renderCard(p.tr("配置总览", "Configuration Summary"), rows))
+	fmt.Fprintln(p.out, ui.renderCard(p.tr("配置总览", "Configuration Summary"), buildReviewRows(p, sel)))
 }
 
 func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelections) error {
@@ -925,6 +1118,21 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 	ui := newUIStyles(p.out)
 	existing := opts.existing
 	useChinaFallback := opts.chinaMirror || sel.mergeDaemon || p.lang == "zh"
+
+	noteOK := func(msg string) {
+		if opts.railOpen {
+			ui.printRailNote(p.out, false, msg)
+		} else {
+			fmt.Fprintf(p.out, "%s %s\n", ui.ok.Render("✓"), msg)
+		}
+	}
+	noteWarn := func(msg string) {
+		if opts.railOpen {
+			ui.printRailNote(p.out, true, msg)
+		} else {
+			fmt.Fprintf(p.out, "%s %s\n", ui.warn.Render("!"), msg)
+		}
+	}
 
 	updates := map[string]string{
 		"RUNBOX_LANG":           p.lang,
@@ -973,14 +1181,14 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 	if err := updateEnvFile(opts.envFile, updates); err != nil {
 		return err
 	}
-	fmt.Fprintf(p.out, "%s %s\n", ui.ok.Render("✓"), p.tr("配置已保存至 "+opts.envFile, "Configuration saved to "+opts.envFile))
+	noteOK(p.tr("配置已保存至 "+opts.envFile, "Configuration saved to "+opts.envFile))
 
 	if opts.doRestart {
 		sock := firstNonEmpty(os.Getenv("RUNBOX_DOCKER_SOCKET"), existing["RUNBOX_DOCKER_SOCKET"], plat.DefaultDockerEndpoint())
 		if sel.mergeDaemon {
 			if len(inspectSystemDockerMirrors(sock)) == 0 {
 				if changed, mErr := mergeDockerDaemonMirrors(plat.DefaultDockerDaemonJSON(), defaultChinaDockerDaemonMirrors); mErr == nil && changed {
-					fmt.Fprintf(p.out, "%s %s\n", ui.ok.Render("✓"), p.tr("已将国内镜像加速源合并至 "+plat.DefaultDockerDaemonJSON(), "Merged registry mirrors into "+plat.DefaultDockerDaemonJSON()))
+					noteOK(p.tr("已将国内镜像加速源合并至 "+plat.DefaultDockerDaemonJSON(), "Merged registry mirrors into "+plat.DefaultDockerDaemonJSON()))
 					plat.ReloadDocker(p.out)
 				}
 			}
@@ -996,22 +1204,41 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 			}
 			cancelCheck()
 			if pingOK && !cached {
-				fmt.Fprintf(p.out, "%s %s\n", ui.title.Render("→"), p.tr("正在通过本机 Docker 服务拉取沙箱镜像 "+targetImg+" ...", "Pulling sandbox image "+targetImg+" via local Docker service..."))
+				if opts.railOpen {
+					fmt.Fprintf(p.out, "  %s  %s\n", ui.rail.Render("│"), p.tr("正在拉取沙箱镜像 "+targetImg+" ...", "Pulling sandbox image "+targetImg+" ..."))
+				} else {
+					fmt.Fprintf(p.out, "%s %s\n", ui.title.Render("→"), p.tr("正在通过本机 Docker 服务拉取沙箱镜像 "+targetImg+" ...", "Pulling sandbox image "+targetImg+" via local Docker service..."))
+				}
 				pullCtx, cancelPull := context.WithTimeout(context.Background(), 20*time.Minute)
 				mirrors := effectivePullMirrors(updates["RUNBOX_IMAGE_MIRRORS"], useChinaFallback)
 				if _, pullErr := pullImageInteractive(pullCtx, dkr, targetImg, mirrors, p.out); pullErr != nil {
-					fmt.Fprintf(p.out, "%s %s\n", ui.warn.Render("!"), p.tr(
+					noteWarn(p.tr(
 						"预拉取镜像未完成，后台服务启动后将继续自动重试: "+pullErr.Error(),
 						"Foreground image pull incomplete; daemon will retry in background: "+pullErr.Error(),
 					))
 				} else {
-					fmt.Fprintf(p.out, "%s %s\n", ui.ok.Render("✓"), p.tr("沙箱镜像已就绪: "+targetImg, "Sandbox image ready: "+targetImg))
+					noteOK(p.tr("沙箱镜像已就绪: "+targetImg, "Sandbox image ready: "+targetImg))
 				}
 				cancelPull()
 			}
 		}
-		if err := serviceControl("restart", opts.envFile, p.out, true); err != nil {
-			fmt.Fprintf(p.out, "%s %s\n", ui.warn.Render("!"), p.tr("服务启动提示: "+err.Error(), "Service start note: "+err.Error()))
+		var svcBuf strings.Builder
+		svcOut := p.out
+		if opts.railOpen {
+			svcOut = &svcBuf
+		}
+		if err := serviceControl("restart", opts.envFile, svcOut, true); err != nil {
+			noteWarn(p.tr("服务启动提示: "+err.Error(), "Service start note: "+err.Error()))
+		} else if opts.railOpen {
+			msg := strings.TrimSpace(svcBuf.String())
+			if msg == "" {
+				msg = p.tr("后台服务已重启就绪", "Background service restarted")
+			}
+			for _, line := range strings.Split(msg, "\n") {
+				if trimmed := strings.TrimSpace(line); trimmed != "" {
+					noteOK(trimmed)
+				}
+			}
 		}
 	}
 
@@ -1038,8 +1265,14 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 		nextRows = append(nextRows, [2]string{p.tr("获取入群命令", "Worker join cmd"), ui.code.Render(prefix + "runbox join-command")})
 	}
 	nextRows = append(nextRows, [2]string{p.tr("一键版本升级", "Self-upgrade"), ui.code.Render(prefix + "runbox upgrade")})
-	fmt.Fprintln(p.out)
-	fmt.Fprintln(p.out, ui.renderCard(p.tr("常用命令", "Next Commands"), nextRows))
+
+	if opts.railOpen {
+		ui.printRailSection(p.out, p.tr("常用命令", "Next Commands"), nextRows)
+		ui.printRailEnd(p.out, true, p.tr("Runbox 配置已完成", "Runbox configuration complete"))
+	} else {
+		fmt.Fprintln(p.out)
+		fmt.Fprintln(p.out, ui.renderCard(p.tr("常用命令", "Next Commands"), nextRows))
+	}
 	return nil
 }
 
