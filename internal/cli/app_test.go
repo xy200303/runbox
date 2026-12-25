@@ -16,6 +16,7 @@ import (
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/xy200303/runbox/internal/shared/docker"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -436,4 +437,23 @@ func TestHuhV2SingleRailThemeAndTimelineAlignment(t *testing.T) {
 		}
 	}
 	t.Logf("Rendered single-rail charm.land/huh/v2 preview:\n%s", timeline.String())
+}
+
+func TestDockerNativeMultiLayerPullPrinter(t *testing.T) {
+	var ttyBuf bytes.Buffer
+	onEvent, finish := newDockerNativePullPrinter(&ttyBuf, true)
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", ID: "v0.6.0", Status: "Pulling from xy200303/runbox"})
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", ID: "a2abf6c4d29d", Status: "Downloading", Progress: "[=====>     ]  10MB/20MB"})
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", ID: "4f4fb700ef54", Status: "Waiting"})
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", ID: "a2abf6c4d29d", Status: "Download complete"})
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", ID: "4f4fb700ef54", Status: "Pull complete"})
+	onEvent(docker.PullEvent{Source: "xy200303/runbox:v0.6.0", Status: "Status: Downloaded newer image for xy200303/runbox:v0.6.0"})
+	finish()
+
+	raw := ttyBuf.String()
+	if !strings.Contains(raw, "v0.6.0: Pulling from xy200303/runbox") ||
+		!strings.Contains(raw, "a2abf6c4d29d: Downloading [=====>     ]  10MB/20MB") ||
+		!strings.Contains(raw, "\x1b[2A\r\x1b[2Ka2abf6c4d29d: Download complete") {
+		t.Fatalf("expected multi-line in-place Docker layer progress output, got:\n%q", raw)
+	}
 }

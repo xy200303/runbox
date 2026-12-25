@@ -284,7 +284,7 @@ func runHuhField(in io.Reader, out io.Writer, field huh.Field) error {
 
 func newGradientBar() progress.Model {
 	return progress.New(
-		progress.WithColors(lipgloss.Color("#1C50F6"), lipgloss.Color("#10B981")),
+		progress.WithColors(lipgloss.Color("#0284C7"), lipgloss.Color("#10B981")),
 		progress.WithScaled(true),
 		progress.WithWidth(26),
 		progress.WithoutPercentage(),
@@ -366,94 +366,85 @@ func newByteProgressPrinter(w io.Writer, label string, forceTTY bool) (func(down
 	return update, finish
 }
 
-// newStyledPullProgressPrinter renders a smooth Charm gradient progress bar for
-// Docker image layer streams (`runbox pull`, `runbox setup`, `runbox upgrade`).
-func newStyledPullProgressPrinter(w io.Writer, forceTTY bool) (func(docker.PullProgress), func()) {
+// newDockerNativePullPrinter renders Docker Engine's native multi-line per-layer
+// pull output (`<id>: Downloading [=====>  ] 18.4MB/35.2MB`) when streaming over
+// the Docker socket API (fallback when the `docker` CLI binary is unavailable).
+func newDockerNativePullPrinter(w io.Writer, forceTTY bool) (func(docker.PullEvent), func()) {
 	tty := forceTTY || isTerminalWriter(w)
 	ui := newUIStyles(w)
-	bar := newGradientBar()
 
 	var mu sync.Mutex
-	var lastRender time.Time
-	lastBucket := -1
-	lastSource := ""
-	renderedLine := false
+	var lastSource string
+	layerRow := map[string]int{} // layer ID -> line index from top of current source block
+	totalRows := 0
+	lastStatus := map[string]string{}
 
-	onProgress := func(p docker.PullProgress) {
+	formatLine := func(ev docker.PullEvent) string {
+		line := strings.TrimSpace(ev.Status)
+		if ev.Progress != "" {
+			line = strings.TrimSpace(line + " " + ev.Progress)
+		}
+		if ev.ID != "" {
+			line = ev.ID + ": " + line
+		}
+		return line
+	}
+
+	onEvent := func(ev docker.PullEvent) {
 		mu.Lock()
 		defer mu.Unlock()
 
-		if p.Source != "" && p.Source != lastSource {
-			if tty && renderedLine {
-				fmt.Fprintln(w)
-				renderedLine = false
-			}
+		if ev.Source != "" && ev.Source != lastSource {
 			if lastSource != "" {
-				fmt.Fprintf(w, "  %s %s\n", ui.warn.Render("↻"), ui.muted.Render("Fallback mirror: "+p.Source))
+				fmt.Fprintf(w, "%s %s\n", ui.warn.Render("↻"), ui.muted.Render("Fallback mirror: "+ev.Source))
 			}
-			lastSource = p.Source
-			lastBucket = -1
+			lastSource = ev.Source
+			clear(layerRow)
+			clear(lastStatus)
+			totalRows = 0
 		}
 
-		ratio := 0.0
-		pct := 0
-		if p.Total > 0 {
-			ratio = float64(p.Downloaded) / float64(p.Total)
-			if ratio > 1 {
-				ratio = 1
-			}
-			pct = int(ratio * 100)
-		} else if p.TotalLayers > 0 {
-			ratio = float64(p.DoneLayers) / float64(p.TotalLayers)
-			pct = int(ratio * 100)
-		}
-
-		now := time.Now()
-		if tty {
-			if now.Sub(lastRender) < 85*time.Millisecond && pct < 100 && p.DoneLayers < p.TotalLayers {
-				return
-			}
-			lastRender = now
-			if p.Total > 0 {
-				fmt.Fprintf(w, "\r  %s %3d%%  %6.1f / %6.1f MB  %s   ",
-					bar.ViewAs(ratio),
-					pct,
-					float64(p.Downloaded)/(1024*1024),
-					float64(p.Total)/(1024*1024),
-					ui.muted.Render(fmt.Sprintf("layers %d/%d", p.DoneLayers, p.TotalLayers)),
-				)
-			} else if p.TotalLayers > 0 {
-				fmt.Fprintf(w, "\r  %s %3d%%  %s   ",
-					bar.ViewAs(ratio),
-					pct,
-					ui.muted.Render(fmt.Sprintf("layers %d/%d (%s)", p.DoneLayers, p.TotalLayers, p.Status)),
-				)
-			} else if p.Status != "" {
-				fmt.Fprintf(w, "\r  %s   ", ui.muted.Render(p.Status+"..."))
-			}
-			renderedLine = true
+		line := formatLine(ev)
+		if line == "" {
 			return
 		}
 
-		bucket := pct / 20
-		if bucket != lastBucket && (p.Total > 0 || p.TotalLayers > 0) {
-			lastBucket = bucket
-			if p.Total > 0 {
-				fmt.Fprintf(w, "  Progress: %d%% (%.1f / %.1f MB, layers %d/%d)\n",
-					pct, float64(p.Downloaded)/(1024*1024), float64(p.Total)/(1024*1024), p.DoneLayers, p.TotalLayers)
-			} else {
-				fmt.Fprintf(w, "  Progress: layers %d/%d\n", p.DoneLayers, p.TotalLayers)
+		isLayer := ev.ID != "" && !strings.Contains(ev.Status, "Pulling from ")
+		if !tty {
+			if isLayer {
+				// Avoid flooding non-TTY logs with every byte tick; emit status transitions only.
+				if ev.Status == lastStatus[ev.ID] {
+					return
+				}
+				lastStatus[ev.ID] = ev.Status
+				fmt.Fprintf(w, "%s: %s\n", ev.ID, ev.Status)
+				return
 			}
+			fmt.Fprintln(w, line)
+			return
 		}
+
+		if !isLayer {
+			fmt.Fprintln(w, line)
+			// Any previously tracked layer rows are now above this printed summary line,
+			// so reset in-place row tracking for subsequent summary lines (Digest/Status).
+			clear(layerRow)
+			totalRows = 0
+			return
+		}
+
+		if row, ok := layerRow[ev.ID]; ok {
+			up := totalRows - row
+			if up > 0 {
+				fmt.Fprintf(w, "\x1b[%dA\r\x1b[2K%s\x1b[%dB\r", up, line, up)
+			}
+			return
+		}
+		layerRow[ev.ID] = totalRows
+		totalRows++
+		fmt.Fprintln(w, line)
 	}
 
-	finish := func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if tty && renderedLine {
-			fmt.Fprintln(w)
-			renderedLine = false
-		}
-	}
-	return onProgress, finish
+	finish := func() {}
+	return onEvent, finish
 }

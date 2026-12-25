@@ -3,10 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -131,19 +133,97 @@ func isTerminalWriter(w io.Writer) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-// pullImageInteractive invokes the host's own Docker service first (automatically
-// utilizing any registry-mirrors already configured in Docker), renders a smooth
-// Charm gradient progress bar, and falls back to mirror prefixes only if stalled/failed.
+// pullImageInteractive runs the host's native `docker pull` CLI directly when
+// available—displaying Docker's genuine multi-layer progress bars in the
+// user's terminal and reusing system registry-mirrors/credentials—while
+// automatically falling back to mirror prefixes (and re-tagging) or the Docker
+// Engine socket stream if needed.
 func pullImageInteractive(ctx context.Context, dkr *docker.DockerClient, image string, mirrors []string, stdout io.Writer) (string, error) {
+	if dkr.IsLocalEngine() {
+		if dockerBin, err := exec.LookPath("docker"); err == nil && dockerBin != "" {
+			if used, cliErr := pullViaNativeDockerCLI(ctx, dockerBin, dkr, image, mirrors, stdout); cliErr == nil {
+				return used, nil
+			}
+		}
+	}
+
 	forceTTY := os.Getenv("RUNBOX_INSTALL_TTY") != ""
-	onProg, finish := newStyledPullProgressPrinter(stdout, forceTTY)
+	onEvent, finish := newDockerNativePullPrinter(stdout, forceTTY)
 	used, err := dkr.PullImageWithOptions(ctx, image, docker.PullOptions{
 		Mirrors:      mirrors,
 		StallTimeout: 35 * time.Second,
-		OnProgress:   onProg,
+		OnEvent:      onEvent,
 	})
 	finish()
 	return used, err
+}
+
+func pullViaNativeDockerCLI(ctx context.Context, dockerBin string, dkr *docker.DockerClient, image string, mirrors []string, stdout io.Writer) (string, error) {
+	outStream := stdout
+	if ttyPath := strings.TrimSpace(os.Getenv("RUNBOX_INSTALL_TTY")); ttyPath != "" && ttyPath != "-" && !isTerminalWriter(stdout) {
+		if ttyFile, err := os.OpenFile(ttyPath, os.O_WRONLY, 0); err == nil {
+			defer ttyFile.Close()
+			outStream = ttyFile
+		}
+	}
+
+	tryCandidates := func(target string) (string, error) {
+		var candidates []string
+		seen := map[string]bool{}
+		add := func(ref string) {
+			if ref != "" && !seen[ref] {
+				seen[ref] = true
+				candidates = append(candidates, ref)
+			}
+		}
+		add(target)
+		for _, m := range mirrors {
+			add(docker.RewriteMirrorImage(target, m))
+		}
+
+		ui := newUIStyles(outStream)
+		var errs []string
+		for idx, cand := range candidates {
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			if idx > 0 {
+				fmt.Fprintf(outStream, "%s %s\n", ui.warn.Render("↻"), ui.muted.Render("Fallback mirror: "+cand))
+			}
+			cmd := exec.CommandContext(ctx, dockerBin, "pull", cand)
+			cmd.Stdout = outStream
+			cmd.Stderr = outStream
+			if isTerminalReader(os.Stdin) {
+				cmd.Stdin = os.Stdin
+			}
+			if err := cmd.Run(); err != nil {
+				errs = append(errs, fmt.Sprintf("docker pull %s: %v", cand, err))
+				continue
+			}
+			if cand != target {
+				if tagErr := dkr.TagImage(ctx, cand, target); tagErr != nil {
+					errs = append(errs, tagErr.Error())
+					continue
+				}
+				_ = dkr.UntagImage(ctx, cand)
+			}
+			return cand, nil
+		}
+		return "", errors.New(strings.Join(errs, "; "))
+	}
+
+	used, err := tryCandidates(image)
+	if err == nil {
+		return used, nil
+	}
+	if fallback := docker.RollingFallbackImage(image); fallback != "" {
+		if fbUsed, fbErr := tryCandidates(fallback); fbErr == nil {
+			if tagErr := dkr.TagImage(ctx, fallback, image); tagErr == nil {
+				return fbUsed, nil
+			}
+		}
+	}
+	return "", err
 }
 
 func inspectSystemDockerMirrors(dockerEndpoint string) []string {

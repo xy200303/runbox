@@ -169,6 +169,15 @@ type PullProgress struct {
 	TotalLayers int
 }
 
+// PullEvent mirrors a single raw JSON status line from Docker Engine's
+// /images/create stream, including Docker's pre-formatted per-layer bar.
+type PullEvent struct {
+	Source   string
+	ID       string
+	Status   string
+	Progress string
+}
+
 // PullOptions configures fallback mirrors, stall detection and progress callbacks.
 // Note: the official image name is ALWAYS tried first via the host Docker service
 // so any registry-mirrors already configured in Docker are used natively.
@@ -176,6 +185,19 @@ type PullOptions struct {
 	Mirrors      []string
 	StallTimeout time.Duration
 	OnProgress   func(PullProgress)
+	OnEvent      func(PullEvent)
+}
+
+// IsLocalEngine reports whether this client talks to the host's local Docker
+// socket or Windows named pipe (rather than a remote/mock HTTP URL).
+func (d *DockerClient) IsLocalEngine() bool {
+	return d != nil && d.baseURL == "http://docker"
+}
+
+// RollingFallbackImage returns the matching rolling tag (e.g. xy200303/runbox:latest)
+// for a pinned official version tag, or "" if none applies.
+func RollingFallbackImage(image string) string {
+	return rollingFallbackImage(image)
 }
 
 func (d *DockerClient) Ping(ctx context.Context) error {
@@ -390,7 +412,7 @@ func (d *DockerClient) PullImageWithOptions(ctx context.Context, image string, o
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		err := d.pullSingleImage(ctx, cand, opts.StallTimeout, opts.OnProgress)
+		err := d.pullSingleImage(ctx, cand, opts.StallTimeout, opts.OnProgress, opts.OnEvent)
 		if err == nil {
 			if cand != image {
 				if tagErr := d.TagImage(ctx, cand, image); tagErr != nil {
@@ -416,7 +438,7 @@ func (d *DockerClient) PullImageWithOptions(ctx context.Context, image string, o
 	return "", errors.New(joinedErr)
 }
 
-func (d *DockerClient) pullSingleImage(ctx context.Context, source string, stallTimeout time.Duration, onProgress func(PullProgress)) error {
+func (d *DockerClient) pullSingleImage(ctx context.Context, source string, stallTimeout time.Duration, onProgress func(PullProgress), onEvent func(PullEvent)) error {
 	attemptCtx, cancelAttempt := context.WithCancel(ctx)
 	defer cancelAttempt()
 
@@ -478,6 +500,7 @@ func (d *DockerClient) pullSingleImage(ctx context.Context, source string, stall
 		var evt struct {
 			ID             string `json:"id"`
 			Status         string `json:"status"`
+			Progress       string `json:"progress"`
 			Error          string `json:"error"`
 			ProgressDetail struct {
 				Current int64 `json:"current"`
@@ -489,6 +512,14 @@ func (d *DockerClient) pullSingleImage(ctx context.Context, source string, stall
 		}
 		if evt.Error != "" {
 			return fmt.Errorf("docker pull %s: %s", source, evt.Error)
+		}
+		if onEvent != nil && (evt.Status != "" || evt.ID != "") {
+			onEvent(PullEvent{
+				Source:   source,
+				ID:       evt.ID,
+				Status:   evt.Status,
+				Progress: evt.Progress,
+			})
 		}
 		if evt.ID != "" && !strings.Contains(evt.Status, "Pulling from ") {
 			layersSeen[evt.ID] = true
