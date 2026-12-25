@@ -166,8 +166,20 @@ jobs:
           )
           try:
               with urllib.request.urlopen(req, timeout=20) as resp:
-                  print("Synced Gitee release:", resp.status)
+                  rel = json.loads(resp.read().decode("utf-8"))
+                  print("Synced Gitee release:", resp.status, "id=", rel.get("id"))
+                  if rel.get("id"):
+                      pathlib.Path(os.environ["RUNNER_TEMP"], "gitee_release_id").write_text(str(rel["id"]), encoding="utf-8")
           except Exception as exc:
               print("Gitee release API note:", exc)
           PY
+            GITEE_RELEASE_ID="$(cat "${RUNNER_TEMP}/gitee_release_id" 2>/dev/null || true)"
+            if [ -n "$GITEE_RELEASE_ID" ]; then
+              for asset in dist/packages/* website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip; do
+                [ -f "$asset" ] || continue
+                curl -fsSL -X POST "https://gitee.com/api/v5/repos/${GITEE_REPO}/releases/${GITEE_RELEASE_ID}/attach_files" \
+                  -F "access_token=${GITEE_TOKEN}" \
+                  -F "file=@${asset}" >/dev/null || echo "Note: failed uploading ${asset} to Gitee release"
+              done
+            fi
           fi
