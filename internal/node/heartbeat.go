@@ -152,10 +152,13 @@ func (c *Controller) Nodes(ctx context.Context) ([]sandbox.NodeStatus, error) {
 			row.Queued = h.Gateway.Queued
 			row.Volume = &h.Volume
 			row.Container = h.Container
+			row.Pool = h.Pool
 			row.Applied = (*sandbox.AdmissionLimits)(&h.Gateway.Limits)
 		} else if n.Status == Ready {
 			row.Status = "offline"
 		}
+		row.Local = c.localNodeID != "" && n.ID == c.localNodeID
+		row.Schedulable = row.Status == Ready
 		// A restarted worker applies leases in batches. Acknowledgements from
 		// a previous process do not confirm the new process's policy.
 		for _, group := range counts[n.ID] {

@@ -3,9 +3,11 @@ package server
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"os/exec"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -49,8 +51,11 @@ func (s *Server) readiness(ctx context.Context) error {
 	} else {
 		s.readyErr = s.state.Ping(ctx)
 	}
-	if s.readyErr == nil {
+	if s.readyErr == nil && s.cache != nil {
 		s.readyErr = s.cache.Ping(ctx)
+	}
+	if s.readyErr == nil && s.pool != nil {
+		s.readyErr = s.pool.Ready()
 	}
 	s.readyAt = time.Now()
 	return s.readyErr
@@ -58,8 +63,8 @@ func (s *Server) readiness(ctx context.Context) error {
 
 func (s *Server) handleMetrics(c *gin.Context) {
 	s.metrics.write(c.Writer, s.cfg.Version, time.Since(s.started))
-	if s.runner != nil {
-		snap := s.runner.Settings().Admission().Snapshot()
+	if s.runner != nil && s.runner.Admission() != nil {
+		snap := s.runner.Admission().Snapshot()
 		fmt.Fprintf(c.Writer, "# TYPE runbox_gateway_admitted_total counter\nrunbox_gateway_admitted_total %d\n", snap.Admitted)
 		fmt.Fprintf(c.Writer, "# TYPE runbox_gateway_rejected_total counter\nrunbox_gateway_rejected_total %d\n", snap.Rejected)
 		fmt.Fprintf(c.Writer, "# TYPE runbox_gateway_wait_seconds summary\nrunbox_gateway_wait_seconds_count %d\nrunbox_gateway_wait_seconds_sum %.6f\n", snap.Waited, float64(snap.WaitUS)/1e6)
@@ -83,7 +88,13 @@ func (s *Server) handleCapabilities(c *gin.Context) {
 	})
 }
 
+var cachedFeatures = sync.OnceValue(scanFeatures)
+
 func detectFeatures() map[string]bool {
+	return maps.Clone(cachedFeatures())
+}
+
+func scanFeatures() map[string]bool {
 	candidates := map[string][]string{
 		"python":      {"python3", "python"},
 		"node":        {"node"},

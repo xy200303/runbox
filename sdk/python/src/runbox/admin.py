@@ -53,6 +53,17 @@ class NetworkMode:
     PUBLIC = 3
 
 
+class IsolationMode:
+    SHARED = 0
+    DEDICATED = 1
+    EPHEMERAL = 2
+
+
+class ContainerRuntime:
+    RUNC = 0
+    RUNSC = 1
+
+
 class AdminClient:
     def __init__(self, base_url: str, token: str, timeout: float = 30.0) -> None:
         if not token.strip():
@@ -105,6 +116,22 @@ class AdminClient:
 
     def remove_node(self, node_id: str) -> None:
         self._http._json("DELETE", _node_path(node_id))
+
+    def migrate_workspaces(
+        self,
+        source_node_id: str,
+        *,
+        target_node_id: str,
+        namespace: str = "",
+        identity_hash: str = "",
+    ) -> Dict[str, Any]:
+        _node_path(target_node_id)
+        payload: Dict[str, Any] = {"target_node_id": target_node_id}
+        if namespace:
+            payload["namespace"] = namespace
+        if identity_hash:
+            payload["identity_hash"] = identity_hash
+        return self._http._json("POST", _node_path(source_node_id) + "/migrate", payload)
 
     def list_tokens(self) -> List[Dict[str, Any]]:
         return self._http._json("GET", "/admin/v1/tokens")["tokens"]

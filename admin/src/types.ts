@@ -1,6 +1,6 @@
 export interface Session {
   token_id: string
-  role: 'standalone' | 'controller'
+  role: 'standalone' | 'primary' | 'controller'
   version: string
   permissions: string[]
   namespaces?: string[] | null
@@ -54,6 +54,27 @@ export interface GatewayStats {
   wait_us: number
 }
 
+export interface PoolStats {
+  docker_available: boolean
+  gvisor_available: boolean
+  image: string
+  image_ready: boolean
+  image_pulling?: boolean
+  image_error?: string
+  shared_ready: number
+  dedicated_active: number
+  ephemeral_active: number
+  warm_standby: number
+  warm_target: number
+}
+
+export interface MigrationResult {
+  source_node_id: string
+  target_node_id: string
+  moved: number
+  bytes: number
+}
+
 export interface Overview extends Load {
   partial?: boolean
   observed_at: string
@@ -63,6 +84,7 @@ export interface Overview extends Load {
     gateway: GatewayStats
     volume: Volume
     container?: Usage
+    pool?: PoolStats
     upload_bytes: number
     download_bytes: number
     rejected: number
@@ -136,6 +158,9 @@ export interface Worker extends Load {
   policy_pending: number
   policy_failed: number
   applied?: Limits
+  schedulable?: boolean
+  local?: boolean
+  pool?: PoolStats
 }
 export interface Join {
   controller_url: string

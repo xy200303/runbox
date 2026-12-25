@@ -122,7 +122,13 @@ export function AppSidebar() {
           <SidebarMenuItem className="deployment">
             <Box />
             <div className="group-data-[collapsible=icon]:hidden">
-              <strong>{cluster ? 'Controller' : t('单机实例', 'Standalone')}</strong>
+              <strong>
+                {session.role === 'primary'
+                  ? 'Primary'
+                  : cluster
+                    ? 'Controller'
+                    : t('单机实例', 'Standalone')}
+              </strong>
               <p className="muted">Runbox {session.version}</p>
             </div>
           </SidebarMenuItem>

@@ -1,6 +1,6 @@
 // Pure POSIX command rendering. No shell is executed by the management service.
 export interface JoinOptions {
-  mode: 'docker' | 'native'
+  mode: 'package' | 'docker' | 'native'
   endpoint: string
   name: string
   image: 'full' | 'minimal' | 'toolbox'
@@ -40,6 +40,14 @@ export function command(controller: string, version: string, opts: JoinOptions, 
   const address = worker ? 'RUNBOX_ADVERTISE_URL=' + worker : 'RUNBOX_ADVERTISE_URL'
   const base = 'RUNBOX_CONTROLLER_URL=' + url
   const separator = ' \\\n  '
+  if (opts.mode === 'package') {
+    return [
+      'runbox join ' + url,
+      '--token ' + (token === undefined ? '"$RUNBOX_JOIN_TOKEN"' : quote(token)),
+      '--advertise ' + (worker || '"$RUNBOX_ADVERTISE_URL"'),
+      '--restart',
+    ].join(separator)
+  }
   if (opts.mode === 'native') {
     return [
       base,

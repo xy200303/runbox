@@ -265,6 +265,16 @@ export default function Dashboard({ series }: { series: Sample[] }) {
                       )}
                     </>
                   )}
+                  {online.some((n) => n.pool) && (
+                    <p className="hint">
+                      {t('容器池合计', 'Pool totals')} · shared{' '}
+                      {online.reduce((acc, n) => acc + (n.pool?.shared_ready ?? 0), 0)} · dedicated{' '}
+                      {online.reduce((acc, n) => acc + (n.pool?.dedicated_active ?? 0), 0)} ·
+                      ephemeral{' '}
+                      {online.reduce((acc, n) => acc + (n.pool?.ephemeral_active ?? 0), 0)} · warm{' '}
+                      {online.reduce((acc, n) => acc + (n.pool?.warm_standby ?? 0), 0)}
+                    </p>
+                  )}
                   {gateway}
                   {online.length > 1 && (
                     <p className="hint">
@@ -313,10 +323,34 @@ export default function Dashboard({ series }: { series: Sample[] }) {
                         {t('下载', 'Download')} {bytes(host.download_bytes)}
                       </span>
                     </div>
+                    {host.pool && (
+                      <p className="hint">
+                        {host.pool.image} (
+                        {host.pool.image_ready
+                          ? t('镜像就绪', 'image ready')
+                          : t('镜像准备中', 'image pending')}
+                        {host.pool.gvisor_available ? ', gVisor' : ''})
+                        <br />
+                        shared {host.pool.shared_ready} · dedicated {host.pool.dedicated_active} ·
+                        ephemeral {host.pool.ephemeral_active} · warm {host.pool.warm_standby}/
+                        {host.pool.warm_target}
+                      </p>
+                    )}
                     <p className="hint">
                       {t('拒绝', 'Rejected')} {host.rejected}　{t('取消', 'Canceled')}{' '}
                       {host.canceled}
                     </p>
+                    {online.some((n) => n.pool) && (
+                      <p className="hint">
+                        {t('容器池合计', 'Pool totals')} · shared{' '}
+                        {online.reduce((acc, n) => acc + (n.pool?.shared_ready ?? 0), 0)} ·
+                        dedicated{' '}
+                        {online.reduce((acc, n) => acc + (n.pool?.dedicated_active ?? 0), 0)} ·
+                        ephemeral{' '}
+                        {online.reduce((acc, n) => acc + (n.pool?.ephemeral_active ?? 0), 0)} · warm{' '}
+                        {online.reduce((acc, n) => acc + (n.pool?.warm_standby ?? 0), 0)}
+                      </p>
+                    )}
                     {gateway}
                     {volume?.allocation_blocked && (
                       <p className="warning">

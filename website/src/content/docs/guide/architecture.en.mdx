@@ -10,11 +10,11 @@ Your application authenticates Alice and checks what she can do. The agent choos
 
 ## Start with one machine
 
-In standalone mode, `runboxd` handles authentication, files and execution locally. The SDK connects directly without a route lookup. You can [start locally](/en/guide/quickstart) and use the same file and execution operations in a cluster.
+In standalone mode, host `runboxd` listens on a single `:8099` port. The SDK connects directly without a route lookup. Inside `runboxd`, `/v1/path`, `/v1/archive` and `/v1/transfers` (`Presign`) read and write directly on host disk, while commands, sessions, terminals and `/mcp` stream with zero buffering over a bind-mounted Unix Domain Socket (`exec.sock`) into the stateless `runbox-exec` container executor. You can [start locally](/en/guide/quickstart) and use the exact same API in a cluster.
 
 <Standalone lang="en" />
 
-The service creates a Linux process for the command. It does not start a separate container for every request. A project can outlive the process because its files live on the volume. The next command can reopen the files, but a new Python process starts with fresh variables.
+The host container pool offers three tiers: `shared` (default warm multi-tenant container with per-identity UIDs and `0700` directories), `dedicated` (per-identity container reaped when idle and transparently restarted via Wake-on-Traffic), and `ephemeral` (one-shot `--network=none` container with optional gVisor `runsc` and a pre-warmed standby pool).
 
 ## Scale to multiple machines
 
@@ -31,13 +31,13 @@ In the cluster diagram, the left side manages access and placement. The right si
 
 | Question | Standalone | Cluster |
 | --- | --- | --- |
-| Where does the SDK connect? | One service | Controller for placement, then the assigned Worker |
-| Where do files live? | Local persistent volume | A private volume on the assigned Worker |
-| Where is state stored? | SQLite by default, PostgreSQL optional | PostgreSQL for assignments, grants and policies. Private SQLite on each Worker for local identity records |
-| What is cached? | In-process by default, Redis optional | Controller uses Redis for heartbeats, load and scheduling coordination |
-| When should I choose it? | Work fits on one host | Independent workspaces need capacity across machines |
+| Where does the SDK connect? | One host `:8099` service | Primary or Controller for placement, then directly to the assigned host `:8099` |
+| Where do files live? | Local host volume | Local volume on the assigned host |
+| Where is state stored? | SQLite by default, PostgreSQL optional | Built-in SQLite on a single `primary` (zero external DBs, schedulable by default), or PostgreSQL for multi-primary HA |
+| What is cached? | In-process by default, Redis optional | In-process on a single `primary`, or Redis for multi-primary HA |
+| When should I choose it? | Work fits on one host | Workspaces or container pools span multiple hosts with live migration |
 
-The `minimal`, `toolbox` and `full` images select installed tools. The `standalone`, `controller` and `worker` roles select responsibilities. Choose `full` for the node that compiles this document.
+The `minimal`, `toolbox` and `full` images select installed tools. The `standalone`, `primary`, `controller` and `worker` roles select host responsibilities. Choose `full` for the node that compiles this document.
 
 ## Follow Alice's report
 
@@ -140,11 +140,12 @@ The Go service embeds the React Admin UI. The Fumapress documentation site build
 
 | Responsibility | Repository path |
 | --- | --- |
-| Startup and roles | `cmd/runboxd`, `internal/config` |
-| HTTP, WebSocket and MCP | `internal/server` |
-| Grants, identities, placement | `internal/auth`, `internal/identity`, `internal/node`, `internal/scheduler` |
-| Settings, resource limits, execution | `internal/settings`, `internal/resource`, `internal/runner`, `internal/executor`, `internal/session` |
+| Host daemon, operations CLI and stateless executor | `cmd/runboxd`, `cmd/runbox`, `cmd/runbox-exec`, `internal/config` |
+| 3-tier container pool, auto image pull and UDS proxy | `internal/pool`, `internal/execauth` |
+| HTTP, dual-channel gateway, WebSocket and MCP | `internal/server` |
+| Grants, identities, embedded Primary and live migration | `internal/auth`, `internal/identity`, `internal/node`, `internal/scheduler` |
+| Settings, resource limits, gVisor adaptation and execution | `internal/settings`, `internal/resource`, `internal/runner`, `internal/executor`, `internal/session` |
 | Files, GORM persistence and cache | `internal/workspace`, `internal/fileops`, `internal/store`, `internal/infrastructure` |
-| UI, clients and images | `admin`, `sdk`, `deploy` |
+| UI, clients, images and `.deb`/`.rpm` packaging | `admin`, `sdk`, `deploy` |
 
 [Source code](https://github.com/xy200303/runbox) · [Architecture notes](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)

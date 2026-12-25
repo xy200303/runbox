@@ -4,13 +4,22 @@ title: Deployment and hardening
 description: Compare the three Runbox images, persist SQLite and workspaces, configure a reverse proxy and set container resource limits.
 ---
 
-## Choose a Docker image
+## Host package and Docker images
+
+Install the `runbox` package (`runbox` CLI + `runboxd` systemd service) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/Fedora (`.rpm`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox doctor
+```
+
+On first startup `runboxd` automatically pulls `xy200303/runbox:v0.5.0`. Switch variants anytime with `sudo runbox pull minimal --save`, or build `.deb` and `.rpm` packages from source with `make package`.
 
 | Pinned tag | Rolling tag | Contents |
 | --- | --- | --- |
-| `v0.4.1-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
-| `v0.4.1-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
-| `v0.4.1` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
+| `v0.5.0-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
+| `v0.5.0-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
+| `v0.5.0` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
 
 Use [xy200303/runbox](https://hub.docker.com/r/xy200303/runbox/tags) with the [Docker command](/en/guide/quickstart). To build from source, clone the repository, copy `.env.example` to `.env` and set `RUNBOX_TOKEN` to a fresh secret. Run `docker compose up -d --build` for full or build a single target directly.
 

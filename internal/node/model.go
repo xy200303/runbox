@@ -29,6 +29,7 @@ type Cluster struct {
 	TokenID    string
 	Digest     string
 	Sealed     []byte
+	SealedSeed []byte
 	PublicKey  []byte
 	PriorKey   []byte
 	PriorUntil time.Time
@@ -89,6 +90,7 @@ type Heartbeat struct {
 	Healthy     bool                    `json:"healthy"`
 	Volume      sandbox.VolumeStatus    `json:"volume"`
 	Container   *sandbox.ContainerUsage `json:"container,omitempty"`
+	Pool        *sandbox.PoolStats      `json:"pool,omitempty"`
 	Gateway     resource.Snapshot       `json:"gateway"`
 	Received    []Acknowledgement       `json:"received,omitempty"`
 }

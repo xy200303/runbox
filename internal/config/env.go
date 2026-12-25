@@ -183,14 +183,55 @@ func FromEnv(get func(string) string) (Config, error) {
 	if value := get("RUNBOX_VERSION"); value != "" {
 		cfg.Version = value
 	}
+	if cfg.Pool.Enabled, err = parseBool(get("RUNBOX_POOL_ENABLED"), false); err != nil {
+		return Config{}, fmt.Errorf("RUNBOX_POOL_ENABLED: %w", err)
+	}
+	cfg.Pool.DockerSocket = stringOr(get("RUNBOX_DOCKER_SOCKET"), cfg.Pool.DockerSocket)
+	cfg.Pool.SocketRoot = stringOr(get("RUNBOX_POOL_SOCK_DIR"), cfg.Pool.SocketRoot)
+	cfg.Pool.Image = stringOr(get("RUNBOX_POOL_IMAGE"), cfg.Pool.Image)
+	if cfg.Pool.AutoPull, err = parseBool(get("RUNBOX_POOL_AUTO_PULL"), cfg.Pool.AutoPull); err != nil {
+		return Config{}, fmt.Errorf("RUNBOX_POOL_AUTO_PULL: %w", err)
+	}
+	cfg.Pool.DefaultRuntime = stringOr(get("RUNBOX_POOL_RUNTIME"), cfg.Pool.DefaultRuntime)
+	cfg.Pool.EphemeralRuntime = stringOr(get("RUNBOX_EPHEMERAL_RUNTIME"), cfg.Pool.EphemeralRuntime)
+	if value := get("RUNBOX_DEDICATED_IDLE_TTL"); value != "" {
+		if cfg.Pool.IdleTTL, err = ParseDuration(value); err != nil {
+			return Config{}, fmt.Errorf("RUNBOX_DEDICATED_IDLE_TTL: %w", err)
+		}
+	}
+	if value := get("RUNBOX_WARM_POOL_SIZE"); value != "" {
+		if cfg.Pool.WarmPoolSize, err = parseInt(value); err != nil {
+			return Config{}, fmt.Errorf("RUNBOX_WARM_POOL_SIZE: %w", err)
+		}
+	}
+	if value := get("RUNBOX_CONTAINER_MEMORY_MB"); value != "" {
+		n, e := parseInt(value)
+		if e != nil {
+			return Config{}, fmt.Errorf("RUNBOX_CONTAINER_MEMORY_MB: %w", e)
+		}
+		cfg.Pool.ContainerMemMB = int64(n)
+	}
+	if value := get("RUNBOX_CONTAINER_PIDS"); value != "" {
+		n, e := parseInt(value)
+		if e != nil {
+			return Config{}, fmt.Errorf("RUNBOX_CONTAINER_PIDS: %w", e)
+		}
+		cfg.Pool.ContainerPIDs = int64(n)
+	}
+	if cfg.Schedulable, err = parseBool(get("RUNBOX_SCHEDULABLE"), true); err != nil {
+		return Config{}, fmt.Errorf("RUNBOX_SCHEDULABLE: %w", err)
+	}
+	if cfg.AllowHTTPCluster, err = parseBool(get("RUNBOX_ALLOW_HTTP_CLUSTER"), false); err != nil {
+		return Config{}, fmt.Errorf("RUNBOX_ALLOW_HTTP_CLUSTER: %w", err)
+	}
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
 	if cfg.Role != Standalone {
-		cfg.ControllerURL, _ = Endpoint(cfg.ControllerURL)
+		cfg.ControllerURL, _ = EndpointWithScheme(cfg.ControllerURL, cfg.AllowHTTPCluster)
 	}
-	if cfg.Role == Worker {
-		cfg.AdvertiseURL, _ = Endpoint(cfg.AdvertiseURL)
+	if cfg.Role == Worker || (cfg.Role == Primary && cfg.AdvertiseURL != "") {
+		cfg.AdvertiseURL, _ = EndpointWithScheme(cfg.AdvertiseURL, cfg.AllowHTTPCluster)
 	}
 	return cfg, nil
 }

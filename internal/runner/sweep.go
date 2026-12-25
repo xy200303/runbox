@@ -50,6 +50,9 @@ func (r *Runner) cleanup(key string) error {
 // PreviewCleanup only inspects the in-memory registry and active references.
 func (r *Runner) PreviewCleanup(seconds int) sandbox.CleanupPreview {
 	result := sandbox.CleanupPreview{RetentionSeconds: seconds}
+	if r.identities == nil {
+		return result
+	}
 	cutoff := time.Now().Add(-time.Duration(seconds) * time.Second)
 	for _, key := range r.identities.IdleBefore(cutoff) {
 		r.work.mu.Lock()
@@ -70,9 +73,14 @@ func (r *Runner) Sweep(ctx context.Context) (int, error) {
 
 func (r *Runner) sweepAt(ctx context.Context, now time.Time) (int, error) {
 	r.work.expire(now)
+	if r.identities == nil {
+		return 0, nil
+	}
 	retention := r.opts.Retention
-	if seconds := r.settings.Admission().Snapshot().RetentionSeconds; seconds > 0 {
-		retention = time.Duration(seconds) * time.Second
+	if r.admission != nil {
+		if seconds := r.admission.Snapshot().RetentionSeconds; seconds > 0 {
+			retention = time.Duration(seconds) * time.Second
+		}
 	}
 	cutoff := now.Add(-retention)
 	swept := 0

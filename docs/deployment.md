@@ -1,11 +1,57 @@
 # Deployment
 
-Upgrades from v0.4.0 to v0.4.1 keep the existing database and volume. Use a new database and volume when migrating from v0.3 or earlier. Follow the [cutover checklist](migration.md) for an existing installation or the [cluster guide](cluster-v0.4.0.zh-CN.md) for multiple Workers.
+Upgrades from v0.4.x to v0.5.0 keep the existing database and workspace directory layout. Use a new database and volume when migrating from v0.3 or earlier. Follow the [cutover checklist](migration.md) for an existing installation or the [cluster guide](cluster-v0.4.0.zh-CN.md) for multiple hosts.
+
+## Host system packages (`apt` / `dnf` / `yum`)
+
+Recommended production deployments install the `runbox` Linux package directly on each host with Docker Engine running. The package installs `/usr/bin/runbox` (host CLI), `/usr/bin/runboxd` (host daemon), `/lib/systemd/system/runboxd.service` and `/etc/runbox/runboxd.env` (`0600`).
+
+```bash
+# Interactive setup wizard (prompts for language -> standalone / primary / worker -> image)
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+
+# Promote an existing standalone host in-place to a SQLite cluster Primary (preserves all workspaces)
+sudo runbox cluster init --advertise https://node1.example.com:8099 --restart
+sudo runbox join-command
+
+# Enroll an additional Worker host (interactive when flags are omitted)
+sudo runbox join https://node1.example.com:8099 \
+  --token rbj_... \
+  --advertise https://node2.example.com:8099 \
+  --restart
+```
+
+Manage the daemon without touching `systemctl` or raw env files: `sudo runbox start|stop|restart|status|logs -f`, `sudo runbox setup`, `sudo runbox mode`, `sudo runbox schedule on|off`, and `sudo runbox token --raw`.
+
+Build `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages directly from source on any platform (`CGO_ENABLED=0`) with:
+
+```bash
+make package
+# Outputs dist/packages/runbox_0.5.0_amd64.deb, runbox-0.5.0-1.x86_64.rpm, etc.
+```
+
+Use `sudo runbox doctor` to inspect Docker connectivity, gVisor (`runsc`) availability and image status, `sudo runbox pull minimal --save` to switch the default pool image variant, and `sudo runbox relocate --from <node_id>` to live-migrate workspaces to another host.
+
+### Optional gVisor (`runsc`) runtime for `ephemeral` containers
+
+When gVisor (`runsc`) is installed on the host, enable Unix Domain Socket creation on the bind-mounted `/run/runbox-sock` directory in `/etc/docker/daemon.json`:
+
+```json
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/local/bin/runsc",
+      "runtimeArgs": ["--host-uds=create"]
+    }
+  }
+}
+```
+
+Reload Docker (`sudo systemctl reload docker`) and verify with `sudo runbox doctor`.
 
 ## Image variants
 
-All v0.4.1 variants share the same API. See the [Linux toolchain](toolchain.md)
-for a detailed package list.
+All v0.5.0 variants share the same API and include both `/usr/local/bin/runbox-exec` (used by the host container pool over `exec.sock`) and `/usr/local/bin/runboxd` (for standalone single-container deployments). See the [Linux toolchain](toolchain.md) for a detailed package list.
 
 | Target | Contents | Use |
 |---|---|---|
@@ -41,9 +87,9 @@ The [manual release workflow](../CONTRIBUTING.md#releases) publishes these multi
 ```text
 xy200303/runbox:latest
 xy200303/runbox:latest-minimal
-xy200303/runbox:v0.4.1
-xy200303/runbox:v0.4.1-minimal
-xy200303/runbox:v0.4.1-toolbox
+xy200303/runbox:v0.5.0
+xy200303/runbox:v0.5.0-minimal
+xy200303/runbox:v0.5.0-toolbox
 ```
 
 Pin a version tag or digest in production.
@@ -276,11 +322,7 @@ Follow [migration.md](migration.md) when moving from an earlier release. For a c
 
 ### Directory permissions
 
-Runbox creates `workspaces/` as `0711` and `state/` as `0700` on startup, and
-re-applies both on every restart. Do not tighten `workspaces/` to `0700`: the
-sandbox UID needs the traverse bit to reach its own working directory, and
-every `exec` would fail with `fork/exec /bin/sh: permission denied`. `0711`
-allows traversal without listing, which is the property you want.
+Runbox creates `workspaces/` as `0711`, each per-identity workspace directory (`workspaces/<hash>`) as `0700`, and `state/` as `0700` on startup, re-applying them on restart. Do not tighten the parent `workspaces/` directory to `0700`: in `shared` multi-tenant containers the sandbox UID needs the traverse bit (`+x`) on `workspaces/` to reach its own `0700` directory without being able to list sibling hashes.
 
 ## Backup
 

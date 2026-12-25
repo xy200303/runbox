@@ -4,11 +4,18 @@ title: 部署与加固
 description: 卷布局、能力集、反向代理、资源上限，以及 egress 与磁盘配额该放在哪一层。
 ---
 
-Runbox 的部署单位是一个容器加一个数据卷。下面这些是单机部署时真正需要决定的事。
+生产环境推荐在装有 Docker 的 Linux 宿主机上直接安装 `runbox` 系统包。系统包会部署 `/usr/bin/runbox` 运维工具、`/usr/bin/runboxd` 守护进程与 `/etc/runbox/runboxd.env` 配置文件（权限 `0600`）。
 
-## 从源码构建
+## 宿主机系统包与镜像构建
 
-在仓库根目录任选一个版本。`docker compose up -d --build` 默认构建 `full`，启动前请在 `.env` 配置密钥。
+使用一键安装脚本在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/Fedora（`.rpm`）上安装：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox doctor
+```
+
+宿主机首次启动会自动拉取同版本的 `full` 镜像（`xy200303/runbox:v0.5.0`）。你可以随时执行 `sudo runbox pull minimal --save` 切换默认池镜像，也可在仓库根目录运行 `make package` 从源码交叉编译 `.deb` 与 `.rpm` 安装包，或自建沙箱镜像：
 
 ```bash
 docker build -f deploy/Dockerfile.minimal -t runbox:minimal .
@@ -36,7 +43,7 @@ docker build -f deploy/Dockerfile.full -t runbox:full .
     └── runbox.db-shm
 ```
 
-一起备份卷标记、工作区和状态。SQLite 在 WAL 模式，运行中直接拷主文件可能拿到不一致的快照——停容器，或用 SQLite 的备份接口复制。
+一起备份卷标记、工作区和状态。SQLite 在 WAL 模式下运行时，直接拷贝主文件可能拿到不一致的快照。请先停止服务，或使用 SQLite 的在线备份接口复制。
 
 ## 包管理器镜像
 
@@ -55,7 +62,7 @@ docker run ...   -e RUNBOX_PIP_INDEX=https://pypi.org/simple   -e RUNBOX_NPM_REG
 
 runner 会把这两个值注入每条命令的 `PIP_INDEX_URL` 与 `NPM_CONFIG_REGISTRY`，环境变量优先级高于配置文件。要改镜像默认值则用 `--build-arg PIP_MIRROR=... / NPM_MIRROR=...`。
 
-目录权限由 runboxd 在启动时设置并每次重启重新应用：`workspaces/` 是 `0711`（能穿过、不能列举），`state/` 是 `0700`，`runbox.db*` 是 `0600`。不要手动把 `workspaces/` 收紧成 `0700`——沙箱 UID 需要穿过这一层才能到达自己的工作目录，否则每次 `exec` 都会失败并返回 `fork/exec /bin/sh: permission denied`。
+目录权限由 `runboxd` 在启动时设置，并在每次重启时重新校验：父目录 `workspaces/` 是 `0711`（允许穿过但禁止列举），每个身份子目录 `workspaces/<identity-key>` 是 `0700`，`state/` 是 `0700`。不要把父目录 `workspaces/` 改成 `0700`。`shared` 容器内的普通 UID 需要穿过这一层才能进入自己的 `0700` 工作目录，改掉会导致命令报 `permission denied`。
 
 ## 能力与安全姿态
 

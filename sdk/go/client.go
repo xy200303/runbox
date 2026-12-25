@@ -20,22 +20,27 @@ import (
 // ClientOptions configures an HTTP client.
 type ClientOptions struct {
 	// Cluster resolves each identity at the HTTPS Controller and connects directly to its Worker.
-	Cluster bool
-	BaseURL string
-	Token   string
+	Cluster          bool
+	AllowHTTPCluster bool
+	BaseURL          string
+	Token            string
 	// Identity can be left empty for Health/Capabilities, or replaced per
 	// call with WithIdentity.
 	Identity   Identity
+	Isolation  string
+	Stateless  bool
 	HTTPClient *http.Client
 }
 
 // Client talks to a Runbox runner over HTTP.
 type Client struct {
-	routes   *routeCache
-	baseURL  string
-	token    string
-	identity Identity
-	http     *http.Client
+	routes    *routeCache
+	baseURL   string
+	token     string
+	identity  Identity
+	isolation string
+	stateless bool
+	http      *http.Client
 }
 
 var _ Backend = (*Client)(nil)
@@ -50,12 +55,23 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, BadRequest("base URL must be an absolute http(s) URL")
 	}
+	isolation := strings.TrimSpace(opts.Isolation)
+	if isolation != "" && !ValidIsolation(isolation) {
+		return nil, BadRequest("isolation must be shared, dedicated or ephemeral")
+	}
+	if opts.Stateless {
+		if isolation != "" && isolation != IsolationEphemeral {
+			return nil, BadRequest("stateless mode requires ephemeral isolation")
+		}
+		isolation = IsolationEphemeral
+	}
 	var routes *routeCache
 	if opts.Cluster {
-		if parsed.Scheme != "https" || parsed.Hostname() == "" || base != "https://"+parsed.Host || strings.TrimSpace(opts.Token) == "" {
+		validScheme := parsed.Scheme == "https" || (opts.AllowHTTPCluster && parsed.Scheme == "http")
+		if !validScheme || parsed.Hostname() == "" || base != parsed.Scheme+"://"+parsed.Host || strings.TrimSpace(opts.Token) == "" {
 			return nil, BadRequest("cluster requires an HTTPS controller origin and token")
 		}
-		routes = &routeCache{entries: make(map[string]*routeEntry)}
+		routes = &routeCache{entries: make(map[string]*routeEntry), allowHTTP: opts.AllowHTTPCluster}
 	}
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
@@ -65,11 +81,13 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	transport := *httpClient
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &Client{
-		routes:   routes,
-		baseURL:  base,
-		token:    opts.Token,
-		identity: opts.Identity,
-		http:     &transport,
+		routes:    routes,
+		baseURL:   base,
+		token:     opts.Token,
+		identity:  opts.Identity,
+		isolation: isolation,
+		stateless: opts.Stateless,
+		http:      &transport,
 	}, nil
 }
 
@@ -81,6 +99,26 @@ func (c *Client) Enabled() bool { return c != nil && c.baseURL != "" }
 func (c *Client) WithIdentity(identity Identity) *Client {
 	copied := *c
 	copied.identity = identity
+	return &copied
+}
+
+// WithIsolation returns a shallow copy that selects a container isolation tier
+// ("shared", "dedicated", or "ephemeral") for execution requests.
+func (c *Client) WithIsolation(mode string) *Client {
+	copied := *c
+	copied.isolation = strings.TrimSpace(mode)
+	if copied.isolation != IsolationEphemeral {
+		copied.stateless = false
+	}
+	return &copied
+}
+
+// WithStatelessEphemeral returns a shallow copy that dispatches execution calls
+// to one-shot stateless ephemeral containers without persistent workspaces.
+func (c *Client) WithStatelessEphemeral() *Client {
+	copied := *c
+	copied.isolation = IsolationEphemeral
+	copied.stateless = true
 	return &copied
 }
 
@@ -619,6 +657,17 @@ func (c *Client) newRequest(ctx context.Context, method, endpoint string, body i
 		request.Header.Set("X-Runbox-Identity", c.identity.ID)
 		if c.identity.Namespace != "" {
 			request.Header.Set("X-Runbox-Namespace", c.identity.Namespace)
+		}
+	}
+	if !direct && isSandboxPath(endpoint) {
+		if c.isolation != "" && !ValidIsolation(c.isolation) {
+			return nil, BadRequest("isolation must be shared, dedicated or ephemeral")
+		}
+		if c.isolation != "" {
+			request.Header.Set("X-Runbox-Isolation", c.isolation)
+		}
+		if c.stateless {
+			request.Header.Set("X-Runbox-Stateless", "true")
 		}
 	}
 	if contentType != "" {

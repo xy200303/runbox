@@ -15,6 +15,7 @@ import (
 	"github.com/xy200303/runbox/internal/config"
 	"github.com/xy200303/runbox/internal/infrastructure/cache"
 	"github.com/xy200303/runbox/internal/node"
+	"github.com/xy200303/runbox/internal/pool"
 	"github.com/xy200303/runbox/internal/runner"
 	"github.com/xy200303/runbox/internal/server"
 	"github.com/xy200303/runbox/internal/settings"
@@ -40,14 +41,22 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		if e != nil || !info.IsDir() || os.Chmod(state, 0700) != nil {
 			return errors.New("cannot secure controller state")
 		}
-		database, err = store.OpenPostgres(cfg.DBDSN)
-		if err != nil {
-			return err
-		}
-		defer database.Close()
-		var occupied bool
-		if database.DB().Raw("SELECT to_regclass('volume_bindings') IS NOT NULL OR to_regclass('identities') IS NOT NULL").Scan(&occupied).Error != nil || occupied {
-			return errors.New("controller requires a private PostgreSQL database")
+		if cfg.DBDriver == "postgres" {
+			database, err = store.OpenPostgres(cfg.DBDSN)
+			if err != nil {
+				return err
+			}
+			defer database.Close()
+			var occupied bool
+			if database.DB().Raw("SELECT to_regclass('volume_bindings') IS NOT NULL OR to_regclass('identities') IS NOT NULL").Scan(&occupied).Error != nil || occupied {
+				return errors.New("controller requires a private PostgreSQL database")
+			}
+		} else {
+			database, err = store.Open(filepath.Join(state, "controller.db"))
+			if err != nil {
+				return err
+			}
+			defer database.Close()
 		}
 		cacheScope = "controller:" + cfg.ControllerURL
 	} else {
@@ -107,11 +116,44 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+	} else if cfg.Role == config.Primary {
+		policy = r.Settings()
+		ctrl, err = node.OpenController(database.DB(), ephemeral, policy, cfg.Cluster, state)
+		if err != nil {
+			return err
+		}
 	}
 	cfg.Token, cfg.AdminToken = "", ""
+	var poolMgr *pool.Manager
+	if r != nil && cfg.Pool.Enabled {
+		poolMgr, err = pool.Open(pool.Options{
+			PoolConfig:    cfg.Pool,
+			WorkspacesDir: r.WorkspacesDir(),
+			Logger:        logger,
+		})
+		if err != nil {
+			return fmt.Errorf("initialize container pool: %w", err)
+		}
+		defer poolMgr.Close()
+	}
 	app := server.New(cfg, r, tokens, ephemeral, logger)
+	if poolMgr != nil {
+		app.BindPool(poolMgr)
+	}
 	if ctrl != nil {
 		app.BindController(database, policy, ctrl)
+	}
+	var localNode *node.LocalNode
+	if cfg.Role == config.Primary {
+		var bridge node.PoolBridge
+		if poolMgr != nil {
+			bridge = poolMgr
+		}
+		localNode, err = ctrl.EnableLocalNode(ctx, cfg.AdvertiseURL, cfg.Schedulable, r, bridge, app.Features(), cfg.Root, cfg.Version)
+		if err != nil {
+			return fmt.Errorf("enable primary local node: %w", err)
+		}
+		app.BindLocalNode(localNode)
 	}
 	var worker *node.Worker
 	if cfg.Role == config.Worker {
@@ -151,6 +193,9 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 
 	sweepCtx, stopSweep := context.WithCancel(ctx)
 	defer stopSweep()
+	if localNode != nil {
+		go localNode.Run(sweepCtx, logger)
+	}
 	maintenanceDone := make(chan struct{})
 	go func() {
 		defer close(maintenanceDone)

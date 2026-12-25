@@ -45,3 +45,35 @@ test('reject unsafe routes', async () => {
     await assert.rejects(client.resolve())
   }
 })
+
+test('accept primary origin and bypass cache on stateless one-shot routes', async () => {
+  let resolves = 0
+  const client = new Client({
+    ...options,
+    fetch: async (url, init) => {
+      assert.equal(url, 'https://control.test/v1/routes/resolve')
+      const body = init.body ? JSON.parse(init.body) : {}
+      const n = ++resolves
+      return Response.json({
+        endpoint: 'https://control.test',
+        node_id: 'node_primary_0123456789ab',
+        isolation: body.isolation ?? 'shared',
+        one_shot: Boolean(body.stateless || body.isolation === 'ephemeral'),
+        stateless: Boolean(body.stateless),
+        expires_in: 900,
+        access_token: 'tok-' + n,
+      })
+    },
+  })
+  const dedicated = client.withIsolation('dedicated')
+  const r1 = await dedicated.resolve()
+  const r2 = await dedicated.resolve()
+  assert.equal(r1.access_token, r2.access_token)
+  assert.equal(resolves, 1)
+
+  const stateless = client.withIsolation('ephemeral', { stateless: true })
+  const s1 = await stateless.resolve()
+  const s2 = await stateless.resolve()
+  assert.notEqual(s1.access_token, s2.access_token)
+  assert.equal(resolves, 3)
+})

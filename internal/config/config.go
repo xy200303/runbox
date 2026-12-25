@@ -13,6 +13,7 @@ type Config struct {
 	Cluster
 	Runner
 	Persistence
+	Pool
 	Addr            string
 	Token           string
 	AdminEnabled    bool
@@ -35,6 +36,22 @@ type Persistence struct {
 	DBDSN       string
 	CacheDriver string
 	RedisURL    string
+}
+
+// Pool configures host-managed Docker sandbox containers.
+type Pool struct {
+	Enabled          bool
+	DockerSocket     string
+	SocketRoot       string
+	Image            string
+	AutoPull         bool
+	DefaultRuntime   string
+	EphemeralRuntime string
+	IdleTTL          time.Duration
+	WarmPoolSize     int
+	ContainerCPUs    float64
+	ContainerMemMB   int64
+	ContainerPIDs    int64
 }
 
 // Runner contains only execution and storage settings. Credentials for the

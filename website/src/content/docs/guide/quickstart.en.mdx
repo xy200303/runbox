@@ -6,7 +6,17 @@ description: Start Runbox locally with Docker, run a command via curl, retrieve 
 
 You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep this shell open so later commands inherit `RUNBOX_TOKEN`.
 
-## Start the container
+## Install the host package or start a container
+
+On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host, run the installer to open the interactive setup wizard (select language, choose standalone or cluster mode, and optionally auto-install Docker). Manage the daemon anytime with `runbox start|stop|restart|mode|status` and load the generated token with `runbox token --raw`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
+sudo runbox status
+```
+
+Or run a single self-contained container on loopback:
 
 ```bash
 export RUNBOX_TOKEN="$(openssl rand -hex 32)"
@@ -21,8 +31,8 @@ docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
-  -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.1
+  -v runbox-050-data:/workspace \
+  xy200303/runbox:v0.5.0
 ```
 
 Wait for `curl -fsS http://127.0.0.1:8099/ready` to succeed. The full image includes XeLaTeX. [Compare all three images](/en/guide/deploy) to select a smaller toolchain.

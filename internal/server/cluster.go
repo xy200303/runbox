@@ -24,6 +24,9 @@ func (s *Server) RegisterWorker(ctx context.Context, opts config.Config) (*node.
 	if err != nil {
 		return nil, err
 	}
+	if s.pool != nil {
+		w.SetPool(s.pool)
+	}
 	s.worker = w
 	return w, nil
 }
@@ -90,6 +93,21 @@ func (s *Server) clusterAdmin(api *gin.RouterGroup) {
 		c.Header("Cache-Control", "no-store")
 		writeJSON(c, http.StatusOK, out)
 	})
+	api.POST("/nodes/:id/migrate", require(auth.NodesWrite), func(c *gin.Context) {
+		var input sandbox.WorkspaceMigration
+		if c.Request.ContentLength != 0 {
+			if err := decodeObject(c, &input); err != nil {
+				s.fail(c, err)
+				return
+			}
+		}
+		out, err := s.controller.MigrateWorkspaces(c.Request.Context(), c.Param("id"), input, caller(c).ID, requestID(c))
+		if err != nil {
+			s.fail(c, err)
+			return
+		}
+		writeJSON(c, http.StatusOK, out)
+	})
 	api.DELETE("/nodes/:id", require(auth.NodesWrite), s.nodeAction("remove"))
 }
 
@@ -121,12 +139,44 @@ func (s *Server) nodeAction(action string) gin.HandlerFunc {
 	}
 }
 
-func (s *Server) controllerRoutes(engine *gin.Engine) {
+func (s *Server) controllerEndpoints(engine *gin.Engine) {
 	engine.POST("/v1/routes/resolve", s.requireAuth(""), s.resolveRoute)
 	engine.POST("/cluster/v1/nodes/join", s.joinNode)
 	engine.POST("/cluster/v1/nodes/:id/heartbeat", s.nodeHeartbeat)
 	engine.POST("/cluster/v1/nodes/:id/observations/:probe", s.nodeObservation)
+}
+
+func (s *Server) controllerRoutes(engine *gin.Engine) {
+	s.controllerEndpoints(engine)
 	engine.NoRoute(func(c *gin.Context) { s.fail(c, sandbox.NotFound("not a controller endpoint")) })
+}
+
+func (s *Server) handleWorkspaceImport(c *gin.Context) {
+	raw, err := bearer(c)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	var subject, namespace string
+	switch {
+	case s.worker != nil:
+		subject, namespace, err = s.worker.AuthorizeImport(raw)
+	case s.localNode != nil:
+		subject, namespace, err = s.localNode.AuthorizeImport(c.Request.Context(), raw)
+	default:
+		err = sandbox.Forbidden("workspace import requires a cluster host")
+	}
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	body := http.MaxBytesReader(c.Writer, c.Request.Body, s.cfg.MaxBatchBytes)
+	n, err := s.runner.ImportWorkspaceTar(c.Request.Context(), subject, namespace, body)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	writeJSON(c, http.StatusOK, gin.H{"imported": true, "bytes": n})
 }
 
 func bearer(c *gin.Context) (string, error) {
@@ -193,16 +243,20 @@ func (s *Server) resolveRoute(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	var input struct {
-		Required []string `json:"required_features"`
-	}
+	var input sandbox.ResolveRequest
 	if c.Request.ContentLength != 0 {
 		if err := decodeObject(c, &input); err != nil {
 			s.fail(c, err)
 			return
 		}
 	}
-	route, err := s.controller.Resolve(c.Request.Context(), caller(c), id, input.Required)
+	if hdr := strings.TrimSpace(c.GetHeader("X-Runbox-Isolation")); hdr != "" && input.Isolation == "" {
+		input.Isolation = hdr
+	}
+	if sh := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Runbox-Stateless"))); (sh == "1" || sh == "true") && !input.Stateless {
+		input.Stateless = true
+	}
+	route, err := s.controller.ResolveWithOptions(c.Request.Context(), caller(c), id, input)
 	if err != nil {
 		s.fail(c, err)
 		return

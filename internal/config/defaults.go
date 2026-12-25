@@ -10,8 +10,21 @@ import (
 // explicitly enable anonymous access before starting an HTTP server.
 func Defaults() Config {
 	return Config{
-		Cluster:     Cluster{Role: Standalone},
+		Cluster:     Cluster{Role: Standalone, Schedulable: true},
 		Persistence: Persistence{DBDriver: "sqlite", CacheDriver: "memory"},
+		Pool: Pool{
+			DockerSocket:     "/var/run/docker.sock",
+			SocketRoot:       "/run/runbox/pods",
+			Image:            "xy200303/runbox:v" + sandbox.Version,
+			AutoPull:         true,
+			DefaultRuntime:   sandbox.RuntimeRunc,
+			EphemeralRuntime: sandbox.RuntimeRunsc,
+			IdleTTL:          10 * time.Minute,
+			WarmPoolSize:     1,
+			ContainerCPUs:    2,
+			ContainerMemMB:   2048,
+			ContainerPIDs:    256,
+		},
 		Runner: Runner{
 			SweepInterval:   time.Hour,
 			Root:            ".runbox",

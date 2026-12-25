@@ -1,7 +1,10 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,8 +16,9 @@ const resolvePath = "/v1/routes/resolve"
 
 // Only metadata is synchronized. In-flight lookups never hold a lock across I/O.
 type routeCache struct {
-	mu      sync.Mutex
-	entries map[string]*routeEntry
+	mu        sync.Mutex
+	entries   map[string]*routeEntry
+	allowHTTP bool
 }
 
 type routeEntry struct {
@@ -26,8 +30,23 @@ type routeEntry struct {
 
 type workerRequest struct{}
 
+func isSandboxPath(path string) bool {
+	return path == "/mcp" || (strings.HasPrefix(path, "/v1/") && path != "/v1/capabilities" && path != resolvePath)
+}
+
 func (c *Client) isDataPath(path string) bool {
-	return c.routes != nil && (path == "/mcp" || strings.HasPrefix(path, "/v1/") && path != "/v1/capabilities" && path != resolvePath)
+	return c.routes != nil && isSandboxPath(path)
+}
+
+func (c *Client) routeCacheKey() (string, error) {
+	key, err := c.identity.CanonicalKey()
+	if err != nil {
+		return "", err
+	}
+	if c.isolation != "" {
+		return key + ":" + c.isolation, nil
+	}
+	return key, nil
 }
 
 // Resolve returns a short-lived Worker route for the bound identity.
@@ -36,12 +55,20 @@ func (c *Client) Resolve(ctx context.Context) (Route, error) {
 	if c.routes == nil {
 		return Route{}, BadRequest("cluster mode is disabled")
 	}
-	key, err := c.identity.CanonicalKey()
+	if c.isolation != "" && !ValidIsolation(c.isolation) {
+		return Route{}, BadRequest("isolation must be shared, dedicated or ephemeral")
+	}
+	key, err := c.routeCacheKey()
 	if err != nil {
 		return Route{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Route{}, err
+	}
+	if c.stateless {
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		return c.requestRoute(reqCtx)
 	}
 	cache := c.routes
 	cache.mu.Lock()
@@ -60,26 +87,44 @@ func (c *Client) Resolve(ctx context.Context) (Route, error) {
 	}
 }
 
+func (c *Client) requestRoute(ctx context.Context) (Route, error) {
+	var body io.Reader
+	if c.isolation != "" || c.stateless {
+		raw, err := json.Marshal(ResolveRequest{Isolation: c.isolation, Stateless: c.stateless})
+		if err != nil {
+			return Route{}, Internal(err.Error())
+		}
+		body = bytes.NewReader(raw)
+	}
+	var route Route
+	if err := c.doJSON(ctx, http.MethodPost, resolvePath, body, &route); err != nil {
+		return Route{}, err
+	}
+	u, e := url.Parse(route.Endpoint)
+	validScheme := e == nil && (u.Scheme == "https" || (c.routes.allowHTTP && u.Scheme == "http"))
+	sameOrigin := route.Endpoint == c.baseURL && strings.HasPrefix(route.NodeID, "node_primary_")
+	if !validScheme || u.Hostname() == "" || u.User != nil ||
+		route.Endpoint != u.Scheme+"://"+u.Host || (route.Endpoint == c.baseURL && !sameOrigin) ||
+		route.NodeID == "" || route.AccessToken == "" || strings.ContainsAny(route.AccessToken, " \t\r\n") ||
+		route.ExpiresIn <= 0 || route.ExpiresIn > 86400 {
+		return Route{}, Internal("invalid cluster route")
+	}
+	return route, nil
+}
+
 func (c *Client) fetchRoute(ctx context.Context, key string, entry *routeEntry) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	start := time.Now()
-	var route Route
-	err := c.doJSON(ctx, http.MethodPost, resolvePath, nil, &route)
-	if err == nil {
-		u, e := url.Parse(route.Endpoint)
-		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-			route.Endpoint != "https://"+u.Host || route.Endpoint == c.baseURL ||
-			route.NodeID == "" || route.AccessToken == "" || strings.ContainsAny(route.AccessToken, " \t\r\n") ||
-			route.ExpiresIn <= 0 || route.ExpiresIn > 86400 {
-			err = Internal("invalid cluster route")
-		}
-	}
+	route, err := c.requestRoute(ctx)
 	cache := c.routes
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if err != nil {
 		entry.err = err
+		delete(cache.entries, key)
+	} else if route.OneShot || route.Stateless {
+		entry.route = route
 		delete(cache.entries, key)
 	} else {
 		entry.route = route
@@ -99,7 +144,10 @@ func (c *Client) fetchRoute(ctx context.Context, key string, entry *routeEntry) 
 }
 
 func (c *Client) forgetRoute(token string) {
-	key, _ := c.identity.CanonicalKey()
+	key, err := c.routeCacheKey()
+	if err != nil {
+		return
+	}
 	cache := c.routes
 	cache.mu.Lock()
 	defer cache.mu.Unlock()

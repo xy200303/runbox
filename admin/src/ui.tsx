@@ -19,7 +19,7 @@ export function useAuth() {
   return {
     session,
     can: (p: string) => session.permissions.includes(p),
-    cluster: session.role === 'controller',
+    cluster: session.role === 'controller' || session.role === 'primary',
   }
 }
 

@@ -19,7 +19,7 @@ import (
 // can confirm that the old host no longer has access to the storage.
 func (c *Controller) Relocate(ctx context.Context, id string, req sandbox.Relocation, actor, request string) (sandbox.RestoreGrant, error) {
 	var grant sandbox.RestoreGrant
-	endpoint, err := config.Endpoint(req.Endpoint)
+	endpoint, err := config.EndpointWithScheme(req.Endpoint, c.allowHTTP)
 	if err != nil || endpoint == c.url || !req.SourceFenced || req.VolumeID == "" {
 		return grant, sandbox.BadRequest("confirm source fencing, original volume ID and destination HTTPS origin")
 	}

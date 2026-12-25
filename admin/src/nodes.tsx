@@ -3,7 +3,7 @@ import { KeyRound, Plus, RotateCw, SlidersHorizontal } from 'lucide-react'
 import { request, refresh, useAdmin } from './api'
 import { command, origin } from './join'
 import type { JoinOptions } from './join'
-import type { Worker, Join } from './types'
+import type { Worker, Join, MigrationResult } from './types'
 import { Dialog } from './components/ui/dialog'
 import { Button } from './components/ui/button'
 import {
@@ -30,7 +30,10 @@ import {
   date,
 } from './ui'
 
-type Choice = { worker: Worker; action: 'approve' | 'drain' | 'resume' | 'relocate' | 'remove' }
+type Choice = {
+  worker: Worker
+  action: 'approve' | 'drain' | 'resume' | 'relocate' | 'migrate' | 'remove'
+}
 export function NodeTable({
   nodes,
   manage,
@@ -70,13 +73,32 @@ export function NodeTable({
           <TableRow key={node.node_id}>
             <TableCell>
               <details className="node-info">
-                <summary>{node.endpoint}</summary>
+                <summary>
+                  {node.endpoint}
+                  {node.local ? ' · Primary' : ''}
+                </summary>
                 <div>
                   <ID value={node.node_id} />
                   <br />
                   {t('数据卷', 'Volume')} <ID value={node.volume_id} />
                   <br />
                   {t('版本', 'Version')} {node.version || '—'}
+                  {node.pool && (
+                    <>
+                      <br />
+                      {t('容器池镜像', 'Pool image')} {node.pool.image} (
+                      {node.pool.image_ready
+                        ? t('已就绪', 'ready')
+                        : node.pool.image_pulling
+                          ? t('拉取中', 'pulling')
+                          : t('未就绪', 'pending')}
+                      {node.pool.gvisor_available ? ', gVisor' : ''})
+                      <br />
+                      {t('三态容器', 'Pool tiers')} shared {node.pool.shared_ready} · dedicated{' '}
+                      {node.pool.dedicated_active} · ephemeral {node.pool.ephemeral_active} · warm{' '}
+                      {node.pool.warm_standby}/{node.pool.warm_target}
+                    </>
+                  )}
                   <br />
                   {t('租约到期', 'Lease expiry')} {date(node.lease_until)}
                   {node.restore_until && (
@@ -123,7 +145,7 @@ export function NodeTable({
                     className="link"
                     onClick={() => manage({ worker: node, action: 'drain' })}
                   >
-                    {t('排空', 'Drain')}
+                    {node.local ? t('暂停本机调度', 'Pause local') : t('排空', 'Drain')}
                   </button>
                 )}
                 {node.status === 'draining' &&
@@ -132,7 +154,7 @@ export function NodeTable({
                       className="link"
                       onClick={() => manage({ worker: node, action: 'resume' })}
                     >
-                      {t('恢复调度', 'Resume')}
+                      {node.local ? t('开启本机调度', 'Enable local') : t('恢复调度', 'Resume')}
                     </button>
                   ) : (
                     <button
@@ -142,7 +164,15 @@ export function NodeTable({
                       {t('迁移或恢复', 'Recover volume')}
                     </button>
                   ))}
-                {['pending', 'draining'].includes(node.status) && (
+                {nodes.length > 1 && node.assignments > 0 && node.last_heartbeat && (
+                  <button
+                    className="link"
+                    onClick={() => manage({ worker: node, action: 'migrate' })}
+                  >
+                    {t('热迁移', 'Migrate')}
+                  </button>
+                )}
+                {!node.local && ['pending', 'draining'].includes(node.status) && (
                   <button
                     className="link text-danger"
                     disabled={node.assignments > 0}
@@ -235,7 +265,16 @@ export function Nodes() {
       {choice?.action === 'relocate' && (
         <RecoverVolume worker={choice.worker} close={() => setChoice(null)} />
       )}
-      {choice && choice.action !== 'relocate' && (
+      {choice?.action === 'migrate' && (
+        <MigrateWorkspaces
+          worker={choice.worker}
+          candidates={current.filter(
+            (n) => n.node_id !== choice.worker.node_id && n.status === 'ready' && n.last_heartbeat
+          )}
+          close={() => setChoice(null)}
+        />
+      )}
+      {choice && choice.action !== 'relocate' && choice.action !== 'migrate' && (
         <Confirm
           title={labels[choice.action]}
           close={() => setChoice(null)}
@@ -363,6 +402,100 @@ function RecoverVolume({ worker, close }: { worker: Worker; close: () => void })
   )
 }
 
+function MigrateWorkspaces({
+  worker,
+  candidates,
+  close,
+}: {
+  worker: Worker
+  candidates: Worker[]
+  close: () => void
+}) {
+  const { t } = useUI()
+  const { run, error, pending } = useAction()
+  const [target, setTarget] = useState(candidates[0]?.node_id ?? '')
+  const [namespace, setNamespace] = useState('')
+  const [identityHash, setIdentityHash] = useState('')
+  const [done, setDone] = useState<MigrationResult | null>(null)
+  async function migrate() {
+    const result = await request<MigrationResult>(
+      'nodes/' + encodeURIComponent(worker.node_id) + '/migrate',
+      'POST',
+      {
+        target_node_id: target,
+        ...(namespace.trim() ? { namespace: namespace.trim() } : {}),
+        ...(identityHash.trim() ? { identity_hash: identityHash.trim() } : {}),
+      }
+    )
+    setDone(result)
+    await refresh('nodes', 'identities', 'audit')
+  }
+  return (
+    <Dialog
+      title={t('在线迁移工作区', 'Live workspace migration')}
+      description={t(
+        '排空目标工作区在途容器后，宿主机点对点流式传输文件并原子切换路由。',
+        'Drains active containers, streams workspace archives host-to-host and switches routing atomically.'
+      )}
+      onClose={close}
+      closeLabel={t('关闭', 'Close')}
+    >
+      {done ? (
+        <p role="status">
+          {t('已迁移工作区数量：', 'Migrated workspaces: ')}
+          <strong>{done.moved}</strong> ({bytes(done.bytes)})
+        </p>
+      ) : (
+        <div className="grid gap-4">
+          <label>
+            {t('源宿主机', 'Source host')}
+            <input readOnly value={worker.endpoint + ' (' + worker.node_id + ')'} />
+          </label>
+          <label>
+            {t('目标宿主机', 'Destination host')}
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              {candidates.map((n) => (
+                <option key={n.node_id} value={n.node_id}>
+                  {n.endpoint} ({n.node_id})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t('按命名空间筛选（可选）', 'Filter by namespace (optional)')}
+            <input
+              value={namespace}
+              maxLength={128}
+              placeholder={t('留空迁移全部命名空间', 'Leave empty for all namespaces')}
+              onChange={(e) => setNamespace(e.target.value)}
+            />
+          </label>
+          <label>
+            {t('指定单身份哈希（可选）', 'Single identity hash (optional)')}
+            <input
+              value={identityHash}
+              maxLength={64}
+              placeholder={t('64 位十六进制哈希', '64-character hex digest')}
+              onChange={(e) => setIdentityHash(e.target.value)}
+            />
+          </label>
+          <Button
+            disabled={
+              pending ||
+              !target ||
+              (Boolean(identityHash.trim()) && !/^[0-9a-f]{64}$/.test(identityHash.trim()))
+            }
+            onClick={() => void run(migrate)}
+          >
+            {t('开始流式热迁移', 'Start live migration')}
+          </Button>
+        </div>
+      )}
+      <Problem error={error} />
+    </Dialog>
+  )
+}
+
 async function reveal(config: Join) {
   const value = await request<{ token_id: string; join_token: string }>(
     'cluster/join/reveal',
@@ -477,7 +610,7 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
   const { session } = useAuth()
   const { t } = useUI()
   const [opts, set] = useState<JoinOptions>(() => ({
-    mode: 'docker',
+    mode: session.role === 'primary' ? 'package' : 'docker',
     endpoint: '',
     name: 'runbox-worker-' + crypto.randomUUID().slice(0, 8),
     image: 'full',
@@ -574,6 +707,9 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
               value={opts.mode}
               onChange={(e) => update({ mode: e.target.value as JoinOptions['mode'] })}
             >
+              <option value="package">
+                {t('系统包服务 (runbox join)', 'System package (runbox join)')}
+              </option>
               <option value="docker">Docker</option>
               <option value="native">{t('直接启动 runboxd', 'Local runboxd')}</option>
             </select>

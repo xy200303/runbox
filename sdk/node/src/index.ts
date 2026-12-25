@@ -1,6 +1,22 @@
 import { nodePath, origin, Routes } from './routes.js'
-import type { JoinConfig, NodeStatus, Route } from './routes.js'
-export type { JoinConfig, NodeStatus, Route } from './routes.js'
+import type {
+  IsolationTier,
+  JoinConfig,
+  NodeStatus,
+  PoolStats,
+  Route,
+  WorkspaceMigration,
+  WorkspaceMigrationResult,
+} from './routes.js'
+export type {
+  IsolationTier,
+  JoinConfig,
+  NodeStatus,
+  PoolStats,
+  Route,
+  WorkspaceMigration,
+  WorkspaceMigrationResult,
+} from './routes.js'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
@@ -10,9 +26,26 @@ import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRan
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const VERSION = '0.4.1'
+const VERSION = '0.5.0'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
+
+export const Isolation = {
+  Shared: 'shared',
+  Dedicated: 'dedicated',
+  Ephemeral: 'ephemeral',
+} as const
+
+export const PolicyIsolation = {
+  Shared: 0,
+  Dedicated: 1,
+  Ephemeral: 2,
+} as const
+
+export const PolicyRuntime = {
+  Runc: 0,
+  Runsc: 1,
+} as const
 
 export interface Identity {
   identity: string
@@ -21,10 +54,13 @@ export interface Identity {
 
 export interface ClientOptions {
   cluster?: boolean
+  allowHttpCluster?: boolean
   baseUrl: string
   token?: string
   identity?: string
   namespace?: string
+  isolation?: IsolationTier
+  stateless?: boolean
   fetch?: typeof fetch
 }
 
@@ -161,17 +197,36 @@ export function canonicalKey(selector: Identity): string {
 }
 
 class HttpClient {
+  protected readonly options: ClientOptions
   protected readonly routes?: Routes
   protected readonly baseUrl: string
   protected readonly token: string
   protected readonly identity?: Identity
+  protected readonly isolation?: IsolationTier
+  protected readonly stateless: boolean
+  protected readonly allowHttpCluster: boolean
   protected readonly fetchImpl: typeof fetch
 
   constructor(options: ClientOptions) {
+    this.options = options
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     if (!/^https?:\/\//.test(this.baseUrl)) {
       throw new Error('baseUrl must be an absolute http(s) URL')
     }
+    let isolation = options.isolation
+    if (isolation !== undefined && isolation !== 'shared' && isolation !== 'dedicated' && isolation !== 'ephemeral') {
+      throw new Error('isolation must be shared, dedicated or ephemeral')
+    }
+    const stateless = Boolean(options.stateless)
+    if (stateless) {
+      if (isolation !== undefined && isolation !== 'ephemeral') {
+        throw new Error('stateless mode requires ephemeral isolation')
+      }
+      isolation = 'ephemeral'
+    }
+    this.isolation = isolation
+    this.stateless = stateless
+    this.allowHttpCluster = Boolean(options.allowHttpCluster)
     this.token = options.token ?? ''
     if (options.identity !== undefined) {
       this.identity = { identity: options.identity, namespace: options.namespace }
@@ -181,7 +236,7 @@ class HttpClient {
     }
     if (options.cluster) {
       if (!this.token.trim()) throw new Error('cluster requires a token')
-      this.routes = new Routes(origin(this.baseUrl))
+      this.routes = new Routes(origin(this.baseUrl, this.allowHttpCluster), this.allowHttpCluster)
     }
     const send = options.fetch ?? globalThis.fetch
     this.fetchImpl = (url, init) => send(url, { ...init, redirect: 'error' })
@@ -206,18 +261,47 @@ class HttpClient {
     return this.baseUrl + path
   }
 
+  protected routeKey(identity: Identity): string {
+    const base = canonicalKey(identity)
+    return this.isolation ? `${base}:${this.isolation}` : base
+  }
+
   protected async route(identity = this.identity): Promise<Route> {
     if (!identity || !this.routes) throw new Error('cluster mode and identity required')
-    return this.routes.resolve(canonicalKey(identity), async () => {
-      const response = await this.fetchImpl(this.url('/v1/routes/resolve'), {
-        method: 'POST', headers: this.headers(identity), signal: AbortSignal.timeout(15000),
-      })
-      return this.parse<Route>(response)
-    })
+    const hasPayload = Boolean(this.isolation || this.stateless)
+    const body = hasPayload
+      ? JSON.stringify({
+          ...(this.isolation ? { isolation: this.isolation } : {}),
+          ...(this.stateless ? { stateless: true } : {}),
+        })
+      : undefined
+    return this.routes.resolve(
+      this.routeKey(identity),
+      async () => {
+        const response = await this.fetchImpl(this.url('/v1/routes/resolve'), {
+          method: 'POST',
+          headers: this.headers(identity, hasPayload ? { 'Content-Type': 'application/json' } : undefined),
+          body,
+          signal: AbortSignal.timeout(15000),
+        })
+        return this.parse<Route>(response)
+      },
+      this.stateless,
+    )
+  }
+
+  protected isSandboxPath(path: string): boolean {
+    return path === '/mcp' || (path.startsWith('/v1/') && path !== '/v1/capabilities' && path !== '/v1/routes/resolve')
   }
 
   protected async target(path: string, headers: Headers) {
-    if (!this.routes) return { url: this.url(path), headers }
+    if (!this.routes) {
+      if (this.isSandboxPath(path)) {
+        if (this.isolation) headers.set('X-Runbox-Isolation', this.isolation)
+        if (this.stateless) headers.set('X-Runbox-Stateless', 'true')
+      }
+      return { url: this.url(path), headers }
+    }
     const identity = {
       identity: headers.get('X-Runbox-Identity') ?? '',
       namespace: headers.get('X-Runbox-Namespace') ?? undefined,
@@ -226,26 +310,38 @@ class HttpClient {
     headers.delete('X-Runbox-Identity')
     headers.delete('X-Runbox-Namespace')
     headers.set('Authorization', 'Bearer ' + route.access_token)
-    return { url: route.endpoint + path, headers, key: canonicalKey(identity), token: route.access_token }
+    const uncached = this.stateless || route.one_shot || route.stateless
+    return {
+      url: route.endpoint + path,
+      headers,
+      key: uncached ? undefined : this.routeKey(identity),
+      token: uncached ? undefined : route.access_token,
+    }
   }
 
   protected async request(path: string, init: RequestInit): Promise<Response> {
-    if (!this.routes || !path.startsWith('/v1/') || path === '/v1/capabilities') {
+    if (!this.routes || !this.isSandboxPath(path)) {
+      if (!this.routes && this.isSandboxPath(path) && (this.isolation || this.stateless)) {
+        const headers = new Headers(init.headers)
+        if (this.isolation) headers.set('X-Runbox-Isolation', this.isolation)
+        if (this.stateless) headers.set('X-Runbox-Stateless', 'true')
+        return this.fetchImpl(this.url(path), { ...init, headers })
+      }
       return this.fetchImpl(this.url(path), init)
     }
     for (let attempt = 0; ; attempt++) {
       const { url, headers, key, token } = await this.target(path, new Headers(init.headers))
-      const replay = !attempt && !init.body && (init.method ?? 'GET') === 'GET'
+      const replay = Boolean(key) && !attempt && !init.body && (init.method ?? 'GET') === 'GET'
       let response: Response
       try {
         response = await this.fetchImpl(url, { ...init, headers })
       } catch (error) {
-        this.routes.forget(key!, token!)
+        if (key && token) this.routes.forget(key, token)
         if (replay && !init.signal?.aborted) continue
         throw error
       }
       if (response.status !== 401 && response.status !== 503) return response
-      this.routes.forget(key!, token!)
+      if (key && token) this.routes.forget(key, token)
       if (!replay) return response
       await response.body?.cancel()
     }
@@ -351,6 +447,7 @@ export interface Overview extends Workload {
     container?: Partial<Record<'memory_bytes' | 'memory_limit' | 'memory_peak' | 'oom_kills' |
       'pids' | 'pid_limit' | 'cpu_usage_us' | 'cpu_throttled_us' | 'cpu_cores' |
       'memory_high_events' | 'memory_max_events' | 'pid_limit_events', number>> & { network?: NetworkUsage }
+    pool?: PoolStats
   }
 }
 
@@ -435,6 +532,7 @@ export type PolicyField = 'max_identity_concurrency' | 'max_upload_bytes' | 'max
   | 'cpu_millis' | 'cpu_weight' | 'pids_max'
   | 'max_session_idle_seconds' | 'max_session_lifetime_seconds'
   | 'network_mode' | 'network_ingress_bytes_per_second' | 'network_egress_bytes_per_second'
+  | 'isolation_mode' | 'container_runtime' | 'idle_ttl_seconds'
 
 export type PolicyPatch = Partial<Record<PolicyField, number | null>>
 export type PolicyTarget = 'default' | { namespace: string } | { identityHash: string }
@@ -534,6 +632,11 @@ export class AdminClient extends HttpClient {
     return this.json('DELETE', nodePath(id))
   }
 
+  migrateWorkspaces(sourceNodeId: string, migration: WorkspaceMigration): Promise<WorkspaceMigrationResult> {
+    nodePath(migration.target_node_id)
+    return this.json('POST', nodePath(sourceNodeId) + '/migrate', migration)
+  }
+
   async listTokens(): Promise<TokenInfo[]> {
     return (await this.json<{ tokens: TokenInfo[] }>('GET', '/admin/v1/tokens')).tokens
   }
@@ -602,6 +705,16 @@ export class AdminClient extends HttpClient {
 }
 
 export class Client extends HttpClient {
+  /** Return a shallow client configured for a specific container isolation tier. */
+  withIsolation(isolation: IsolationTier, options: { stateless?: boolean } = {}): Client {
+    const clone = new Client({
+      ...this.options,
+      isolation,
+      stateless: options.stateless ?? false,
+    })
+    return Object.assign(clone, { routes: this.routes })
+  }
+
   /** Short-lived credentials for backends only. Never send access_token to browsers. */
   resolve(identity?: Identity): Promise<Route> {
     return this.route(identity)
@@ -690,7 +803,9 @@ export class Client extends HttpClient {
   async presign(request: TransferRequest, identity?: Identity): Promise<string> {
     const { url } = await this.json<{ url?: string }>('POST', '/v1/transfers', { ...request, presign: true }, identity)
     if (!this.routes && url?.startsWith('/v1/path?')) return this.url(url)
-    if (!url?.startsWith('https://')) throw new Error('missing or invalid Runbox presigned URL')
+    if (!url?.startsWith('https://') && !(this.allowHttpCluster && url?.startsWith('http://'))) {
+      throw new Error('missing or invalid Runbox presigned URL')
+    }
     return url
   }
 

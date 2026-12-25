@@ -368,8 +368,8 @@ func (r *Runner) Tasks(allows func(string) bool) []sandbox.TaskInfo {
 	for _, j := range list {
 		if allows(j.namespace) {
 			task := taskInfo(j, j.snapshot())
-			if task.Status == "running" {
-				task.PolicyChanged = r.Settings().Admission().JobPolicyChanged(j.owner, j.namespace, j.budget)
+			if task.Status == "running" && r.admission != nil {
+				task.PolicyChanged = r.admission.JobPolicyChanged(j.owner, j.namespace, j.budget)
 			}
 			out = append(out, task)
 		}
@@ -386,12 +386,14 @@ func (r *Runner) StopTask(ctx context.Context, id, actor, requestID string, allo
 	if j == nil || !allows(j.namespace, j.owner) {
 		return sandbox.TaskInfo{}, sandbox.NotFound("task not found")
 	}
-	event := audit.Event{Actor: actor, RequestID: requestID, Action: "task.stop.request", Target: id}
-	if j.namespace != "" {
-		event.Namespaces = []string{j.namespace}
-	}
-	if err := audit.Record(r.state.DB().WithContext(ctx), event); err != nil {
-		return sandbox.TaskInfo{}, err
+	if r.state != nil {
+		event := audit.Event{Actor: actor, RequestID: requestID, Action: "task.stop.request", Target: id}
+		if j.namespace != "" {
+			event.Namespaces = []string{j.namespace}
+		}
+		if err := audit.Record(r.state.DB().WithContext(ctx), event); err != nil {
+			return sandbox.TaskInfo{}, err
+		}
 	}
 	state, err := stopJob(ctx, j)
 	if err != nil {

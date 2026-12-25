@@ -38,12 +38,20 @@ func (s *Server) handleList(c *gin.Context) {
 }
 
 func (s *Server) handleDeleteWorkspace(c *gin.Context) {
-	identity, err := s.identity(c)
+	id, err := s.identity(c)
 	if err != nil {
 		s.fail(c, err)
 		return
 	}
-	if err := s.runner.DeleteWorkspace(c.Request.Context(), identity); err != nil {
+	if s.pool != nil {
+		if hostID, prepErr := s.runner.PrepareHostIdentity(c.Request.Context(), id, false); prepErr == nil {
+			if evictErr := s.pool.EvictIdentity(c.Request.Context(), hostID.Key, hostID.UID, false); evictErr != nil {
+				s.fail(c, evictErr)
+				return
+			}
+		}
+	}
+	if err := s.runner.DeleteWorkspace(c.Request.Context(), id); err != nil {
 		s.fail(c, err)
 		return
 	}

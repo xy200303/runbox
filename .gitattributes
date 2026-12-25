@@ -1,5 +1,8 @@
 *.go text eol=lf
 *.sh text eol=lf
+*.service text eol=lf
+*.spec text eol=lf
+deploy/packaging/*.env text eol=lf
 Dockerfile.* text eol=lf
 Makefile text eol=lf
 docs/benchmarks/data/**/*.json text eol=lf

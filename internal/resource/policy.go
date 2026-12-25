@@ -49,6 +49,9 @@ type Budget struct {
 	TimeoutSeconds         int64
 	SessionIdleSeconds     int64
 	SessionLifetimeSeconds int64
+	IsolationMode          int64
+	ContainerRuntime       int64
+	IdleTTLSeconds         int64
 	Kernel                 KernelLimits
 }
 
@@ -109,6 +112,18 @@ func ValidateField(name string, n int64) error {
 		if n > 1<<31-1 {
 			return invalid
 		}
+	case "isolation_mode":
+		if n > sandbox.PolicyIsolationEphemeral {
+			return invalid
+		}
+	case "container_runtime":
+		if n > sandbox.PolicyRuntimeRunsc {
+			return invalid
+		}
+	case "idle_ttl_seconds":
+		if n > 86400 || (n > 0 && n < 5) {
+			return invalid
+		}
 	default:
 		return sandbox.BadRequest("unknown resource policy field")
 	}
@@ -149,6 +164,12 @@ func (b *Budget) apply(values sandbox.PolicyValues) {
 			b.Kernel.CPUWeight = n
 		case "pids_max":
 			b.Kernel.PIDs = n
+		case "isolation_mode":
+			b.IsolationMode = n
+		case "container_runtime":
+			b.ContainerRuntime = n
+		case "idle_ttl_seconds":
+			b.IdleTTLSeconds = n
 		}
 	}
 }
@@ -177,6 +198,13 @@ func (a *Admission) budget(key, namespace string) Budget {
 	}
 	b.apply(a.rules[Scope{Namespace: namespace, Key: key}])
 	return b
+}
+
+// EffectiveBudget returns the merged policy budget for an identity without acquiring a slot.
+func (a *Admission) EffectiveBudget(key, namespace string) Budget {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.budget(key, namespace)
 }
 
 // JobPolicyChanged compares the execution limits captured at admission.

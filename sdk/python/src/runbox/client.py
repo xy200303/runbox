@@ -29,6 +29,15 @@ DEFAULT_TIMEOUT = 330.0
 CHUNK = 1 << 20
 
 
+class Isolation:
+    """Container isolation tiers managed by a host runboxd pool."""
+
+    SHARED = "shared"
+    DEDICATED = "dedicated"
+    EPHEMERAL = "ephemeral"
+    VALID = frozenset({SHARED, DEDICATED, EPHEMERAL})
+
+
 @dataclass
 class FileUpload:
     """A workspace-relative destination path and its data source.
@@ -86,19 +95,43 @@ class Client:
         *,
         namespace: Optional[str] = None,
         cluster: bool = False,
+        allow_http_cluster: bool = False,
+        isolation: Optional[str] = None,
+        stateless: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         if not self.base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an absolute http(s) URL")
-        if cluster and (not valid_origin(self.base_url) or not token.strip()):
+        if isolation is not None and isolation not in Isolation.VALID:
+            raise ValueError("isolation must be shared, dedicated or ephemeral")
+        if stateless:
+            if isolation is not None and isolation != Isolation.EPHEMERAL:
+                raise ValueError("stateless mode requires ephemeral isolation")
+            isolation = Isolation.EPHEMERAL
+        if cluster and (not valid_origin(self.base_url, allow_http=allow_http_cluster) or not token.strip()):
             raise ValueError("cluster requires an HTTPS controller origin and token")
-        self._routes = Routes(self.base_url) if cluster else None
+        self._allow_http_cluster = allow_http_cluster
+        self._routes = Routes(self.base_url, allow_http=allow_http_cluster) if cluster else None
         self.token = token
         if namespace is not None and identity is None:
             raise ValueError("namespace requires an identity")
         self.identity = Identity(identity, namespace) if identity is not None else None
+        self.isolation = isolation
+        self.stateless = stateless
         self.timeout = timeout
         self._pool = urllib3.PoolManager(maxsize=10, retries=False)
+
+    def with_isolation(self, isolation: str, *, stateless: bool = False) -> "Client":
+        """Return a shallow client view bound to a container isolation tier."""
+        if isolation not in Isolation.VALID:
+            raise ValueError("isolation must be shared, dedicated or ephemeral")
+        if stateless and isolation != Isolation.EPHEMERAL:
+            raise ValueError("stateless mode requires ephemeral isolation")
+        clone = object.__new__(Client)
+        clone.__dict__.update(self.__dict__)
+        clone.isolation = isolation
+        clone.stateless = stateless
+        return clone
 
     def close(self) -> None:
         self._pool.clear()
@@ -127,25 +160,49 @@ class Client:
             headers.update(extra)
         return headers
 
+    def _route_cache_key(self, selected: Identity) -> str:
+        key = selected.canonical_key()
+        return f"{key}:{self.isolation}" if self.isolation else key
+
     def resolve(self, identity: Optional[Identity] = None) -> Dict[str, Any]:
         """Return the short-lived route for backend use. Keep access_token private."""
         selected = self._resolve_identity(identity)
         if self._routes is None or selected is None:
             raise ValueError("cluster mode and identity required")
+        payload: Optional[Dict[str, Any]] = None
+        if self.isolation or self.stateless:
+            payload = {}
+            if self.isolation:
+                payload["isolation"] = self.isolation
+            if self.stateless:
+                payload["stateless"] = True
         return self._routes.resolve(
-            selected.canonical_key(),
-            lambda: self._json("POST", "/v1/routes/resolve", identity=selected, timeout=min(15, self.timeout)),
+            self._route_cache_key(selected),
+            lambda: self._json(
+                "POST", "/v1/routes/resolve", payload, identity=selected, timeout=min(15, self.timeout)
+            ),
+            bypass_cache=self.stateless,
         )
 
     def _target(self, path, headers):
-        if (self._routes is None or path in ("/v1/routes/resolve", "/v1/capabilities")
-                or not (path.startswith("/v1/") or path == "/mcp")):
+        is_sandbox = (path.startswith("/v1/") and path not in ("/v1/routes/resolve", "/v1/capabilities")) or path == "/mcp"
+        if self._routes is None or not is_sandbox:
+            if self._routes is None and is_sandbox and (self.isolation or self.stateless):
+                outgoing = headers.copy()
+                if self.isolation:
+                    outgoing["X-Runbox-Isolation"] = self.isolation
+                if self.stateless:
+                    outgoing["X-Runbox-Stateless"] = "true"
+                return self.base_url + path, outgoing, None
             return self.base_url + path, headers, None
         outgoing = headers.copy()
         selector = Identity(outgoing.pop("X-Runbox-Identity", ""), outgoing.pop("X-Runbox-Namespace", None))
         route = self.resolve(selector)
         outgoing["Authorization"] = "Bearer " + route["access_token"]
-        return route["endpoint"] + path, outgoing, (selector.canonical_key(), route["access_token"])
+        cache_ref = None if (self.stateless or route.get("one_shot") or route.get("stateless")) else (
+            self._route_cache_key(selector), route["access_token"]
+        )
+        return route["endpoint"] + path, outgoing, cache_ref
 
     def _request(self, method, path, *, headers, body=None, timeout=None, stream=False):
         for attempt in range(2):
@@ -326,7 +383,7 @@ class Client:
         url = result.get("url", "")
         if self._routes is None and url.startswith("/v1/path?"):
             return self.base_url + url
-        if not url.startswith("https://"):
+        if not url.startswith("https://") and not (self._allow_http_cluster and url.startswith("http://")):
             raise ValueError("missing or invalid Runbox presigned URL")
         return url
 

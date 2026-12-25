@@ -73,6 +73,9 @@ func (c *Controller) RotateSigningKey(ctx context.Context) (string, error) {
 			return errors.New("cluster signing key changed")
 		}
 		cl.PriorKey, cl.PriorUntil, cl.PublicKey = next.prior, next.until, pub
+		if c.seal != nil {
+			cl.SealedSeed = c.seal.Seal(nil, nil, priv.Seed(), []byte(cl.ID+"/seed"))
+		}
 		if err := tx.Save(&cl).Error; err != nil {
 			return err
 		}

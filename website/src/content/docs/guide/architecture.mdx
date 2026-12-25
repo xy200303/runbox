@@ -10,11 +10,11 @@ description: 从上传 LaTeX 文件到下载 PDF，图解 Runbox 的单机与集
 
 ## 从一台机器开始
 
-默认单机模式下，`runboxd` 直接接收业务请求、维护身份、执行命令并管理文件。SDK 无需选路。单机和集群使用同一套文件与执行接口，因此可以先[在本地跑通示例](/guide/quickstart)。
+单机模式下，宿主机 `runboxd` 监听 `:8099` 单一业务端口。SDK 无需选路即可直接访问。宿主机内部将请求分为两条通道：`/v1/path`、`/v1/archive` 和 `/v1/transfers` 预签名文件传输直接在宿主机本地磁盘完成；命令执行、终端和 `/mcp` 通过本机挂载的 Unix 域套接字 `exec.sock` 零缓冲转发给容器内的无状态执行器 `runbox-exec`。单机和集群共用同一套接口，可以先[在本地跑通示例](/guide/quickstart)。
 
 <Standalone lang="zh" />
 
-每次运行普通命令时，服务会启动 Linux 进程，无需为每个请求重新创建容器。进程结束后，挂载卷中的文件还在。下一条命令能读到上一条命令生成的文件，但新启动的 Python 进程不会自动记住上次定义的变量。
+宿主机容器池支持三种隔离形态。默认的 `shared` 模式使用常驻多租户容器，每个身份拥有独立 UID 和 `0700` 目录，无需为每次请求重建容器。`dedicated` 模式为单个身份按需启动独立容器，空闲超时后自动回收，下次请求到达时自动唤醒（Wake-on-Traffic）。`ephemeral` 模式提供一次性断网容器，支持 gVisor `runsc` 与后台空白预热池，任务结束立即销毁容器。
 
 ## 扩展到多台机器
 
@@ -31,13 +31,13 @@ description: 从上传 LaTeX 文件到下载 PDF，图解 Runbox 的单机与集
 
 | 问题 | 单机 | 集群 |
 | --- | --- | --- |
-| SDK 首先连接谁 | 直接连接单机服务 | 先问 Controller，再直连 Worker |
-| 文件存在哪里 | 本机的持久卷 | 所属 Worker 的独立持久卷 |
-| 身份和配置存在哪里 | 默认 SQLite，可选 PostgreSQL | Controller 用 PostgreSQL 保存节点归属、授权和策略。Worker 用本地 SQLite 记录用户映射等状态 |
-| 缓存怎么用 | 默认进程内存，可选 Redis | Controller 用 Redis 处理心跳、负载和调度协调 |
-| 何时考虑扩容 | 一台机器能承载当前任务 | 有多个独立工作区，需要把负载分散到多台机器 |
+| SDK 首先连接谁 | 直接连接单机服务 | 先向 Primary 或 Controller 解析路由，再直连归属宿主机 `:8099` |
+| 文件存在哪里 | 本机的持久卷 | 归属宿主机的本地工作区卷 |
+| 身份和配置存在哪里 | 默认 SQLite，可选 PostgreSQL | Primary 默认内置 SQLite（零外部依赖，且默认兼任计算节点）；多主高可用切换 PostgreSQL |
+| 缓存怎么用 | 默认进程内存，可选 Redis | 单主 Primary 默认用进程内存；多主高可用切换 Redis |
+| 何时考虑扩容 | 一台机器能承载当前任务 | 工作区或并发容器超出单机容量，需要横向扩展与在线热迁移 |
 
-`minimal`、`toolbox`、`full` 决定镜像中装了什么工具。`standalone`、`controller`、`worker` 决定进程承担什么职责。下面用到 XeLaTeX，因此执行编译的节点需要 `full` 镜像。
+`minimal`、`toolbox`、`full` 决定沙箱容器镜像中装了什么工具。`standalone`、`primary`、`controller`、`worker` 决定宿主机进程承担什么职责。下面用到 XeLaTeX，因此执行编译的节点需要 `full` 镜像。
 
 ## 跟着 Alice 编译一份报告
 
@@ -95,7 +95,7 @@ else:
     print(result.get("stderr", ""), result.get("stdout", ""))
 ```
 
-HTTP 请求成功表示服务返回了结果。编译是否成功还要看 `exit_code`。例如漏写一个大括号时，编译器可能返回非零退出码。Agent 可以读取 `out/report.log`，修改源文件后再试。涉及目录、交叉引用或多轮编译时可用 [latexmk 完整示例](/guide/latex)。
+HTTP 请求成功表示服务返回了结果。编译是否成功还要看 `exit_code`。例如漏写一个大括号时，编译器会返回非零退出码。Agent 可以按行读取编译器生成的诊断输出，修改源文件后再试。涉及目录、交叉引用或多轮编译时可用 [latexmk 完整示例](/guide/latex)。
 
 ### 第五步，取回 PDF
 
@@ -140,11 +140,12 @@ HTTP、WebSocket 和 MCP 是应用与 Runbox 通信的方式。MCP 允许 Agent 
 
 | 想了解的部分 | 仓库位置 |
 | --- | --- |
-| 服务启动、角色选择 | `cmd/runboxd`、`internal/config` |
-| HTTP、WebSocket、MCP 接口 | `internal/server` |
-| 凭证、身份、节点归属与调度 | `internal/auth`、`internal/identity`、`internal/node`、`internal/scheduler` |
-| 资源设置、执行器与会话 | `internal/settings`、`internal/resource`、`internal/runner`、`internal/executor`、`internal/session` |
+| 宿主机守护服务、运维 CLI、容器内无状态执行器 | `cmd/runboxd`、`cmd/runbox`、`cmd/runbox-exec`、`internal/config` |
+| 三态容器池、镜像拉取与 UDS 流式代理 | `internal/pool`、`internal/execauth` |
+| HTTP、双通道网关、WebSocket、MCP 接口 | `internal/server` |
+| 凭证、身份、内置主节点与跨机流式热迁移 | `internal/auth`、`internal/identity`、`internal/node`、`internal/scheduler` |
+| 资源设置、执行器、gVisor 自适应与会话 | `internal/settings`、`internal/resource`、`internal/runner`、`internal/executor`、`internal/session` |
 | 文件系统、GORM 数据库和缓存 | `internal/workspace`、`internal/fileops`、`internal/store`、`internal/infrastructure` |
-| 管理页面、SDK 和镜像 | `admin`、`sdk`、`deploy` |
+| 管理页面、SDK、镜像与 `.deb`/`.rpm` 打包 | `admin`、`sdk`、`deploy` |
 
 [打开源码](https://github.com/xy200303/runbox) · [阅读设计方案](https://github.com/xy200303/runbox/blob/main/docs/design-v0.4.0.zh-CN.md)

@@ -102,6 +102,9 @@ func (s *Server) resourcePolicy(c *gin.Context) {
 		if s.controller != nil {
 			s.controller.NotifyWorkers()
 		}
+		if s.pool != nil {
+			s.pool.PublishPolicy(ctx, t, view.Overrides)
+		}
 	} else {
 		view = s.policy.Admission().Policy(t)
 		view.KernelAvailable = available.Kernel

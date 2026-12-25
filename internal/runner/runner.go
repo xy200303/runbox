@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xy200303/runbox/internal/config"
@@ -34,8 +35,16 @@ type Runner struct {
 
 	root, workspacesRoot, stateRoot string
 	settings                        *settings.Service
+	admission                       *resource.Admission
 	roots                           sync.Map // identity hash -> *workspaceRoot
 	work                            *activities
+
+	stateless        bool
+	tenantMode       string
+	subjectMu        sync.Mutex
+	boundSubject     string
+	gvisor           bool
+	lastActivityNano atomic.Int64
 }
 
 // New opens the persisted identity registry and prepares the data roots.
@@ -86,6 +95,7 @@ func Open(opts config.Runner, persistence config.Persistence, logger *slog.Logge
 		groups.Close()
 		return nil, fmt.Errorf("load execution settings: %w", err)
 	}
+	runner.admission = runner.settings.Admission()
 	runner.identities, err = identity.Restore(runner.state, opts.UIDMin, opts.UIDMax, logger)
 	if err != nil {
 		groups.Close()
@@ -102,21 +112,28 @@ func Open(opts config.Runner, persistence config.Persistence, logger *slog.Logge
 // State returns the shared state store for service composition.
 func (r *Runner) State() *store.Store { return r.state }
 
-func (r *Runner) Settings() *settings.Service { return r.settings }
+func (r *Runner) Settings() *settings.Service    { return r.settings }
+func (r *Runner) Admission() *resource.Admission { return r.admission }
+func (r *Runner) IsStateless() bool              { return r != nil && r.stateless }
 
-// Close releases the state database.
+// Close releases the state database and active helpers.
 func (r *Runner) Close() error {
-	if r == nil || r.identities == nil {
+	if r == nil || (r.identities == nil && !r.stateless) {
 		return nil
 	}
-	r.settings.Admission().Close()
+	if r.admission != nil {
+		r.admission.Close()
+	}
 	r.work.close()
 	r.files.Close()
 	if r.groups.Capabilities().Network {
 		r.Fence()
 	}
 	r.groups.Close()
-	return r.identities.Close()
+	if r.identities != nil {
+		return r.identities.Close()
+	}
+	return nil
 }
 
 // Enabled satisfies sandbox.Backend.
@@ -127,6 +144,16 @@ func (r *Runner) Enabled() bool { return r != nil }
 func (r *Runner) Ready(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.stateless {
+		info, err := os.Stat(r.workspacesRoot)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a directory", r.workspacesRoot)
+		}
+		return nil
 	}
 	for _, dir := range []string{r.root, r.workspacesRoot, r.stateRoot} {
 		info, err := os.Stat(dir)
@@ -169,7 +196,7 @@ func resolve(ctx context.Context, id sandbox.Identity) (identity.Caller, error) 
 // prepare runs only on first creation. Read-only requests never
 // allocate a UID or recreate a deleted workspace.
 func (r *Runner) prepare(caller identity.Caller, group string) (string, int, error) {
-	if err := r.settings.Admission().CheckAllocation(r.workspacesRoot); err != nil {
+	if err := r.admission.CheckAllocation(r.workspacesRoot); err != nil {
 		return "", 0, err
 	}
 	uid, err := r.identities.Assign(caller)
@@ -195,6 +222,9 @@ func (r *Runner) prepare(caller identity.Caller, group string) (string, int, err
 }
 
 func (r *Runner) workspace(key string) string {
+	if r.stateless && r.tenantMode == TenantSingle {
+		return r.workspacesRoot
+	}
 	return filepath.Join(r.workspacesRoot, key)
 }
 
@@ -226,11 +256,19 @@ func (r *Runner) LastSeen(key string) time.Time { return r.identities.LastSeen(k
 // Fence is terminal. Stop active job contexts and drop worker processes before
 // releasing a node whose controller lease could no longer be renewed.
 func (r *Runner) Fence() {
-	r.settings.Admission().Close()
+	if r.admission != nil {
+		r.admission.Close()
+	}
 	r.work.cancel()
 	r.files.Close()
 	r.roots.Range(func(key, value any) bool {
-		uid, ok := r.identities.Lookup(key.(string))
+		var uid int
+		var ok bool
+		if r.identities != nil {
+			uid, ok = r.identities.Lookup(key.(string))
+		} else if entry, valid := value.(*workspaceRoot); valid && entry.uid > 0 {
+			uid, ok = entry.uid, true
+		}
 		if ok && executor.CanDropPrivileges() {
 			if err := executor.ReapUID(uid); err != nil {
 				r.log.Error("worker fencing failed", "error", err)
