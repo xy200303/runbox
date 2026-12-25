@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/xy200303/runbox/sdk/go"
+	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 // test_sdks.py supplies both localhost addresses from the same disposable image.
@@ -171,7 +171,7 @@ func TestLiveSDK(t *testing.T) {
 		t.Fatal("revoked token accepted", err)
 	}
 	rows, err := admin.ListTokens(ctx)
-	if err != nil || len(rows) < 4 {
+	if err != nil || len(rows) < 3 {
 		t.Fatal("token listing failed", err)
 	}
 	events, err := admin.ListAudit(ctx)

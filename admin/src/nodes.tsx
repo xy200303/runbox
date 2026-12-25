@@ -32,7 +32,7 @@ import {
 
 type Choice = {
   worker: Worker
-  action: 'approve' | 'drain' | 'resume' | 'relocate' | 'migrate' | 'remove'
+  action: 'approve' | 'drain' | 'resume' | 'migrate' | 'remove'
 }
 export function NodeTable({
   nodes,
@@ -101,12 +101,6 @@ export function NodeTable({
                   )}
                   <br />
                   {t('租约到期', 'Lease expiry')} {date(node.lease_until)}
-                  {node.restore_until && (
-                    <>
-                      <br />
-                      {t('恢复凭据到期', 'Recovery grant expiry')} {date(node.restore_until)}
-                    </>
-                  )}
                   <br />
                   {t('剩余空间', 'Free space')} {bytes(node.volume?.bytes_free)}
                   <br />
@@ -148,22 +142,14 @@ export function NodeTable({
                     {node.local ? t('暂停本机调度', 'Pause local') : t('排空', 'Drain')}
                   </button>
                 )}
-                {node.status === 'draining' &&
-                  (node.last_heartbeat ? (
-                    <button
-                      className="link"
-                      onClick={() => manage({ worker: node, action: 'resume' })}
-                    >
-                      {node.local ? t('开启本机调度', 'Enable local') : t('恢复调度', 'Resume')}
-                    </button>
-                  ) : (
-                    <button
-                      className="link"
-                      onClick={() => manage({ worker: node, action: 'relocate' })}
-                    >
-                      {t('迁移或恢复', 'Recover volume')}
-                    </button>
-                  ))}
+                {node.status === 'draining' && node.last_heartbeat && (
+                  <button
+                    className="link"
+                    onClick={() => manage({ worker: node, action: 'resume' })}
+                  >
+                    {node.local ? t('开启本机调度', 'Enable local') : t('恢复调度', 'Resume')}
+                  </button>
+                )}
                 {nodes.length > 1 && node.assignments > 0 && node.last_heartbeat && (
                   <button
                     className="link"
@@ -192,12 +178,40 @@ export function NodeTable({
 
 export function Nodes() {
   const { t } = useUI()
-  const { can } = useAuth()
-  const nodes = useAdmin<{ nodes: Worker[] }>('nodes', true, 15000)
-  const join = useAdmin<Join>('cluster/join', true, 15000)
+  const { can, cluster } = useAuth()
+  const nodes = useAdmin<{ nodes: Worker[] }>('nodes', cluster, 15000)
+  const join = useAdmin<Join>('cluster/join', cluster, 15000)
   const [dialog, show] = useState<'add' | 'policy' | null>(null)
   const [choice, setChoice] = useState<Choice | null>(null)
   const [filter, setFilter] = useState('')
+
+  if (!cluster) {
+    const promoteCmd = `runbox cluster init --advertise ${location.origin} --restart`
+    return (
+      <>
+        <Title
+          title={t('集群节点', 'Cluster Nodes')}
+          description={t(
+            '当前运行在单机服务模式（内置 SQLite）。需要横向扩容多台机器时，执行下方一行命令即可无损开启集群从节点接入。',
+            'Running as a single-host server. Run the one-line command below on this host whenever you are ready to enroll additional Worker hosts.'
+          )}
+        />
+        <section className="panel p-5 grid gap-3">
+          <strong>
+            {t(
+              '一键开启集群主节点（保留全部现有空间与工作区数据）',
+              'Enable Cluster Mode (preserves all existing spaces & workspaces)'
+            )}
+          </strong>
+          <div className="secret-output">
+            <code>{promoteCmd}</code>
+            <CopyButton text={promoteCmd} />
+          </div>
+        </section>
+      </>
+    )
+  }
+
   const current = nodes.data?.nodes ?? []
   const list = current.filter((n) =>
     [n.node_id, n.endpoint, n.volume_id, n.status].some((s) =>
@@ -262,9 +276,6 @@ export function Nodes() {
           )}
         </section>
       )}
-      {choice?.action === 'relocate' && (
-        <RecoverVolume worker={choice.worker} close={() => setChoice(null)} />
-      )}
       {choice?.action === 'migrate' && (
         <MigrateWorkspaces
           worker={choice.worker}
@@ -274,7 +285,7 @@ export function Nodes() {
           close={() => setChoice(null)}
         />
       )}
-      {choice && choice.action !== 'relocate' && choice.action !== 'migrate' && (
+      {choice && choice.action !== 'migrate' && (
         <Confirm
           title={labels[choice.action]}
           close={() => setChoice(null)}
@@ -317,88 +328,6 @@ export function Nodes() {
         <AddWorker key={config.token_id} config={config} nodes={current} close={close} />
       )}
     </>
-  )
-}
-
-function RecoverVolume({ worker, close }: { worker: Worker; close: () => void }) {
-  const { t } = useUI()
-  const { run, error, pending } = useAction()
-  const [endpoint, setEndpoint] = useState(worker.endpoint)
-  const [volume, setVolume] = useState('')
-  const [fenced, setFenced] = useState(false)
-  const [grant, setGrant] = useState<{ restore_token: string; expires_at: string }>()
-  async function recover() {
-    const result = await request<{ restore_token: string; expires_at: string }>(
-      'nodes/' + encodeURIComponent(worker.node_id) + '/relocate',
-      'POST',
-      { volume_id: volume, endpoint: origin(endpoint), source_fenced: fenced }
-    )
-    setGrant(result)
-    await refresh('nodes', 'audit')
-  }
-  return (
-    <Dialog
-      title={t('迁移或恢复数据卷', 'Recover volume')}
-      onClose={close}
-      closeLabel={t('关闭', 'Close')}
-    >
-      {grant ? (
-        <>
-          <p>
-            {t(
-              '将下方凭据作为 RUNBOX_RESTORE_TOKEN 注入目标 Worker，移除原加入凭据。挂载已核对的原卷后启动。',
-              'Mount the verified volume and start the destination Worker with RUNBOX_RESTORE_TOKEN. Remove the join credential.'
-            )}
-          </p>
-          <div className="secret-output">
-            <code>{grant.restore_token}</code>
-            <CopyButton text={grant.restore_token} />
-          </div>
-          <p>
-            {t('仅显示一次，过期时间', 'Shown once. Expires')} {date(grant.expires_at)}
-          </p>
-          <p>
-            {t(
-              '首次心跳成功后移除恢复凭据，确认策略同步后恢复调度。',
-              'Remove the recovery credential after the first heartbeat. Resume placement once policies are in sync.'
-            )}
-          </p>
-        </>
-      ) : (
-        <>
-          <p className="warning">
-            {t(
-              '先停止源 Worker 并隔离其存储访问。等待租约到期至少 5 秒。此操作撤销原节点凭据，文件需自行离线迁移。',
-              'Stop the old Worker and fence its storage. Wait five seconds past lease expiry. This revokes its credentials. Transfer the volume offline.'
-            )}
-          </p>
-          {worker.lease_until && (
-            <p>
-              {t('原租约到期', 'Source lease expires')} {date(worker.lease_until)}
-            </p>
-          )}
-          <label>
-            {t('目标 Worker 地址', 'Destination HTTPS origin')}
-            <input type="url" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-          </label>
-          <label>
-            {t('输入卷标识确认', 'Enter volume ID to confirm')} <code>{worker.volume_id}</code>
-            <input autoComplete="off" value={volume} onChange={(e) => setVolume(e.target.value)} />
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={fenced} onChange={(e) => setFenced(e.target.checked)} />
-            {t('已确认源端无法再写入此卷', 'I have fenced the source from the volume')}
-          </label>
-          <Button
-            disabled={pending || !fenced || volume !== worker.volume_id || !endpoint}
-            onClick={() => void run(recover)}
-          >
-            {t('签发一次性恢复凭据', 'Issue one-time recovery token')}
-          </Button>
-        </>
-      )}
-      <Problem error={error} />
-    </Dialog>
   )
 }
 

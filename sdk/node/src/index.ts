@@ -26,7 +26,7 @@ import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRan
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const VERSION = '0.5.1'
+const VERSION = '0.6.0'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 
@@ -376,15 +376,35 @@ export interface AdminClientOptions {
   fetch?: typeof fetch
 }
 
-export interface TokenGrant {
-  purpose: 'admin' | 'business'
-  permissions: string[]
+export interface SpaceSpec {
+  name: string
+  workspace_dir?: string
+  isolated?: boolean
+  isolation?: IsolationTier
+  image?: string
+  cpus?: number
+  memory_mb?: number
+  pids?: number
+  network_none?: boolean
+  runtime?: 'runc' | 'runsc'
+  idle_ttl_seconds?: number
+  default_timeout_seconds?: number
+  max_upload_bytes?: number
+  retention_seconds?: number
+}
+
+export type SpacePatch = Partial<Omit<SpaceSpec, 'name'>>
+
+export interface TokenGrant extends Partial<SpaceSpec> {
+  purpose?: 'master' | 'admin' | 'business'
+  permissions?: string[]
   namespaces?: string[]
   expires_at?: string
 }
 
 export interface TokenInfo extends TokenGrant {
   id: string
+  is_master?: boolean
   created_at: string
   last_used_at?: string
   revoked_at?: string
@@ -574,9 +594,11 @@ function monitorQuery(filters: Record<string, string | number | undefined>): str
   return encoded ? '?' + encoded : ''
 }
 
-function tokenPath(id: string): string {
-  if (!/^tok_[a-zA-Z0-9_.-]{1,124}$/.test(id)) throw new Error('invalid token id')
-  return '/admin/v1/tokens/' + id
+function tokenPath(idOrName: string): string {
+  if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(idOrName) || idOrName === '.' || idOrName === '..') {
+    throw new Error('invalid token id or space name')
+  }
+  return '/admin/v1/tokens/' + encodeURIComponent(idOrName)
 }
 
 /** A separate credential and connection endpoint for management requests. */
@@ -622,12 +644,6 @@ export class AdminClient extends HttpClient {
     return this.json('POST', nodePath(id) + '/resume')
   }
 
-  relocateNode(
-    id: string, options: { volume_id: string; endpoint: string; source_fenced: boolean }
-  ): Promise<{ restore_token: string; expires_at: string }> {
-    return this.json('POST', nodePath(id) + '/relocate', options)
-  }
-
   removeNode(id: string): Promise<void> {
     return this.json('DELETE', nodePath(id))
   }
@@ -645,12 +661,21 @@ export class AdminClient extends HttpClient {
     return this.json('POST', '/admin/v1/tokens', grant)
   }
 
-  rotateToken(id: string): Promise<IssuedToken> {
-    return this.json('POST', tokenPath(id) + '/rotate')
+  createSpaceToken(spec: SpaceSpec): Promise<IssuedToken> {
+    if (!spec?.name?.trim()) throw new Error('space name is required')
+    return this.json('POST', '/admin/v1/tokens', spec)
   }
 
-  revokeToken(id: string): Promise<void> {
-    return this.json('DELETE', tokenPath(id))
+  updateSpaceToken(idOrName: string, patch: SpacePatch): Promise<TokenInfo> {
+    return this.json('PATCH', tokenPath(idOrName), patch)
+  }
+
+  rotateToken(idOrName: string): Promise<IssuedToken> {
+    return this.json('POST', tokenPath(idOrName) + '/rotate')
+  }
+
+  revokeToken(idOrName: string): Promise<void> {
+    return this.json('DELETE', tokenPath(idOrName))
   }
 
   overview(namespace?: string): Promise<Overview> {

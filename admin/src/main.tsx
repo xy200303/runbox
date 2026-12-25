@@ -37,7 +37,6 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
   const { t } = useUI()
   const { pending, error, run } = useAction()
   const [show, setShow] = useState(false)
-  const secure = location.protocol === 'https:'
   return (
     <main className="sign-in">
       <div className="sign-in-form">
@@ -53,30 +52,25 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
             const value = field.value.trim()
             field.value = ''
             setShow(false)
-            if (value && secure)
+            if (value)
               void run(async () =>
                 login(await request<Session>('session', 'POST', undefined, value))
               )
           }}
         >
-          <h1>{t('登录 Runbox Admin', 'Sign in to Runbox Admin')}</h1>
+          <h1>{t('登录 Runbox 管理台', 'Sign in to Runbox Admin')}</h1>
           <p className="muted">
             {t(
-              '使用管理 Token 查看节点、任务和资源配置。',
-              'Use a management token to access your deployment.'
+              '输入宿主机主 RUNBOX_TOKEN（可在终端执行 runbox token 查看）以管理业务空间、容器与节点。',
+              'Enter your host master RUNBOX_TOKEN (run `runbox token` on the host) to manage spaces, containers and nodes.'
             )}
           </p>
-          {!secure && (
-            <div className="problem">
-              {t('请通过 HTTPS 访问管理端。', 'Open the management endpoint over HTTPS.')}
-            </div>
-          )}
           {expired && !error && (
             <p role="status">
               {t('会话已结束，请重新登录。', 'Your session ended. Please sign in again.')}
             </p>
           )}
-          <label htmlFor="credential">{t('管理 Token', 'Management token')}</label>
+          <label htmlFor="credential">{t('主密钥 (RUNBOX_TOKEN)', 'Master RUNBOX_TOKEN')}</label>
           <div className="secret-input">
             <KeyRound />
             <Input
@@ -84,10 +78,10 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
               name="credential"
               autoComplete="off"
               spellCheck={false}
-              disabled={!secure || pending}
+              disabled={pending}
               type={show ? 'text' : 'password'}
               required
-              placeholder={t('粘贴管理 Token', 'Paste a token')}
+              placeholder={t('粘贴主 RUNBOX_TOKEN', 'Paste master RUNBOX_TOKEN')}
             />
             <button
               type="button"
@@ -99,12 +93,12 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
             </button>
           </div>
           <Problem error={error} />
-          <Button type="submit" className="w-full h-11" disabled={pending || !secure}>
+          <Button type="submit" className="w-full h-11" disabled={pending}>
             {t('登录', 'Sign in')}
             <ArrowRight />
           </Button>
         </form>
-        <footer>{t('仅限已授权的管理员访问', 'Authorized administrators only')}</footer>
+        <footer>{t('单端口 :8099 统一管理与沙箱网关', 'Single-port :8099 unified gateway')}</footer>
       </div>
       <div className="blueprint" aria-hidden="true">
         <svg viewBox="0 0 640 650" fill="none">
@@ -120,8 +114,8 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
                 key={i}
                 transform={'translate(0 ' + i * 26 + ')'}
                 opacity={1 - i * 0.17}
-                d="M-166 -16L0 -99L166 -16L0 67Z"
                 fill="#2758e1"
+                d="M-166 -16L0 -99L166 -16L0 67Z"
               />
             ))}
             <path d="M-166 -16L0 67V171L-166 88Z" fill="#679bff" fillOpacity=".78" />
@@ -146,6 +140,50 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
   )
 }
 
+function WorkloadsHub() {
+  const { t } = useUI()
+  const { can } = useAuth()
+  const hasMonitor = can('monitor.read')
+  const hasSettings = can('settings.read')
+  const [tab, setTab] = useState<'tasks' | 'workspaces' | 'settings'>(
+    hasMonitor ? 'tasks' : 'settings'
+  )
+  const activeTab = !hasMonitor && tab !== 'settings' ? 'settings' : tab
+  return (
+    <div className="grid gap-5">
+      <div className="flex flex-wrap gap-2">
+        {hasMonitor && (
+          <>
+            <Button
+              variant={activeTab === 'tasks' ? 'default' : 'outline'}
+              onClick={() => setTab('tasks')}
+            >
+              {t('后台任务', 'Background Jobs')}
+            </Button>
+            <Button
+              variant={activeTab === 'workspaces' ? 'default' : 'outline'}
+              onClick={() => setTab('workspaces')}
+            >
+              {t('工作区与身份', 'Workspaces')}
+            </Button>
+          </>
+        )}
+        {hasSettings && (
+          <Button
+            variant={activeTab === 'settings' ? 'default' : 'outline'}
+            onClick={() => setTab('settings')}
+          >
+            {t('全局容量与清理', 'Host Limits & Cleanup')}
+          </Button>
+        )}
+      </div>
+      {activeTab === 'tasks' && hasMonitor && <Tasks />}
+      {activeTab === 'workspaces' && hasMonitor && <Tenants />}
+      {activeTab === 'settings' && hasSettings && <SettingsPage />}
+    </div>
+  )
+}
+
 function Shell({ signOut }: { signOut: () => void }) {
   const { can, cluster, session } = useAuth()
   const { t } = useUI()
@@ -154,7 +192,13 @@ function Shell({ signOut }: { signOut: () => void }) {
   const [series, sample] = useState<Array<{ time: string; running: number; queued: number }>>([])
   const { run, error } = useAction()
   const pages = usePages()
-  const current = pages.find((p) => '#' + p.id === hash) ?? pages[0]
+  const normalizedHash =
+    hash === '#tokens' || hash === '#audit'
+      ? '#spaces'
+      : hash === '#tasks' || hash === '#tenants' || hash === '#settings'
+        ? '#workloads'
+        : hash
+  const current = pages.find((p) => '#' + p.id === normalizedHash) ?? pages[0]
   const page = current?.id || ''
   const watchNodes = cluster && can('nodes.read')
   const allowed = watchNodes || can('monitor.read')
@@ -235,13 +279,9 @@ function Shell({ signOut }: { signOut: () => void }) {
           <Problem error={error} />
           <Suspense fallback={<Pending loading error={null} />}>
             {page === 'overview' && <Dashboard series={series} />}
+            {page === 'spaces' && <Access />}
+            {page === 'workloads' && <WorkloadsHub />}
             {page === 'nodes' && <Nodes />}
-            {page === 'tasks' && <Tasks />}
-            {page === 'tenants' && <Tenants />}
-            {page === 'settings' && <SettingsPage />}
-            {(page === 'tokens' || page === 'audit') && (
-              <Access key={page} audit={page === 'audit'} />
-            )}
             {!current && (
               <Empty>
                 {t('当前 Token 没有可查看的页面。', 'No views are available for this token.')}{' '}

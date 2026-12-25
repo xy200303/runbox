@@ -1,0 +1,50 @@
+ARG GO_VERSION=1.26.10
+ARG DEBIAN_VERSION=bookworm-slim
+
+FROM --platform=$BUILDPLATFORM node:24-alpine AS admin-build
+WORKDIR /admin
+COPY admin/package.json admin/package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY admin/index.html admin/tsconfig.json admin/vite.config.ts ./
+COPY admin/src/ src/
+COPY admin/public/ public/
+RUN npm run build
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY sdk/go/go.mod sdk/go/go.sum ./sdk/go/
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+COPY admin/embed.go admin/
+COPY --from=admin-build /admin/assets/dist/ admin/assets/dist/
+COPY sdk/go/ sdk/go/
+ARG VERSION=dev
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runbox-exec ./cmd/runbox-exec
+
+FROM debian:${DEBIAN_VERSION} AS minimal
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    RUNBOX_ROOT=/workspace RUNBOX_ADDR=:8099
+ARG APT_MIRROR
+ARG PIP_MIRROR
+ARG NPM_MIRROR
+RUN --mount=type=bind,source=deploy/docker/install/minimal.sh,target=/install.sh sh /install.sh
+
+FROM minimal AS toolbox
+ARG NPM_REGISTRY=https://registry.npmjs.org
+RUN --mount=type=bind,source=deploy/docker/install/toolbox.sh,target=/install.sh sh /install.sh
+
+WORKDIR /workspace
+EXPOSE 8099
+COPY deploy/docker/healthcheck.sh /usr/local/lib/runbox/healthcheck.sh
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["sh", "/usr/local/lib/runbox/healthcheck.sh"]
+COPY --from=build /out/runboxd /usr/local/bin/runboxd
+COPY --from=build /out/runbox-exec /usr/local/bin/runbox-exec
+ENTRYPOINT ["/usr/local/bin/tini", "--", "/usr/local/bin/runboxd"]

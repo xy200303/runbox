@@ -22,10 +22,13 @@ def _node_path(node_id: str) -> str:
     return "/admin/v1/nodes/" + node_id
 
 
-def _token_path(token_id: str) -> str:
-    if not re.fullmatch(r"tok_[a-zA-Z0-9_.-]{1,124}", token_id):
-        raise ValueError("invalid token id")
-    return "/admin/v1/tokens/" + token_id
+def _token_path(token_or_space: str) -> str:
+    if (
+        token_or_space in (".", "..")
+        or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", token_or_space)
+    ):
+        raise ValueError("invalid token id or space name")
+    return "/admin/v1/tokens/" + urllib.parse.quote(token_or_space, safe="")
 
 
 def _policy_path(namespace: Optional[str], identity_hash: Optional[str]) -> str:
@@ -107,13 +110,6 @@ class AdminClient:
     def resume_node(self, node_id: str) -> None:
         self._http._json("POST", _node_path(node_id) + "/resume")
 
-    def relocate_node(
-        self, node_id: str, *, volume_id: str, endpoint: str, source_fenced: bool
-    ) -> Dict[str, str]:
-        return self._http._json("POST", _node_path(node_id) + "/relocate", {
-            "volume_id": volume_id, "endpoint": endpoint, "source_fenced": source_fenced,
-        })
-
     def remove_node(self, node_id: str) -> None:
         self._http._json("DELETE", _node_path(node_id))
 
@@ -136,6 +132,64 @@ class AdminClient:
     def list_tokens(self) -> List[Dict[str, Any]]:
         return self._http._json("GET", "/admin/v1/tokens")["tokens"]
 
+    def create_space_token(
+        self,
+        name: str,
+        *,
+        workspace_dir: str = "",
+        isolated: bool = False,
+        isolation: str = "",
+        image: str = "",
+        cpus: float = 0.0,
+        memory_mb: int = 0,
+        pids: int = 0,
+        network_none: bool = False,
+        runtime: str = "",
+        idle_ttl_seconds: int = 0,
+        default_timeout_seconds: int = 0,
+        max_upload_bytes: int = 0,
+        retention_seconds: int = 0,
+        expires_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Issue an isolated business space RUNBOX_TOKEN."""
+        if not name or not name.strip():
+            raise ValueError("space name is required")
+        payload: Dict[str, Any] = {"name": name.strip()}
+        if workspace_dir:
+            payload["workspace_dir"] = workspace_dir
+        if isolated:
+            payload["isolated"] = True
+        if isolation:
+            payload["isolation"] = isolation
+        if image:
+            payload["image"] = image
+        if cpus > 0:
+            payload["cpus"] = cpus
+        if memory_mb > 0:
+            payload["memory_mb"] = memory_mb
+        if pids > 0:
+            payload["pids"] = pids
+        if network_none:
+            payload["network_none"] = True
+        if runtime:
+            payload["runtime"] = runtime
+        if idle_ttl_seconds > 0:
+            payload["idle_ttl_seconds"] = idle_ttl_seconds
+        if default_timeout_seconds > 0:
+            payload["default_timeout_seconds"] = default_timeout_seconds
+        if max_upload_bytes > 0:
+            payload["max_upload_bytes"] = max_upload_bytes
+        if retention_seconds > 0:
+            payload["retention_seconds"] = retention_seconds
+        if expires_at is not None:
+            payload["expires_at"] = expires_at
+        return self._http._json("POST", "/admin/v1/tokens", payload)
+
+    def update_space_token(self, token_or_space: str, **patch: Any) -> Dict[str, Any]:
+        """Update workspace_dir or container limits of a space token in-place."""
+        clean = {k: v for k, v in patch.items() if v is not None}
+        return self._http._json("PATCH", _token_path(token_or_space), clean)
+
     def create_token(
         self,
         purpose: str,
@@ -154,11 +208,11 @@ class AdminClient:
             payload["expires_at"] = expires_at
         return self._http._json("POST", "/admin/v1/tokens", payload)
 
-    def rotate_token(self, token_id: str) -> Dict[str, Any]:
-        return self._http._json("POST", _token_path(token_id) + "/rotate")
+    def rotate_token(self, token_or_space: str) -> Dict[str, Any]:
+        return self._http._json("POST", _token_path(token_or_space) + "/rotate")
 
-    def revoke_token(self, token_id: str) -> None:
-        self._http._json("DELETE", _token_path(token_id))
+    def revoke_token(self, token_or_space: str) -> None:
+        self._http._json("DELETE", _token_path(token_or_space))
 
     def list_audit(self) -> List[Dict[str, Any]]:
         return self._http._json("GET", "/admin/v1/audit")["events"]

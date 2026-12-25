@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       full:
-        description: Include kernel, container, cluster, admin and toolchain tests
+        description: Include container, cluster, admin and toolchain tests
         type: boolean
         default: false
   workflow_call:
@@ -28,9 +28,13 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)"
       - name: vet
-        run: go vet ./...
+        run: |
+          go vet ./...
+          (cd sdk/go && go vet ./...)
       - name: test
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          (cd sdk/go && go test -race ./...)
 
   python:
     runs-on: ubuntu-latest
@@ -90,32 +94,6 @@ jobs:
           name: runbox-website
           path: website/dist/public
 
-  kernel:
-    if: inputs.full
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.26.x"
-          cache: true
-      - name: prepare a disposable Linux guest
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static cpio clang libbpf-dev linux-libc-dev
-          cd "$RUNNER_TEMP"
-          image=$(LC_ALL=C apt-cache depends linux-image-virtual | awk '/Depends: linux-image-[0-9].*-generic$/ {print $2; exit}')
-          test -n "$image"
-          apt-get download "$image"
-          dpkg-deb -x "$image"_*.deb guest-kernel
-          echo "KERNEL_IMAGE=$RUNNER_TEMP/guest-kernel/boot/vmlinuz-${image#linux-image-}" >> "$GITHUB_ENV"
-      - name: verify cgroup v2 and BPF enforcement inside QEMU
-        run: |
-          export BPF_OBJECT="$RUNNER_TEMP/policy.bpf.o"
-          /usr/bin/clang -O2 -g -target bpfel -I/usr/include/$(uname -m)-linux-gnu \
-            -c deploy/network/policy.bpf.c -o "$BPF_OBJECT"
-          sh tests/kernel/run.sh
-
   docker:
     if: inputs.full
     runs-on: ubuntu-latest
@@ -127,16 +105,16 @@ jobs:
           python-version: "3.11"
       - name: check matching service, SDK, admin and website versions
         run: |
-          version=$(python validation/verify_release.py)
+          version=$(python scripts/verify_release.py)
           echo "RUNBOX_CI_VERSION=$version" >> "$GITHUB_ENV"
       - name: check all image definitions
         run: |
-          docker build --check -f deploy/Dockerfile.minimal .
-          docker build --check -f deploy/Dockerfile.toolbox .
-          docker build --check -f deploy/Dockerfile.full .
+          docker build --check -f deploy/docker/Dockerfile.minimal .
+          docker build --check -f deploy/docker/Dockerfile.toolbox .
+          docker build --check -f deploy/docker/Dockerfile.full .
       - name: build minimal image
         run: |
-          docker build -f deploy/Dockerfile.minimal --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci .
+          docker build -f deploy/docker/Dockerfile.minimal --build-arg VERSION="$RUNBOX_CI_VERSION" -t runbox:ci .
           test "$(docker run --rm --network none runbox:ci -version)" = "$RUNBOX_CI_VERSION"
       - name: test Linux runner in the image
         run: make test-integration TEST_VARIANT=minimal
@@ -183,8 +161,8 @@ jobs:
         env:
           VARIANT: ${{ matrix.variant }}
         run: |
-          version=$(python validation/verify_release.py)
+          version=$(python scripts/verify_release.py)
           image="runbox:ci-$VARIANT"
-          docker build -f "deploy/Dockerfile.$VARIANT" --build-arg VERSION="$version" -t "$image" .
+          docker build -f "deploy/docker/Dockerfile.$VARIANT" --build-arg VERSION="$version" -t "$image" .
           test "$(docker run --rm --network none "$image" -version)" = "$version"
           make test-integration TEST_IMAGE="$image" TEST_VARIANT="$VARIANT"

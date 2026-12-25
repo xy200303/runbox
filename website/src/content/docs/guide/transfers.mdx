@@ -1,63 +1,241 @@
 ---
 icon: CloudUpload
-title: 网页直传与预签名链接
-description: 让浏览器通过一次性 URL 把文件直接交给 Worker。包含后端签发、前端 PUT、下载和跨域排查示例。
+title: 浏览器直传与预签名链接
+description: 由业务后端签发限时单次使用的预签名 URL，让浏览器直接与归属宿主机 :8099 裸盘通道上传或下载大文件，不占后端带宽也不暴露 RUNBOX_TOKEN。
 ---
 
-## 先选文件走哪条路
+当用户在网页端上传几十兆的数据集、PDF 或下载生成好的视频报表时，你不需要让大文件字节流先绕道自己的业务后端。Runbox 原生支持类对象存储的**一次性预签名 URL**直传模式。
 
-假设 Alice 要上传 5 MiB 的 PDF。文件最终放在她的工作区 `inbox/report.pdf`。有两种接入方式。
+## 中转转发与浏览器直传对比
 
-| 使用场景 | 文件经过哪里 | 网页拿到什么 |
+假设登录用户 `alice` 要把一份 `5 MiB` 的 PDF 传到工作区的 `inbox/report.pdf`，可以根据网络拓扑选择两种链路：
+
+| 对比项 | 浏览器 → 你的后端 → Runbox 流式转发 | 后端签发预签名 URL → 浏览器直传宿主机 |
 | --- | --- | --- |
-| Worker 只在内网，或后端需要检查文件内容 | 浏览器 → 业务后端 → Worker | 网站自己的上传结果 |
-| Worker 提供浏览器可访问的 HTTPS 地址，希望节省后端带宽 | 浏览器 → Worker | 限时、单次使用的预签名 URL |
+| **字节流路径** | 经过你的业务后端内存流转发（见[流式上传下载](/guide/files#单文件与上游流式上传)） | 浏览器直接连到归属宿主机的 `:8099` 裸盘文件通道 |
+| **后端带宽开销** | 占用业务服务器上下行双倍带宽 | 业务后端只返回一条百字节级的签名 URL，零文件带宽开销 |
+| **凭证安全性** | `RUNBOX_TOKEN` 留在后端 | `RUNBOX_TOKEN` 与集群 Worker JWT 留在后端，前端只拿到绑定单路径的单次 URL |
+| **休眠容器影响** | `/v1/path` 不唤醒休眠容器 | `/v1/path` 直接落宿主机磁盘，**不唤醒已休眠的 `dedicated` 容器** |
+| **适用网络条件** | Runbox 宿主机仅部署在内网，或后端必须先做病毒扫描与内容审计 | 归属宿主机（或反向代理）提供浏览器可达的 HTTPS 地址 |
 
-第一种方式直接用 [SDK 流式上传](/guide/files)，不需要临时文件。第二种与 [COS 预签名 URL](https://cloud.tencent.com/document/product/436/35153) 的使用方式相似。签名由 Runbox 验证，不能与云厂商的存储接口混用。
+> 可通过目标节点的 `GET /v1/capabilities` 检查 `features.presigned_urls` 是否已启用。Runbox 使用自身的 HMAC-SHA256 签名格式校验链接，不与公有云对象存储（S3 / COS）签名混用。
 
-> 预签名链接直接在归属宿主机 `:8099` 的裸盘文件通道上处理，既不经过业务后端或控制面转发，也不会唤醒已休眠的 `dedicated` 容器。可在目标节点的 `/v1/capabilities` 检查 `features.presigned_urls`。
-
-## 后端授权，浏览器传文件
+## 授权与直传时序
 
 <CallFlow kind="transfer" lang="zh" />
 
-图中省略了 SDK 首次向 [Primary 或 Controller 查询归属宿主机地址](/guide/cluster)的步骤。执行命令和申请链接都由业务后端发起。业务 Token、Worker JWT、完整路由响应都留在后端。
+在集群模式下，SDK 会在后端自动向控制面调用一次 `POST /v1/routes/resolve` 解析并缓存该身份归属的宿主机地址，随后直接向归属宿主机申请预签名 URL。浏览器全程不知道集群路由细节，也不会接触任何长期凭证。
 
-## 第一步，在你的后端签发链接
+## 第一步：在业务后端签发预签名 URL
 
-网站校验登录状态及上传权限。下面假设当前登录用户已确认是 `acme` 的 `alice`。多用户应用要根据服务端会话选择身份、文件路径和大小上限。将 `upload_link()` 挂到你的网站接口 `POST /api/report/upload-url`，并让响应禁止缓存。
+先在你的业务后端校验当前登录用户的会话权限，再由后端决定目标身份（`identity`）、工作区路径（`path`）与字节上限（`max_bytes`），不要信任前端直接传来的身份名或任意路径。签发预签名 URL 的业务接口响应应加上 `Cache-Control: no-store`，避免浏览器或网关缓存一次性链接。
+
+签发请求包含三个关键安全约束参数：
+
+- `max_bytes`：单次传输允许的最大字节数。上传流一旦超过该阈值，宿主机立即中断读取并返回 `413`。
+- `origin`：将签名绑定到你的前端网站源地址（协议 + 域名 + 非默认端口，例如 `https://app.example.com`，不带路径和末尾斜杠）。浏览器发起请求时的 `Origin` 头若不一致，宿主机直接返回 `403`。
+- `ttl_seconds`：链接有效时长，默认 `60` 秒，最长 `300` 秒，且不会超过签发令牌本身的剩余有效期。
+
+下面展示上传（`PUT`）与下载（`GET`）预签名链接在单机模式与集群模式下的签发写法：
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
 
 ```python
 import os
 from runbox import Client
 
+# 单机模式：base_url 填浏览器可访问的宿主机 HTTPS 地址（本机联调可用 http://127.0.0.1:8099）
 sandbox = Client(
-    base_url="https://control.example.com",
+    base_url="https://runbox.example.com",
     token=os.environ["RUNBOX_TOKEN"],
-    namespace="acme",
     identity="alice",
-    cluster=True,
 )
 
-def upload_link():
-    return {"url": sandbox.presign(
-        "PUT", "inbox/report.pdf", max_bytes=5 * 1024 * 1024,
-        origin="https://app.example.com", ttl_seconds=60,
-    )}
+# 集群模式：base_url 填控制面 HTTPS 地址并开启 cluster=True，SDK 自动向归属 Worker 签发链接
+# sandbox = Client(
+#     base_url="https://control.example.com",
+#     token=os.environ["RUNBOX_TOKEN"],
+#     namespace="acme",
+#     identity="alice",
+#     cluster=True,
+# )
+
+# 1. 签发单次上传链接（限制最大 5 MiB，绑定前端域名，60 秒有效）
+upload_url = sandbox.presign(
+    "PUT",
+    "inbox/report.pdf",
+    max_bytes=5 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=60,
+)
+
+# 2. 签发单次下载链接（例如下载编译好的 PDF 产物）
+download_url = sandbox.presign(
+    "GET",
+    "out/report.pdf",
+    max_bytes=20 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=60,
+)
+print({"upload_url": upload_url, "download_url": download_url})
 ```
 
-单机使用浏览器能访问的 HTTPS 服务地址，去掉 `cluster=True`。Go 调用 `sandbox.Presign(ctx, request)`，Node.js 用 `await sandbox.presign(request)`。`origin` 填写网站的源地址，包括协议、域名和非默认端口，不带路径或末尾斜杠。
-
-## 第二步，网页上传原始字节
-
-把文件选择框中的 `File` 传给下面的函数。第一个请求发给你的网站，第二个请求直接发到 Worker。保留 URL 的所有查询参数，使用原始文件作为正文。无需拼接路径、设置身份头或添加 Authorization。
+</Tab>
+<Tab value="Node.js">
 
 ```js
-async function upload(file) {
-  const grant = await fetch('/api/report/upload-url', { method: 'POST' })
-  if (!grant.ok) throw new Error('Cannot authorize upload: ' + grant.status)
+import { Client } from 'runbox-sdk'
+
+// 单机模式：baseUrl 填浏览器可达的宿主机 HTTPS 地址（本机联调可用 http://127.0.0.1:8099）
+const sandbox = new Client({
+  baseUrl: 'https://runbox.example.com',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 集群模式：开启 cluster: true，SDK 自动解析归属 Worker 并返回该 Worker 的直传 URL
+// const sandbox = new Client({
+//   baseUrl: 'https://control.example.com',
+//   token: process.env.RUNBOX_TOKEN,
+//   namespace: 'acme',
+//   identity: 'alice',
+//   cluster: true,
+// })
+
+// 1. 签发单次 PUT 上传链接
+const uploadUrl = await sandbox.presign({
+  method: 'PUT',
+  path: 'inbox/report.pdf',
+  max_bytes: 5 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 60,
+})
+
+// 2. 签发单次 GET 下载链接
+const downloadUrl = await sandbox.presign({
+  method: 'GET',
+  path: 'out/report.pdf',
+  max_bytes: 20 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 60,
+})
+console.log({ uploadUrl, downloadUrl })
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+
+	// 单机模式：BaseURL 填浏览器可达的宿主机 HTTPS 地址（本机联调可用 http://127.0.0.1:8099）
+	// 集群模式只需将 BaseURL 设为控制面 HTTPS 地址，并加上 Cluster: true
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "https://runbox.example.com",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.ScopedIdentity("acme", "alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. 签发单次 PUT 上传链接
+	uploadURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "PUT",
+		Path:       "inbox/report.pdf",
+		MaxBytes:   5 * 1024 * 1024,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 60,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. 签发单次 GET 下载链接
+	downloadURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "GET",
+		Path:       "out/report.pdf",
+		MaxBytes:   20 * 1024 * 1024,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 60,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(uploadURL, downloadURL)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 单机模式：直接向宿主机调用 POST /v1/transfers 并设 presign=true
+# （若宿主机配置了 --advertise-url，响应 url 即完整 https://... 地址；否则拼接宿主机源地址）
+curl -fsS https://runbox.example.com/v1/transfers \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Namespace: acme" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "method": "PUT",
+    "path": "inbox/report.pdf",
+    "max_bytes": 5242880,
+    "origin": "https://app.example.com",
+    "ttl_seconds": 60,
+    "presign": true
+  }'
+
+# 集群模式：先向控制面 /v1/routes/resolve 换取归属 Worker 地址与短期 access_token，再向该 Worker 签发
+ROUTE=$(curl -fsS -X POST https://control.example.com/v1/routes/resolve \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Namespace: acme" \
+  -H "X-Runbox-Identity: alice")
+WORKER_URL=$(printf '%s' "$ROUTE" | jq -r '.endpoint')
+WORKER_JWT=$(printf '%s' "$ROUTE" | jq -r '.access_token')
+
+curl -fsS "$WORKER_URL/v1/transfers" \
+  -H "Authorization: Bearer $WORKER_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"GET","path":"out/report.pdf","max_bytes":20971520,"origin":"https://app.example.com","ttl_seconds":60,"presign":true}'
+```
+
+</Tab>
+</Tabs>
+
+### 可选方案：签发绑定路径的一次性 Bearer 令牌
+
+如果你的客户端不是浏览器网页（例如桌面客户端、移动端 App 或 CLI 上传器），更习惯通过 `Authorization: Bearer ...` 头传凭证而非长查询串，可以改调 `create_transfer`（Node.js 为 `createTransfer`，Go 为 `CreateTransfer`，HTTP 请求体省略 `presign`）。服务端会返回一个仅对该 `method`、`path`、`max_bytes` 生效的单次令牌 `token`，客户端携带该令牌请求 `PUT /v1/path?path=...` 或 `GET /v1/path?path=...` 即可消费。
+
+## 第二步：在前端执行上传、进度监听与下载
+
+前端拿到预签名 `url` 后，必须原样保留 URL 中的全部查询参数（`path`、`id`、`expires`、`signature`），**不要**附加 `Authorization` 或 `X-Runbox-Identity` 请求头。上传请求必须显式设置 `Content-Type: application/octet-stream`，首次写入返回 `201`，覆盖已有文件返回 `200`。
+
+### 使用 fetch 上传与下载
+
+适合无需进度条的中小文件传输。下载绑定了 `origin` 的预签名链接时，请通过跨域 `fetch` 获取 `Blob` 后触发保存，不要把链接直接贴进浏览器地址栏跳转（顶层页面导航不会携带 `Origin` 请求头，会被 `origin` 校验拒绝）。
+
+```js
+// 1. 使用 fetch 直传文件（File 或 Blob）
+export async function uploadWithFetch(file) {
+  const grant = await fetch('/api/files/presign-upload', { method: 'POST' })
+  if (!grant.ok) throw new Error(`申请上传链接失败: ${grant.status}`)
   const { url } = await grant.json()
-  const result = await fetch(url, {
+
+  const res = await fetch(url, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/octet-stream' },
     body: file,
@@ -65,24 +243,77 @@ async function upload(file) {
     redirect: 'error',
     referrerPolicy: 'no-referrer',
   })
-  if (!result.ok) throw new Error('Upload failed: ' + result.status)
+  if (!res.ok) throw new Error(`直传失败: ${res.status}`)
+  return res.json() // { path, name, size }
+}
+
+// 2. 使用 fetch 直连下载产物并保存到本地
+export async function downloadWithFetch(filename = 'report.pdf') {
+  const grant = await fetch('/api/files/presign-download', { method: 'POST' })
+  if (!grant.ok) throw new Error(`申请下载链接失败: ${grant.status}`)
+  const { url } = await grant.json()
+
+  const res = await fetch(url, {
+    method: 'GET',
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!res.ok) throw new Error(`下载失败: ${res.status}`)
+
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(objectUrl)
 }
 ```
 
-新建返回 `201`，覆盖返回 `200`。如果多个上传指向同一路径，调用方应协调写入顺序或使用独立文件名。
+### 使用 XMLHttpRequest 实时展示上传进度百分比
 
-## 下载与重试
+浏览器原生 `fetch` 目前不支持读取请求体上传进度。上传几十兆的大文件时，使用 `XMLHttpRequest` 监听 `xhr.upload.onprogress` 即可向用户实时渲染 `0% ~ 100%` 进度条。请务必调用 `xhr.setRequestHeader('Content-Type', 'application/octet-stream')`，否则浏览器会自动填入文件自身的 MIME 类型（如 `application/pdf`）并触发 `415` 错误。
 
-后端为生成的文件另签一条 GET 链接。网页用 `fetch(url, { credentials: 'omit' })` 读取响应。绑定网站来源时，推荐用跨域 fetch，直接粘贴到地址栏可能缺少对应的 Origin。
+```js
+export async function uploadWithProgress(file, onPercent) {
+  const grant = await fetch('/api/files/presign-upload', { method: 'POST' })
+  if (!grant.ok) throw new Error(`申请上传链接失败: ${grant.status}`)
+  const { url } = await grant.json()
 
-```python
-url = sandbox.presign(
-    "GET", "out/report.pdf", max_bytes=20 * 1024 * 1024,
-    origin="https://app.example.com",
-)
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', url, true)
+    xhr.withCredentials = false
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onPercent === 'function') {
+        const percent = Math.round((event.loaded / event.total) * 100)
+        onPercent(percent, event.loaded, event.total)
+      }
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText))
+      } else {
+        reject(new Error(`直传失败: HTTP ${xhr.status} ${xhr.responseText}`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('网络中断，请重新申请上传链接'))
+    xhr.onabort = () => reject(new Error('上传已取消'))
+
+    xhr.send(file)
+  })
+}
 ```
 
-- 默认有效 60 秒，最长 300 秒，受签发方凭证剩余时间限制。附件内容不会写进 URL。
-- 链接只能使用一次。跨域 OPTIONS 预检不消耗链接。上传中断、到期或节点重启后，先检查文件是否已写入，再按需重新签发。
-- 签名链接本身具有访问权限。使用 HTTPS，在代理、访问分析和错误收集工具里去掉查询参数。不要把完整链接写入日志。
-- `403` 先核对来源、请求方法和 URL，`413` 检查大小上限，`415` 检查 Content-Type。详见[故障排查](/guide/troubleshooting)。
+## 安全边界、单次消费与重试排查清单
+
+上线浏览器直传前，请逐项核对以下运行规则：
+
+- **严格单次消费，预检不扣次数**：每条预签名 URL 只能执行一次 `PUT` 或 `GET` 数据请求，请求一旦受理即刻失效。浏览器自动发出的跨域 `OPTIONS` 预检请求不会消耗链接（预检响应缓存 `300` 秒）。
+- **断线重试必须重新签发**：网络抖动中断、链接超过 `ttl_seconds` 或宿主机进程重启后，旧链接无法复用。重试前先由业务后端确认目标文件是否已落盘，未完成时重新调用 `presign` 签发一条新链接再重传。
+- **按密钥标准保护完整 URL**：签名链接在有效期内本身就代表读写权限。生产环境全程开启 HTTPS，前端请求加上 `referrerPolicy: 'no-referrer'` 与 `credentials: 'omit'`，并在 Nginx 访问日志、前端埋点与异常上报工具（如 Sentry）中脱敏剥离 URL 查询参数。
+- **按状态码快速定位故障**：遇到 `403` 先核对前端页面的实际 `window.location.origin` 是否与签发时的 `origin` 完全一致、请求方法（`PUT`/`GET`）是否匹配、链接是否已被重复调用或过期；遇到 `413` 说明文件体积超过了签发时的 `max_bytes` 或空间策略上限；遇到 `415` 说明上传请求头未设为 `Content-Type: application/octet-stream`。更多排障步骤见[故障排查](/guide/troubleshooting)。

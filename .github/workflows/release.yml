@@ -27,7 +27,7 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          python validation/verify_release.py --tag "$TAG"
+          python scripts/verify_release.py --tag "$TAG"
           git fetch --no-tags --depth=1 origin "refs/tags/$TAG"
           if [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" != "$GITHUB_SHA" ]]; then
             echo "::error::Dispatch the workflow on the commit tagged $TAG."
@@ -77,12 +77,13 @@ jobs:
         with:
           go-version: "1.26.x"
           cache: true
-      - name: build Linux .deb and .rpm host packages
+      - name: build 3-OS host packages and Gitee mirror tree
         run: |
           npm --prefix admin ci
           npm --prefix admin run build
-          go run ./deploy/packaging/pkgbuild --version "${TAG#v}" --out dist/packages --mirror-out dist/gitee-packages
+          go run ./scripts/pkgbuild --version "${TAG#v}" --out dist/packages --mirror-out dist/gitee-packages
           cp deploy/install.sh dist/packages/install.sh
+          cp deploy/install.ps1 dist/packages/install.ps1
       # Release notes come from CHANGELOG.md so the tag page and the repository
       # never disagree. Fall back to the Unreleased section, then to generated
       # notes, so a tag without a changelog entry still produces a release.
@@ -146,8 +147,10 @@ jobs:
             fi
           )
           if [ -n "$GITEE_TOKEN" ]; then
+            git tag -f "sdk/go/${TAG}" "HEAD"
+            git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/sdk/go/${TAG}:refs/tags/sdk/go/${TAG}"
             gitee_remote="https://${GITEE_USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git"
-            git push --force "$gitee_remote" "HEAD:refs/heads/main" "refs/tags/${TAG}:refs/tags/${TAG}"
+            git push --force "$gitee_remote" "HEAD:refs/heads/main" "refs/tags/${TAG}:refs/tags/${TAG}" "refs/tags/sdk/go/${TAG}:refs/tags/sdk/go/${TAG}"
             python3 - "$GITEE_REPO" "$TAG" "$NOTES" <<'PY'
           import json, os, pathlib, sys, urllib.request
           repo, tag, notes_path = sys.argv[1], sys.argv[2], sys.argv[3]

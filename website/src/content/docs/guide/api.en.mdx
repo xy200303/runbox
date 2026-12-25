@@ -1,0 +1,1577 @@
+---
+icon: Code
+title: Sandbox Data API Reference
+description: Complete Runbox v0.6.0 data-plane HTTP, streaming NDJSON, WebSocket terminal, and MCP reference with Python, Node.js, Go, and cURL examples.
+---
+
+Runbox serves all sandbox data-plane endpoints on a single `:8099` port by default. Any backend or AI agent framework can drive persistent Linux workspaces through standard HTTP, streaming NDJSON, WebSocket PTY, or the Model Context Protocol (MCP).
+
+## Authentication, Headers & Dual-Channel Routing
+
+### Standalone vs. Cluster Authentication
+
+In single-host deployments, requests go directly to `http://127.0.0.1:8099` with a business space token (or the Master `RUNBOX_TOKEN`) in `Authorization: Bearer <token>` and a workspace identifier in `X-Runbox-Identity`. Calls sharing the same business space and `X-Runbox-Identity` land in the same persistent workspace directory.
+
+In cluster deployments, clients first call `POST /v1/routes/resolve` on the Cluster Server to obtain the assigned Worker's `endpoint` and a short-lived `access_token` JWT, then connect directly to `:8099` on that Worker. Direct Worker requests send only `Authorization: Bearer <access_token>` without `X-Runbox-Identity` or `X-Runbox-Namespace`, because identity and namespace are sealed inside the JWT. Official SDKs handle route resolution and local caching automatically when `cluster` mode is enabled.
+
+### Dual-Channel Routing on `:8099`
+
+When the host container pool (`RUNBOX_POOL_ENABLED=true`) is enabled, `runboxd` routes `:8099` traffic across two specialized local channels:
+
+1. **Bare-disk fast channel**: `PUT /v1/path`, `GET /v1/path`, `HEAD /v1/path`, `POST /v1/files/batch`, `GET /v1/archive`, `POST /v1/transfers`, and `DELETE /v1/workspace` read and write the host filesystem directly. They bypass Docker's network stack and do not wake sleeping `dedicated` containers.
+2. **Container execution channel**: `/v1/exec`, `/v1/exec/stream`, `/v1/sessions*`, `/v1/jobs*`, `/v1/terminal`, `/v1/text`, `/v1/patch`, `/v1/list`, `DELETE /v1/path`, and `/mcp` stream with zero buffering over a local `exec.sock` Unix Domain Socket (or VM container bridge on macOS and Windows) into the sandbox container.
+
+### Common Request & Response Headers
+
+| Header | Direction | Required | Values & Purpose |
+| --- | --- | --- | --- |
+| `Authorization` | Request | Yes (unless `RUNBOX_ALLOW_ANONYMOUS=true`) | `` `Bearer <token>` ``. Accepts the Master `RUNBOX_TOKEN`, a business space token, a cluster Worker JWT, or a single-use `rbt_...` transfer token on `/v1/path`. |
+| `X-Runbox-Identity` | Request | Required on data routes | 1 to 256 visible ASCII characters without spaces (e.g. `user-42` or `thread-9001`). Selects the persistent workspace. Omit when calling a cluster Worker with a delegated JWT. |
+| `X-Runbox-Namespace` | Request | No | 1 to 128 characters (`A-Z`, `a-z`, `0-9`, `.`, `_`, `-`). Automatically defaults to the space name when authenticating with an isolated business space token. |
+| `X-Runbox-Isolation` | Request | No | Per-request container tier override: `shared` (multi-UID shared container), `dedicated` (per-workspace container with idle sleep), or `ephemeral` (single-use isolated container, network disabled by default). |
+| `X-Runbox-Stateless` | Request | No | Set to `true` or `1` to dispatch the request to a pre-warmed one-shot `ephemeral` container without mounting any persistent workspace. Destroyed immediately after completion. |
+| `Range` | Request | No | Standard HTTP byte range header on `GET /v1/path` (e.g. `bytes=0-1048575`) for partial reads and resumable downloads. |
+| `X-Request-Id` | Response | Always returned | Unique 16-character hex request ID logged in daemon access logs and recorded in Admin audit events. |
+
+---
+
+## Error Format & Status Codes
+
+All `4xx` and `5xx` responses (except `GET /ready`) return an `application/json` error object:
+
+```json
+{
+  "code": "too_large",
+  "message": "file exceeds the 20971520 byte upload limit",
+  "completed": [
+    {
+      "path": "input/part1.csv",
+      "name": "part1.csv",
+      "size": 4096
+    }
+  ],
+  "failed_index": 1
+}
+```
+
+`completed` and `failed_index` appear when a multi-file upload (`POST /v1/files/batch` or multipart `POST /v1/exec`) fails mid-stream. Runbox commits files sequentially; earlier files remain saved in the workspace and are listed in `completed`, while `failed_index` (0-based) identifies the part that failed.
+
+| HTTP Status | Error `code` | Meaning & Recommended Action |
+| --- | --- | --- |
+| `400` | `bad_request` | Invalid JSON field, missing query parameter, path containing `..` or `\`, invalid identity/namespace, or `X-Runbox-Stateless: true` paired with a non-`ephemeral` tier. |
+| `401` | `unauthorized` | Missing `Authorization` header, invalid/expired/revoked token, or failed presigned URL signature check. |
+| `403` | `forbidden` | Token lacks the required permission scope, namespace is outside the token's grant, or an identity header was sent alongside a delegated Worker JWT. |
+| `404` | `not_found` | Endpoint, workspace file, directory, session ID, or job ID does not exist. |
+| `405` | `method_not_allowed` | HTTP method is not supported on this route. |
+| `408` | `canceled` | Client disconnected or canceled the request while queued or running. |
+| `409` | `busy` | Admission queue is full, or workspace has active operations during deletion. Retry with exponential backoff. |
+| `409` | `timeout` | Command or session snippet exceeded `timeout_seconds`. Timed-out interpreter sessions close automatically to avoid wedged state. |
+| `409` | `one_shot_consumed` | One-shot `ephemeral` executor has already handled a request. Resolve a fresh route or send a new stateless request. |
+| `409` | `patch_failed` / `overlapping_edits` / `session_closed` | Unified diff failed to apply cleanly, `PATCH /v1/text` contained overlapping replacements, or target session is already closed. |
+| `413` | `too_large` | Request body, file upload, patch diff, or edited file exceeds `RUNBOX_MAX_UPLOAD_BYTES`, `RUNBOX_MAX_REQUEST_BYTES`, or policy limits (Payload Too Large). |
+| `415` | `unsupported_media_type` | `Content-Type` mismatch (e.g. `PUT /v1/path` requires `application/octet-stream`, `PUT /v1/text` requires `text/plain`) or non-UTF-8 bytes sent to `/v1/text`. |
+| `416` | `http_416` | `Range` header on `GET /v1/path` lies outside the file size (Range Not Satisfiable). |
+| `501` | `unsupported` | `GET /v1/terminal` called on a non-Linux host without Docker container pool enabled. |
+| `503` | `unavailable` / `not_ready` / `pool_not_ready` / `container_timeout` / `no_worker` | Sandbox image is still pulling, cache or disk free-space guard tripped, or no ready cluster Worker is available. |
+| `504` | `http_504` | An upstream reverse proxy (Nginx/ALB) timed out before `timeout_seconds`. Configure proxy read timeouts to at least `RUNBOX_MAX_TIMEOUT + 30s`. |
+
+---
+
+## 1. Health, Readiness, Capabilities & Metrics
+
+Use these endpoints for load-balancer liveness probes, readiness gating, runtime tool discovery, and Prometheus scraping.
+
+| Method | Path | Permission | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | None | Liveness probe. Always returns `200 OK` with daemon version and uptime seconds. |
+| `GET` | `/ready` | None | Readiness probe verifying storage, cache, Docker pool, and Worker sync. Returns `200` when ready or `503` when unavailable. |
+| `GET` | `/v1/capabilities` | Any valid token | Returns node role, OS, architecture, resource `limits`, and detected toolchain `features`. |
+| `GET` | `/metrics` | `metrics.read` | Exposes Prometheus `0.0.4` text metrics. See [CLI, Configuration & Metrics Reference](/en/guide/cli-config) for every metric. |
+
+### `GET /v1/capabilities` Response Example
+
+```json
+{
+  "role": "server",
+  "version": "0.6.0",
+  "os": "linux",
+  "arch": "amd64",
+  "limits": {
+    "max_upload_bytes": 20971520,
+    "max_command_bytes": 65536,
+    "max_attachments": 64,
+    "max_stdout_bytes": 204800,
+    "max_output_files": 20,
+    "max_output_bytes": 209715200,
+    "max_batch_files": 1000,
+    "max_batch_bytes": 1073741824,
+    "retention_seconds": 604800,
+    "default_timeout_seconds": 60,
+    "max_timeout_seconds": 300
+  },
+  "features": {
+    "apply_patch": true,
+    "container_pool": true,
+    "exec_stream": true,
+    "git": true,
+    "jobs": true,
+    "libreoffice": true,
+    "mcp": true,
+    "node": true,
+    "presigned_urls": true,
+    "python": true,
+    "rg": true,
+    "session_node": true,
+    "session_python": true,
+    "session_shell": true,
+    "terminal": true,
+    "text_api": true,
+    "transfers": true,
+    "xelatex": true
+  }
+}
+```
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+client = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+)
+
+print(client.health())
+client.wait_ready(timeout=15.0)
+
+caps = client.capabilities()
+print("Container pool enabled:", caps["features"].get("container_pool"))
+print("Max upload bytes:", caps["limits"]["max_upload_bytes"])
+
+# Requires a token with metrics.read permission
+print(client.metrics()[:200])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+console.log(await client.health())
+await client.waitReady(15_000)
+
+const caps = await client.capabilities()
+console.log('Features:', caps.features)
+
+const metricsText = await client.metrics()
+console.log(metricsText.slice(0, 200))
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	if err := client.WaitReady(ctx, 250*time.Millisecond); err != nil {
+		panic(err)
+	}
+	health, _ := client.Health(ctx)
+	caps, _ := client.Capabilities(ctx)
+	metrics, _ := client.Metrics(ctx)
+
+	fmt.Println("status:", health.Status, "arch:", caps.Arch)
+	fmt.Println(metrics[:min(200, len(metrics))])
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+curl -fsS http://127.0.0.1:8099/health
+curl -fsS http://127.0.0.1:8099/ready
+
+curl -fsS http://127.0.0.1:8099/v1/capabilities \
+  -H "Authorization: Bearer $RUNBOX_TOKEN"
+
+curl -fsS http://127.0.0.1:8099/metrics \
+  -H "Authorization: Bearer $RUNBOX_TOKEN"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 2. Cluster Route Resolution
+
+- **Method & Path**: `POST /v1/routes/resolve` (enabled on Cluster Servers)
+- **Permission**: Any valid business space or Master token, with `X-Runbox-Identity` (and optional `X-Runbox-Namespace`)
+
+The Cluster Server looks up or assigns a healthy Worker node for the identity hash, binds the workspace to that Worker, and issues a short-lived Ed25519 `access_token`. When `stateless: true` is requested, the server selects a ready node dynamically without creating persistent affinity and marks the route `one_shot: true`.
+
+### Request & Response Fields
+
+Request body (`application/json`, optional):
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `isolation` | `string` | No | Requested container tier: `shared`, `dedicated`, or `ephemeral`. Can also be passed via `X-Runbox-Isolation`. |
+| `stateless` | `boolean` | No | Set `true` to request a one-shot pre-warmed ephemeral container without persistent workspace state. |
+| `required_features` | `string[]` | No | Feature flags the assigned Worker must support (e.g. `["xelatex", "gvisor"]`). |
+
+Response body (`200 OK`):
+
+```json
+{
+  "node_id": "node_worker_01",
+  "endpoint": "https://worker-01.example.com:8099",
+  "isolation": "dedicated",
+  "one_shot": false,
+  "stateless": false,
+  "access_token": "eyJhbGciOiJFZERTQSIs...",
+  "expires_in": 300
+}
+```
+
+`expires_in` gives the remaining lifetime of `access_token` in seconds. Keep `access_token` inside trusted backend services; for direct browser uploads and downloads, issue single-use presigned URLs via `POST /v1/transfers`.
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, Isolation
+
+# With cluster=True, exec/upload calls resolve and cache Worker routes automatically
+client = Client(
+    base_url="https://box-server.example.com:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+    cluster=True,
+    isolation=Isolation.DEDICATED,
+)
+
+# Inspect the resolved Worker route explicitly if needed
+route = client.resolve()
+print(route["node_id"], route["endpoint"], route["expires_in"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client, Isolation } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'https://box-server.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+  cluster: true,
+  isolation: Isolation.Dedicated,
+})
+
+const route = await client.resolve()
+console.log(route.node_id, route.endpoint, route.expires_in)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	client, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:   "https://box-server.example.com:8099",
+		Token:     os.Getenv("RUNBOX_TOKEN"),
+		Identity:  runbox.NewIdentity("alice"),
+		Cluster:   true,
+		Isolation: runbox.IsolationDedicated,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	route, err := client.Resolve(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(route.NodeID, route.Endpoint, route.ExpiresIn)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Resolve route on the Cluster Server
+route=$(curl -fsS -X POST https://box-server.example.com:8099/v1/routes/resolve \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"isolation":"dedicated","stateless":false}')
+
+endpoint=$(printf '%s' "$route" | jq -r .endpoint)
+worker_jwt=$(printf '%s' "$route" | jq -r .access_token)
+
+# 2. Call the assigned Worker directly (omit X-Runbox-Identity)
+curl -fsS "$endpoint/v1/exec" \
+  -H "Authorization: Bearer $worker_jwt" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"uname -a"}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 3. Synchronous & Streaming Command Execution
+
+Commands run as an unprivileged user rooted at the workspace directory. Unless `skip_outputs` is enabled, Runbox snapshots new or modified artifacts under `out/` and returns their metadata in `files`.
+
+### `POST /v1/exec` (Synchronous Execution with Optional Attachments)
+
+- **Permission**: `execute`
+- **Format 1 (`application/json`)**:
+  - `command` (`string`, required): Shell command up to `max_command_bytes` (default 64 KiB).
+  - `timeout_seconds` (`int`, optional): Execution timeout in seconds (default `60`, capped by `max_timeout_seconds` and active resource policies).
+  - `skip_outputs` (`bool`, optional): Set `true` to skip scanning `out/` when no output file list is needed.
+- **Format 2 (`multipart/form-data`)**: Upload input files and run a command in a single round-trip. All form text fields (`command`, optional `timeout_seconds`, optional `skip_outputs`, and `manifest`) must precede the `files` binary parts. `manifest` is a JSON array such as `[{"path":"input/data.csv"}]` matching the exact order and count of `files`.
+
+Response body (`200 OK`):
+
+```json
+{
+  "exit_code": 0,
+  "stdout": "processed 120 rows\n",
+  "files": [
+    {
+      "name": "summary.json",
+      "path": "out/summary.json",
+      "size": 512
+    }
+  ],
+  "queue_ms": 0,
+  "duration_ms": 38
+}
+```
+
+A non-zero `exit_code` still returns HTTP `200 OK` so callers can inspect `exit_code` and `stdout`. `POST /v1/exec` combines standard output and standard error into `stdout`; use `POST /v1/exec/stream` below when you need separate `stdout` and `stderr` streams.
+
+### `POST /v1/exec/stream` (Streaming NDJSON Execution)
+
+- **Permission**: `execute`
+- **Request body (`application/json`)**: `command`, `timeout_seconds`, `skip_outputs`.
+- **Response body (`200 OK`, `application/x-ndjson`)**: Newline-delimited JSON events flushed in real time:
+
+```json
+{"type":"stdout","data":"Compiling...\n"}
+{"type":"stderr","data":"warning: unused variable\n"}
+{"type":"exit","result":{"exit_code":0,"stdout":"","files":[{"name":"app","path":"out/app","size":18432}],"queue_ms":0,"duration_ms":410}}
+```
+
+If execution fails or times out, the stream emits `{"type":"error","error":{"code":"timeout","message":"..."}}` and closes.
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Synchronous execution with an attached input file
+res = sandbox.exec(
+    "mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt",
+    timeout=60,
+    files=[FileUpload("input/items.csv", data=b"id,name\n1,apple\n2,banana\n")],
+)
+print("exit:", res["exit_code"], "stdout:", res["stdout"], "files:", res["files"])
+
+# 2. Real-time streaming stdout and stderr
+for event in sandbox.exec_stream("python3 -u -c 'import sys; print(1); print(2, file=sys.stderr)'"):
+    if event["type"] in ("stdout", "stderr"):
+        print(f"[{event['type']}] {event['data']}", end="")
+    elif event["type"] == "exit":
+        print("done, exit_code=", event["result"]["exit_code"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Synchronous execution with attached files
+const res = await sandbox.exec(
+  'mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt',
+  {
+    timeoutSeconds: 60,
+    files: [{ path: 'input/items.csv', data: 'id,name\n1,apple\n2,banana\n' }],
+  },
+)
+console.log(res.exit_code, res.stdout, res.files)
+
+// 2. Streaming NDJSON events
+for await (const event of sandbox.execStream('for i in 1 2 3; do echo step-$i; done', { skipOutputs: true })) {
+  if (event.type === 'stdout' || event.type === 'stderr') {
+    process.stdout.write(`[${event.type}] ${event.data}`)
+  } else if (event.type === 'exit') {
+    console.log('exit_code:', event.result.exit_code)
+  }
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. Synchronous execution with file upload stream
+	csvData := "id,name\n1,apple\n2,banana\n"
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt",
+		Timeout: 60 * time.Second,
+		Files: []runbox.FileUpload{
+			{Path: "input/items.csv", Reader: strings.NewReader(csvData), Size: int64(len(csvData))},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(res.ExitCode, res.Stdout, res.Files)
+
+	// 2. Streaming NDJSON execution
+	final, err := sandbox.Stream(ctx, runbox.Command{
+		Command:     "echo hello && echo warn >&2",
+		SkipOutputs: true,
+	}, func(ev runbox.Event) error {
+		fmt.Printf("[%s] %s", ev.Type, ev.Data)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("exit:", final.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. JSON command execution
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -c \"print(6 * 7)\"","timeout_seconds":30,"skip_outputs":true}'
+
+# 2. Multipart command execution with attached files (manifest before files)
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -F 'command=wc -l input/items.csv' \
+  -F 'timeout_seconds=60' \
+  -F 'manifest=[{"path":"input/items.csv"}]' \
+  -F 'files=@items.csv'
+
+# 3. Streaming NDJSON execution
+curl -fsSN http://127.0.0.1:8099/v1/exec/stream \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/x-ndjson" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"for i in 1 2 3; do echo tick-$i; sleep 1; done"}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 4. Stateful Interpreter Sessions
+
+Interpreter sessions keep a live `shell`, `python`, or `node` process running inside the workspace so multi-turn AI agents can import heavy libraries or mutate in-memory state across steps without cold-starting a new interpreter each turn. All session routes require the `execute` permission.
+
+| Method | Path | Success Status | Request / Description |
+| --- | --- | --- | --- |
+| `POST` | `/v1/sessions` | `201 Created` | Start a session: `{"runtime": "python", "idle_timeout_seconds": 300, "lifetime_seconds": 1800}`. `runtime` accepts `shell`, `python`, or `node`. |
+| `GET` | `/v1/sessions` | `200 OK` | List live sessions for this identity: `{"sessions": [...]}`. |
+| `GET` | `/v1/sessions/{id}` | `200 OK` | Inspect status (`idle`, `running`, `closed`) and expiry of a 32-char hex session `{id}`. |
+| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | Run code in the session: `{"code": "x += 1\nprint(x)", "timeout_seconds": 30}` -> returns `Result`. |
+| `DELETE` | `/v1/sessions/{id}` | `200 OK` | Stop the interpreter and release resources -> returns final `Session`. |
+
+### Session JSON Example
+
+```json
+{
+  "id": "8f1c2e4a9b0d4c3e8a1b2c3d4e5f6071",
+  "runtime": "python",
+  "status": "idle",
+  "started_at": "2026-04-12T09:00:00Z",
+  "last_active_at": "2026-04-12T09:01:15Z",
+  "expires_at": "2026-04-12T09:30:00Z",
+  "idle_timeout_seconds": 300
+}
+```
+
+Print values explicitly (`print(...)` or `console.log(...)`) when executing snippets in `python` or `node` sessions. Note that if a snippet hits `409 timeout`, Runbox closes that session automatically to prevent wedged state.
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+sess = sandbox.create_session("python", idle_timeout_seconds=300, lifetime_seconds=1800)
+sid = sess["id"]
+try:
+    sandbox.exec_session(sid, "items = [10, 20, 30]")
+    out = sandbox.exec_session(sid, "print(sum(items))", timeout=15)
+    print("sum =", out["stdout"].strip())
+    print("active sessions:", len(sandbox.sessions()))
+finally:
+    sandbox.close_session(sid)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const sess = await sandbox.createSession('node', {
+  idleTimeoutSeconds: 300,
+  lifetimeSeconds: 1800,
+})
+try {
+  await sandbox.execSession(sess.id, 'globalThis.counter = 41')
+  const out = await sandbox.execSession(sess.id, 'console.log(++globalThis.counter)', {
+    timeoutSeconds: 15,
+  })
+  console.log('counter =', out.stdout.trim())
+} finally {
+  await sandbox.closeSession(sess.id)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	sess, err := sandbox.CreateSession(ctx, runbox.SessionOptions{
+		Runtime:            "python",
+		IdleTimeoutSeconds: 300,
+		LifetimeSeconds:    1800,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer sandbox.CloseSession(ctx, sess.ID)
+
+	_, _ = sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{Code: "total = 21 * 2"})
+	res, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{Code: "print(total)", TimeoutSeconds: 15})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("total =", res.Stdout)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Create a Python session
+sid=$(curl -fsS -X POST http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"runtime":"python","idle_timeout_seconds":300}' | jq -r .id)
+
+# 2. Mutate and read in-memory state across requests
+curl -fsS -X POST "http://127.0.0.1:8099/v1/sessions/$sid/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"nums = [2, 4, 6]"}'
+
+curl -fsS -X POST "http://127.0.0.1:8099/v1/sessions/$sid/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"print(sum(nums))","timeout_seconds":15}'
+
+# 3. Inspect and close the session
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$sid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/sessions/$sid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5. Detached Background Jobs
+
+Use background jobs for long-running builds, test suites, or batch scripts without keeping a synchronous HTTP connection open. All job routes require the `execute` permission.
+
+| Method | Path | Success Status | Description |
+| --- | --- | --- | --- |
+| `POST` | `/v1/jobs` | `202 Accepted` | Start a detached shell command: `{"command": "...", "timeout_seconds": 300}` -> returns `Job` immediately. |
+| `GET` | `/v1/jobs` | `200 OK` | List running and recent jobs (kept for 30 minutes, up to 64 finished jobs): `{"jobs": [...]}`. |
+| `GET` | `/v1/jobs/{id}` | `200 OK` | Read job status (`running`, `succeeded`, `failed`, `canceled`, `timed_out`) and `exit_code`. |
+| `GET` | `/v1/jobs/{id}/output` | `200 OK` | Read incremental job output with `offset`, `limit`, and long-polling `wait_ms` (up to `30000` ms). |
+| `DELETE` | `/v1/jobs/{id}` | `200 OK` | Cancel a running job and return its updated `Job` state. |
+
+### `Job` and `JobOutput` Payloads
+
+`GET /v1/jobs/{id}`:
+
+```json
+{
+  "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "status": "succeeded",
+  "started_at": "2026-04-12T09:10:00Z",
+  "finished_at": "2026-04-12T09:10:04Z",
+  "exit_code": 0,
+  "output_bytes": 142
+}
+```
+
+`GET /v1/jobs/{id}/output?offset=0&limit=65536&wait_ms=5000`:
+
+```json
+{
+  "output": "step 1 ok\nstep 2 ok\n",
+  "offset": 0,
+  "next_offset": 20,
+  "dropped_bytes": 0,
+  "status": "succeeded",
+  "done": true
+}
+```
+
+Each job retains a 1 MiB rolling ring buffer. Pass `next_offset` as `offset` on the next poll; `dropped_bytes` reports any bytes evicted from the ring buffer if output exceeded 1 MiB between reads. Once `done` is `true`, call `GET /v1/jobs/{id}` to inspect `exit_code`.
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+job = sandbox.start_job("for i in 1 2 3; do echo progress-$i; sleep 0.5; done", timeout=120)
+offset = 0
+while True:
+    chunk = sandbox.job_output(job["id"], offset=offset, limit=65536, wait_ms=5000)
+    if chunk["output"]:
+        print(chunk["output"], end="")
+    offset = chunk["next_offset"]
+    if chunk["done"]:
+        break
+
+final = sandbox.job(job["id"])
+print("status:", final["status"], "exit_code:", final.get("exit_code"))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const job = await sandbox.startJob('for i in 1 2 3; do echo progress-$i; sleep 0.5; done', {
+  timeoutSeconds: 120,
+})
+
+let offset = 0
+for (;;) {
+  const chunk = await sandbox.jobOutput(job.id, { offset, limit: 65536, wait_ms: 5000 })
+  if (chunk.output) process.stdout.write(chunk.output)
+  offset = chunk.next_offset
+  if (chunk.done) break
+}
+
+const final = await sandbox.job(job.id)
+console.log('status:', final.status, 'exit_code:', final.exit_code)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	job, err := sandbox.StartJob(ctx, runbox.Command{
+		Command:        "for i in 1 2 3; do echo progress-$i; sleep 0.5; done",
+		TimeoutSeconds: 120,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	var offset int64
+	for {
+		chunk, err := sandbox.JobOutput(ctx, job.ID, offset, 65536, 5000)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Print(chunk.Output)
+		offset = chunk.NextOffset
+		if chunk.Done {
+			break
+		}
+	}
+
+	final, _ := sandbox.Job(ctx, job.ID)
+	fmt.Println("status:", final.Status, "exit_code:", *final.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Start a detached job
+jid=$(curl -fsS -X POST http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"sleep 1 && echo build-ok","timeout_seconds":120}' | jq -r .id)
+
+# 2. Long-poll incremental output (wait up to 5000ms)
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$jid/output?offset=0&limit=65536&wait_ms=5000" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 3. Read final exit code (or send DELETE /v1/jobs/$jid to cancel)
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$jid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 6. Interactive WebSocket PTY Terminal
+
+- **Method & Path**: `GET /v1/terminal` (WebSocket upgrade)
+- **Permission**: `execute`
+
+Allocates an interactive Linux PTY suitable for browser terminals (`xterm.js`) or interactive CLI tools. After upgrading to WebSocket, the client must send a `start` JSON frame within 10 seconds; the server replies with `ready` once the PTY is live.
+
+### Client-to-Server Messages
+
+| `type` | Example Payload | Description |
+| --- | --- | --- |
+| `start` | `{"type":"start","command":"exec /bin/bash -i","cols":100,"rows":30,"timeout_seconds":300}` | Required opening message. `command` (defaults to interactive `bash`), `cols` (`100`), `rows` (`30`), and `timeout_seconds` are optional. |
+| `input` | `{"type":"input","data":"ls -la\n"}` | Write keystrokes to the PTY standard input. |
+| `resize` | `{"type":"resize","cols":120,"rows":40}` | Resize terminal dimensions (both must be positive integers). |
+| `interrupt` | `{"type":"interrupt"}` | Send `Ctrl-C` (`\x03`) to the foreground process group. |
+| `close` | `{"type":"close"}` | Terminate the terminal connection cleanly. |
+
+### Server-to-Client Messages
+
+| `type` | Example Payload | Description |
+| --- | --- | --- |
+| `ready` | `{"type":"ready"}` | PTY is allocated and ready for `input` and `resize` events. |
+| `output` | `{"type":"output","data":"alice@sandbox:~$ "}` | Live PTY output chunk. |
+| `exit` | `{"type":"exit","result":{"exit_code":0,"stdout":"","files":[],"queue_ms":0}}` | Foreground process exited cleanly. |
+| `error` | `{"type":"error","error":{"code":"timeout","message":"..."}}` | Validation failure or execution timeout. |
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+with sandbox.terminal(command="sh", rows=30, cols=100, timeout=60) as term:
+    term.send("input", data="echo hello-pty && exit\n")
+    while True:
+        ev = term.receive(timeout=10)
+        if ev["type"] == "output":
+            print(ev["data"], end="")
+        elif ev["type"] == "exit":
+            print("\nexited:", ev["result"]["exit_code"])
+            break
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const term = await sandbox.openTerminal({ command: 'sh', cols: 100, rows: 30, timeout_seconds: 60 })
+try {
+  term.send({ type: 'input', data: 'echo hello-pty && exit\n' })
+  for (;;) {
+    const ev = await term.receive()
+    if (ev.type === 'output') process.stdout.write(ev.data)
+    if (ev.type === 'exit') {
+      console.log('\nexited:', ev.result.exit_code)
+      break
+    }
+  }
+} finally {
+  term.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	term, err := sandbox.OpenTerminal(ctx, runbox.Event{
+		Command:        "sh",
+		Cols:           100,
+		Rows:           30,
+		TimeoutSeconds: 60,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer term.Close()
+
+	_ = term.Send(ctx, runbox.Event{Type: "input", Data: "echo hello-pty && exit\n"})
+	for {
+		ev, err := term.Receive(ctx)
+		if err != nil {
+			panic(err)
+		}
+		if ev.Type == "output" {
+			fmt.Print(ev.Data)
+		} else if ev.Type == "exit" {
+			fmt.Println("\nexited:", ev.Result.ExitCode)
+			break
+		}
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# Connect with websocat and send the initial start frame followed by input
+{
+  printf '%s\n' '{"type":"start","command":"sh","cols":100,"rows":30,"timeout_seconds":60}'
+  sleep 0.2
+  printf '%s\n' '{"type":"input","data":"echo hello-pty && exit\n"}'
+} | websocat -n1 \
+  -H="Authorization: Bearer $RUNBOX_TOKEN" \
+  -H="X-Runbox-Identity: alice" \
+  ws://127.0.0.1:8099/v1/terminal
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 7. UTF-8 Text Read/Write, Edits & Git Patches
+
+These structured code-editing routes let AI coding agents inspect line ranges, perform atomic multi-hunk replacements, and apply Git unified diffs without shell-escaping pitfalls. All `path` values are forward-slash paths relative to the workspace root (e.g. `src/app.py`).
+
+| Method | Path & Query | Permission | Request & Response |
+| --- | --- | --- | --- |
+| `GET` | `/v1/text?path=...` | `files.read` | Read UTF-8 text by 1-based inclusive `start_line` / `end_line` or byte `offset` / `max_bytes`. Returns `TextPage`. |
+| `PUT` | `/v1/text?path=...` | `files.write` | Create (`201`) or overwrite (`200`) a UTF-8 file (`Content-Type: text/plain; charset=utf-8`), creating parent directories automatically. Returns `{"path": "..."}`. |
+| `PATCH` | `/v1/text?path=...` | `files.write` | Apply 1 to 64 disjoint exact replacements (`Content-Type: application/json`): `{"edits": [{"old_text": "...", "new_text": "...", "start_line": 10}]}`. Optional `start_line` disambiguates duplicate occurrences. |
+| `POST` | `/v1/patch` | `files.write` | Run `git apply` in the workspace root: `{"diff": "...", "check": false}`. `check: true` validates cleanly without writing (`{"applied": false}`); `check: false` applies and returns `{"applied": true}`. |
+| `GET` | `/v1/list?path=...` | `files.read` | List a directory (omit `path` for the workspace root) -> `{"entries": [...]}`. |
+
+### `GET /v1/text` and `GET /v1/list` Payloads
+
+`GET /v1/text?path=src/app.py&start_line=1&end_line=20`:
+
+```json
+{
+  "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
+  "start_line": 1,
+  "end_line": 2,
+  "total_lines": 2,
+  "next_byte": 0
+}
+```
+
+When a large file is truncated by `max_bytes`, `next_byte` is positive; pass `next_byte` as `offset` to fetch the next page.
+
+`GET /v1/list?path=src`:
+
+```json
+{
+  "entries": [
+    {
+      "name": "app.py",
+      "path": "src/app.py",
+      "size": 49,
+      "is_dir": false,
+      "modified": "2026-04-12T09:20:00Z"
+    }
+  ]
+}
+```
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+# 1. Write and edit source code in place
+sandbox.write_text("src/math_util.py", "def calc(x):\n    return x + 1\n")
+sandbox.edit_text(
+    "src/math_util.py",
+    edits=[{"old_text": "return x + 1", "new_text": "return x * 10", "start_line": 2}],
+)
+
+# 2. Read lines and list directory
+page = sandbox.read_text("src/math_util.py", start_line=1, end_line=10)
+print(page["content"])
+print(sandbox.list("src"))
+
+# 3. Validate and apply a Git unified diff
+diff = """--- a/src/math_util.py
++++ b/src/math_util.py
+@@ -1,2 +1,2 @@
+ def calc(x):
+-    return x * 10
++    return x * 100
+"""
+sandbox.apply_patch(diff, check=True)
+print(sandbox.apply_patch(diff))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+await sandbox.writeText('src/mathUtil.js', 'export function calc(x) {\n  return x + 1\n}\n')
+await sandbox.editText('src/mathUtil.js', [
+  { old_text: 'return x + 1', new_text: 'return x * 10', start_line: 2 },
+])
+
+const page = await sandbox.readText('src/mathUtil.js', { start_line: 1, end_line: 10 })
+console.log(page.content)
+console.log(await sandbox.list('src'))
+
+const diff = `--- a/src/mathUtil.js
++++ b/src/mathUtil.js
+@@ -1,3 +1,3 @@
+ export function calc(x) {
+-  return x * 10
++  return x * 100
+ }
+`
+console.log(await sandbox.applyPatch(diff))
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	_ = sandbox.WriteText(ctx, "src/math.py", "def calc(x):\n    return x + 1\n")
+	_ = sandbox.EditText(ctx, "src/math.py", []runbox.Edit{
+		{OldText: "return x + 1", NewText: "return x * 10", StartLine: 2},
+	})
+
+	page, _ := sandbox.ReadText(ctx, "src/math.py", runbox.TextRange{StartLine: 1, EndLine: 10})
+	fmt.Print(page.Content)
+
+	entries, _ := sandbox.List(ctx, runbox.Identity{}, "src")
+	fmt.Println("entries:", len(entries))
+
+	diff := "--- a/src/math.py\n+++ b/src/math.py\n@@ -1,2 +1,2 @@\n def calc(x):\n-    return x * 10\n+    return x * 100\n"
+	res, err := sandbox.ApplyPatch(ctx, runbox.PatchRequest{Diff: diff})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("applied:", res.Applied)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Write UTF-8 text
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=src/math.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'def calc(x):\n    return x + 1\n'
+
+# 2. Targeted edit
+curl -fsS -X PATCH "http://127.0.0.1:8099/v1/text?path=src/math.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"edits":[{"old_text":"return x + 1","new_text":"return x * 10","start_line":2}]}'
+
+# 3. Read line range and list directory
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/math.py&start_line=1&end_line=10" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+curl -fsS "http://127.0.0.1:8099/v1/list?path=src" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+# 4. Apply Git unified diff
+curl -fsS -X POST http://127.0.0.1:8099/v1/patch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"diff":"--- a/src/math.py\n+++ b/src/math.py\n@@ -1,2 +1,2 @@\n def calc(x):\n-    return x * 10\n+    return x * 100\n","check":false}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 8. Bare-Disk File Transfers, Archives, Presigned URLs & Workspace Cleanup
+
+On host container pool deployments, all endpoints in this group (except `DELETE /v1/path`) stream straight to and from the host filesystem without waking sleeping containers.
+
+| Method | Path & Query | Permission | Description |
+| --- | --- | --- | --- |
+| `PUT` | `/v1/path?path=...` | `files.write` (or transfer/presigned credential) | Stream a binary upload (`Content-Type: application/octet-stream`), creating parent directories automatically. Returns `201` on creation or `200` on overwrite with `{"path": "...", "name": "...", "size": 1024}`. |
+| `GET` | `/v1/path?path=...` | `files.read` (or transfer/presigned credential) | Stream a file download. Returns `206 Partial Content` when `Range: bytes=0-1023` is sent, or `200 OK` otherwise. |
+| `HEAD` | `/v1/path?path=...` | `files.read` | Inspect `Content-Length`, `Content-Disposition`, and `Accept-Ranges` headers without downloading the body. |
+| `DELETE` | `/v1/path?path=...` | `files.write` | Delete a file or directory tree inside the workspace -> `{"deleted": true}`. |
+| `OPTIONS` | `/v1/path` | None | Browser CORS preflight for direct transfers. Requires a valid HTTPS `Origin` and `Access-Control-Request-Method` (`GET` or `PUT`) -> `204 No Content`. |
+| `POST` | `/v1/files/batch` | `files.write` | Multipart batch upload. Send `manifest` (`[{"path":"a.bin"},{"path":"b.bin"}]`) first, followed by matching `files` parts -> `{"files": [...]}`. |
+| `GET` | `/v1/archive?path=a&path=b` | `files.read` | Stream one or more files and directories as an `application/x-tar` archive (`runbox-files.tar`). |
+| `POST` | `/v1/transfers` | Matching `files.read` or `files.write` | Issue a single-use path-bound `rbt_...` token or HMAC presigned browser URL (disabled when `RUNBOX_ALLOW_ANONYMOUS=true`). |
+| `DELETE` | `/v1/workspace` | `workspace.delete` | Evict any dedicated container for this identity and remove the entire workspace directory -> `{"deleted": true}` (`409 busy` if tasks are active). |
+
+### `POST /v1/transfers` Request & Response Fields
+
+Request body (`application/json`):
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `method` | `string` | Yes | `"PUT"` (requires caller `files.write`) or `"GET"` (requires caller `files.read`). |
+| `path` | `string` | Yes | Exact workspace-relative path bound to this transfer, e.g. `"uploads/slides.pdf"`. |
+| `max_bytes` | `int64` | Yes | Maximum allowed upload size in bytes for `"PUT"` (`> 0` and within quota); `0` for `"GET"`. |
+| `origin` | `string` | No | Optional browser HTTPS Origin (e.g. `"https://app.example.com"`). Enforced on consumption and echoed in CORS headers. |
+| `ttl_seconds` | `int` | No | Lifetime in seconds (default `60`). |
+| `presign` | `boolean` | No | Set `true` to receive a single-use HMAC-signed `url` requiring no `Authorization` header; `false` (default) returns a single-use Bearer `token` (`rbt_...`). |
+
+Response example (`201 Created`, `presign: true`):
+
+```json
+{
+  "url": "https://worker-01.example.com:8099/v1/path?expires=1776000060&id=tr_9a8b...&path=uploads%2Fslides.pdf&signature=4f2e...",
+  "method": "PUT",
+  "path": "uploads/slides.pdf",
+  "max_bytes": 10485760,
+  "expires_at": "2026-04-12T09:31:00Z"
+}
+```
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+# 1. Single-file and batch upload
+sandbox.upload("docs/readme.bin", b"\x00\x01\x02\x03")
+sandbox.upload_batch([
+    FileUpload("data/a.csv", data=b"k,v\n1,10\n"),
+    FileUpload("data/b.csv", data=b"k,v\n2,20\n"),
+])
+
+# 2. Byte-range download and tar archive download
+with sandbox.open_path("docs/readme.bin", range_header="bytes=0-1") as resp:
+    print("first 2 bytes:", resp.read())
+
+sandbox.download_archive(["docs", "data"], "bundle.tar")
+
+# 3. Issue a single-use presigned URL for browser direct upload
+upload_url = sandbox.presign(
+    "PUT",
+    "uploads/report.pdf",
+    max_bytes=10 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=120,
+)
+print("presigned PUT URL:", upload_url)
+
+# 4. Delete the entire workspace
+sandbox.delete_workspace()
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Single-file and batch upload
+await sandbox.upload('docs/readme.bin', new Uint8Array([0, 1, 2, 3]))
+await sandbox.uploadBatch([
+  { path: 'data/a.csv', data: 'k,v\n1,10\n' },
+  { path: 'data/b.csv', data: 'k,v\n2,20\n' },
+])
+
+// 2. Range stream and tar archive download
+const part = await sandbox.openPathStream('docs/readme.bin', { range: 'bytes=0-1' })
+console.log('part size:', part.size)
+part.stream.destroy()
+
+await sandbox.downloadArchive(['docs', 'data'], './bundle.tar')
+
+// 3. Issue a single-use presigned browser URL
+const uploadUrl = await sandbox.presign({
+  method: 'PUT',
+  path: 'uploads/report.pdf',
+  max_bytes: 10 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 120,
+})
+console.log('presigned PUT URL:', uploadUrl)
+
+// 4. Delete workspace
+await sandbox.deleteWorkspace()
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+
+	// 1. Single-file and batch upload
+	_, _ = sandbox.UploadBytes(ctx, "docs/readme.bin", []byte{0, 1, 2, 3})
+	_, _ = sandbox.UploadBatch(ctx, []runbox.FileUpload{
+		{Path: "data/a.csv", Reader: strings.NewReader("k,v\n1,10\n")},
+		{Path: "data/b.csv", Reader: strings.NewReader("k,v\n2,20\n")},
+	})
+
+	// 2. Range download
+	rc, meta, err := sandbox.OpenPathWithOptions(ctx, id, "docs/readme.bin", runbox.PathOptions{Range: "bytes=0-1"})
+	if err != nil {
+		panic(err)
+	}
+	headBytes, _ := io.ReadAll(rc)
+	rc.Close()
+	fmt.Println("file:", meta.Name, "bytes:", len(headBytes))
+
+	// 3. Issue a single-use presigned URL
+	signedURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "PUT",
+		Path:       "uploads/report.pdf",
+		MaxBytes:   10 << 20,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 120,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("presigned URL:", signedURL)
+
+	// 4. Delete the entire workspace
+	_ = sandbox.DeleteWorkspace(ctx, id)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice")
+
+# 1. Binary upload, HEAD metadata check, and Range download
+curl -fsS -X PUT "$url/v1/path?path=docs/report.pdf" "${auth[@]}" \
+  -H "Content-Type: application/octet-stream" --data-binary @report.pdf
+
+curl -fsSI "$url/v1/path?path=docs/report.pdf" "${auth[@]}"
+curl -fsS "$url/v1/path?path=docs/report.pdf" "${auth[@]}" -H "Range: bytes=0-1023" -o head.bin
+
+# 2. Batch upload and tar archive download
+curl -fsS "$url/v1/files/batch" "${auth[@]}" \
+  -F 'manifest=[{"path":"a/report.pdf"},{"path":"b/report.pdf"}]' \
+  -F 'files=@report.pdf' -F 'files=@report.pdf'
+
+curl -fsS "$url/v1/archive?path=a&path=b" "${auth[@]}" -o bundle.tar
+
+# 3. Issue a presigned URL and upload directly with it
+signed=$(curl -fsS -X POST "$url/v1/transfers" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"PUT","path":"uploads/direct.pdf","max_bytes":10485760,"ttl_seconds":120,"presign":true}' | jq -r .url)
+
+curl -fsS -X PUT "$url$signed" \
+  -H "Content-Type: application/octet-stream" --data-binary @report.pdf
+
+# 4. Delete one path or remove the entire workspace
+curl -fsS -X DELETE "$url/v1/path?path=b/report.pdf" "${auth[@]}"
+curl -fsS -X DELETE "$url/v1/workspace" "${auth[@]}"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 9. Model Context Protocol (MCP) Endpoint
+
+- **Methods & Path**: `POST /mcp`, `GET /mcp`, `DELETE /mcp`
+- **Transport**: MCP Streamable HTTP (JSON-RPC 2.0, stateless mode, 8 MiB body cap)
+- **Authentication**: `Authorization: Bearer <token>` + `X-Runbox-Identity` (and optional `X-Runbox-Namespace`, `X-Runbox-Isolation`)
+
+Any MCP-compatible agent framework, IDE, or SDK can connect directly to `/mcp` without running a local stdio bridge process. See the [Agent Integration Guide](/en/guide/agent) for end-to-end patterns.
+
+### Built-In 16 MCP Tools & Permissions
+
+| Category | MCP Tool Names | Permission | Capabilities |
+| --- | --- | --- | --- |
+| Command Execution | `execute_command` | `execute` | Run a shell command in the workspace and return `exit_code`, `stdout`, and `out/` artifacts. |
+| Directory & File Read | `list_directory`, `read_file` | `files.read` | List directories or read UTF-8 files by 1-based line range or byte offset. |
+| Code Edit & Patch | `write_file`, `edit_file`, `apply_patch` | `files.write` | Create/overwrite UTF-8 files, apply 1 to 64 disjoint edits, or run `git apply`. |
+| Interpreter Sessions | `create_session`, `list_sessions`, `get_session`, `exec_session`, `close_session` | `execute` | Manage stateful `shell`, `python`, and `node` interpreters. |
+| Background Jobs | `start_job`, `list_jobs`, `get_job`, `job_output`, `stop_job` | `execute` | Launch detached background commands, long-poll incremental logs, or cancel jobs. |
+
+### Multi-Language Examples
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import asyncio
+import os
+from runbox import Client
+
+# Install optional MCP extra: pip install "runbox-sdk[mcp]"
+async def main():
+    sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+    async with sandbox.mcp() as session:
+        tools = await session.list_tools()
+        print("MCP tools:", [t.name for t in tools.tools])
+
+        res = await session.call_tool("execute_command", {"command": "echo hello-mcp", "skip_outputs": True})
+        print(res.structuredContent)
+
+asyncio.run(main())
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const mcp = await sandbox.connectMCP()
+try {
+  const { tools } = await mcp.listTools()
+  console.log('MCP tools:', tools.map((t) => t.name))
+
+  const res = await mcp.callTool({
+    name: 'execute_command',
+    arguments: { command: 'echo hello-mcp', skip_outputs: true },
+  })
+  console.log(res)
+} finally {
+  await mcp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	session, err := sandbox.ConnectMCP(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("MCP tool count:", len(tools.Tools))
+
+	out, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "execute_command",
+		Arguments: map[string]any{"command": "echo hello-mcp", "skip_outputs": true},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("isError:", out.IsError)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# List all built-in MCP tools directly over JSON-RPC 2.0
+curl -fsS -X POST http://127.0.0.1:8099/mcp \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+</Tab>
+</Tabs>

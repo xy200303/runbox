@@ -19,7 +19,7 @@ export function useAuth() {
   return {
     session,
     can: (p: string) => session.permissions.includes(p),
-    cluster: session.role === 'controller' || session.role === 'primary',
+    cluster: Boolean(session.cluster || session.role === 'primary'),
   }
 }
 
@@ -43,7 +43,7 @@ export function PreferencesBar() {
 export function Brand() {
   return (
     <div className="brand">
-      <img width={32} height={32} alt="" src="/mark.svg" />
+      <img width={32} height={32} alt="" src="./mark.svg" />
       Runbox
     </div>
   )

@@ -1,0 +1,470 @@
+---
+icon: FileText
+title: 实战：编译中文 LaTeX 与文档转换
+description: 使用 Runbox v0.6.0 full 镜像编译含数学公式与三线表的中文 XeLaTeX 文档，通过 Pandoc 与 LibreOffice 将 Markdown、Word、HTML 批量转换为 PDF，并排查日志与加固不可信构建。
+---
+
+生成排版严谨的中文 PDF 报告是 AI Agent 的高频落地场景。自己在业务容器里维护 TeX Live、中文字体、Pandoc 与 LibreOffice 往往会让镜像膨胀数 GB。Runbox 默认的 `full` 镜像（`xy200303/runbox:v0.6.0`）已预装整套中文排版与办公文档转换工具链，开箱即可把源码与文档流式编译成 PDF。
+
+## 准备 v0.6.0 full 镜像环境
+
+先按[快速开始](/guide/quickstart)启动 `xy200303/runbox:v0.6.0`（或通过一键安装脚本安装宿主机服务，默认拉取 `full` 镜像）。`full` 镜像内置以下文档工具：
+
+- **中文 TeX 工具链**：`latexmk`、`xelatex`（`texlive-xetex`）、`ctex` 宏包与 Fandol 字体（`texlive-lang-chinese`）、`amsmath` / `booktabs` 等常用宏包（`texlive-latex-extra`），以及 `Noto CJK` 与 `Liberation` 字体。
+- **跨格式办公转换**：`pandoc` 与无头模式 `libreoffice`（Writer / Calc / Impress），配合 `python-docx`、`python-pptx`、`openpyxl`、`pypdf`、`pdfplumber` 等 Python 库。
+
+`v0.6.0-minimal` 与 `v0.6.0-toolbox` 精简镜像不包含 TeX 与 LibreOffice。运行示例前请确认已导出环境变量 `RUNBOX_TOKEN`。
+
+## 完整示例：编译含公式与表格的中文 XeLaTeX
+
+下面的端到端流程向身份 `alice` 的工作区写入一份包含中文章节、行间数学公式与 `booktabs` 三线表的 `report.tex`，调用 `latexmk -xelatex` 完成多遍交叉引用编译，再通过 `/v1/path` 高速通道把生成的 `out/report.pdf` 下载到本地当前目录。
+
+我们将辅助文件与日志统一输出到 `.tmp/latex/`，只有编译成功才把最终 PDF 复制到 `out/report.pdf`。产物目录 `out/` 只保留最终生成文件，编译失败时可直接读取 `.tmp/latex/report.log` 定位报错行号。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+TEX_SOURCE = r"""\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{自动化分析 Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & 内部受信任脚本 \\
+    dedicated & 45  & 单租户持久化开发 \\
+    ephemeral & 110 & 不可信代码与外部文档 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+"""
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+sandbox.write_text("report.tex", TEX_SOURCE)
+result = sandbox.exec(
+    "mkdir -p .tmp/latex out && "
+    "latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error "
+    "-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && "
+    "cp .tmp/latex/report.pdf out/report.pdf",
+    timeout=120,
+)
+if result["exit_code"] != 0:
+    raise RuntimeError(result["stdout"])
+
+sandbox.download_path("out/report.pdf", "report.pdf")
+print("已生成本地 PDF: report.pdf")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const texSource = String.raw`\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{自动化分析 Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & 内部受信任脚本 \\
+    dedicated & 45  & 单租户持久化开发 \\
+    ephemeral & 110 & 不可信代码与外部文档 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+`
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+await sandbox.writeText('report.tex', texSource)
+const result = await sandbox.exec(
+  'mkdir -p .tmp/latex out && ' +
+    'latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error ' +
+    '-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && ' +
+    'cp .tmp/latex/report.pdf out/report.pdf',
+  { timeoutSeconds: 120 },
+)
+if (result.exit_code !== 0) throw new Error(result.stdout)
+
+await sandbox.downloadPath('out/report.pdf', './report.pdf')
+console.log('已生成本地 PDF: report.pdf')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+const texSource = `\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{自动化分析 Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & 内部受信任脚本 \\
+    dedicated & 45  & 单租户持久化开发 \\
+    ephemeral & 110 & 不可信代码与外部文档 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+`
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := sandbox.WriteText(ctx, "report.tex", texSource); err != nil {
+		log.Fatal(err)
+	}
+
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p .tmp/latex out && " +
+			"latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error " +
+			"-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && " +
+			"cp .tmp/latex/report.pdf out/report.pdf",
+		Timeout: 120 * time.Second,
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("LaTeX 编译失败: err=%v\n%s", err, res.Stdout)
+	}
+
+	bytesWritten, err := sandbox.DownloadToFile(ctx, id, "out/report.pdf", "./report.pdf")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("已生成本地 PDF: report.pdf (%d bytes)\n", bytesWritten)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 写入 UTF-8 中文 LaTeX 源文件
+cat <<'EOF' | curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=report.tex" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @-
+\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{自动化分析 Agent}
+\date{\today}
+\begin{document}
+\maketitle
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[ W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda) \]
+\section{各隔离池实测指标}
+\begin{tabular}{lrr}
+\toprule
+隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+\midrule
+shared & 12 & 内部受信任脚本 \\
+dedicated & 45 & 单租户持久化开发 \\
+ephemeral & 110 & 不可信代码与外部文档 \\
+\bottomrule
+\end{tabular}
+\end{document}
+EOF
+
+# 2. 调用 latexmk + XeLaTeX 编译并将成品复制到 out/report.pdf
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "command": "mkdir -p .tmp/latex out && latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error -file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && cp .tmp/latex/report.pdf out/report.pdf",
+    "timeout_seconds": 120
+  }'
+
+# 3. 从宿主机高速文件通道下载 PDF
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/report.pdf" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o report.pdf
+```
+
+</Tab>
+</Tabs>
+
+## 扩展流水线：将 Markdown、Word 与 HTML 转为 PDF
+
+除了原生 `.tex` 编译，`full` 镜像预装的 `pandoc` 与 `libreoffice` 还能直接承接常见的企业文档格式转换：
+
+- **Markdown / HTML 转中文 PDF**：通过 `pandoc --pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC"` 调用系统内置的思源黑体（Noto Sans CJK SC）渲染中英文混排文档与代码块。
+- **Word（`.docx`）/ Excel（`.xlsx`）/ PPT（`.pptx`）转 PDF**：通过 `libreoffice --headless --convert-to pdf` 无头渲染。并发转换多个文件时，务必加上 `-env:UserInstallation=file://...` 为每次调用指定独立配置目录，避免 LibreOffice 默认用户锁冲突。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX + Noto CJK 字体）
+sandbox.write_text("brief.md", "# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n")
+md_res = sandbox.exec(
+    'mkdir -p out && pandoc brief.md -o out/brief.pdf '
+    '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
+    timeout=90,
+)
+if md_res["exit_code"] != 0:
+    raise RuntimeError(md_res["stdout"])
+sandbox.download_path("out/brief.pdf", "brief.pdf")
+
+# 2. Word (.docx) / HTML -> PDF（用 python-docx 生成示例文档，再由 LibreOffice 无头转换）
+docx_res = sandbox.exec(
+    "python3 -c \"import docx; d=docx.Document(); d.add_heading('服务协议', 0); "
+    "d.add_paragraph('甲方与乙方达成技术合作。'); d.save('contract.docx')\" && "
+    "mkdir -p .tmp/lo-profile out && "
+    "libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile "
+    "--convert-to pdf --outdir out contract.docx",
+    timeout=120,
+)
+if docx_res["exit_code"] != 0:
+    raise RuntimeError(docx_res["stdout"])
+sandbox.download_path("out/contract.pdf", "contract.pdf")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX）
+await sandbox.writeText(
+  'brief.md',
+  '# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n',
+)
+const mdRes = await sandbox.exec(
+  'mkdir -p out && pandoc brief.md -o out/brief.pdf ' +
+    '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
+  { timeoutSeconds: 90 },
+)
+if (mdRes.exit_code !== 0) throw new Error(mdRes.stdout)
+await sandbox.downloadPath('out/brief.pdf', './brief.pdf')
+
+// 2. Word (.docx) -> PDF（也可先通过 sandbox.uploadStream 上传用户提交的 .docx）
+const docxRes = await sandbox.exec(
+  'python3 -c "import docx; d=docx.Document(); d.add_heading(\'服务协议\', 0); ' +
+    'd.add_paragraph(\'甲方与乙方达成技术合作。\'); d.save(\'contract.docx\')" && ' +
+    'mkdir -p .tmp/lo-profile out && ' +
+    'libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile ' +
+    '--convert-to pdf --outdir out contract.docx',
+  { timeoutSeconds: 120 },
+)
+if (docxRes.exit_code !== 0) throw new Error(docxRes.stdout)
+await sandbox.downloadPath('out/contract.pdf', './contract.pdf')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Markdown -> 中文 PDF
+	md := "# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n"
+	if err := sandbox.WriteText(ctx, "brief.md", md); err != nil {
+		log.Fatal(err)
+	}
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: `mkdir -p out && pandoc brief.md -o out/brief.pdf --pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm`,
+		Timeout: 90 * time.Second,
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("Pandoc 转换失败: err=%v out=%s", err, res.Stdout)
+	}
+	if _, err := sandbox.DownloadToFile(ctx, id, "out/brief.pdf", "./brief.pdf"); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Word (.docx) -> PDF（实际业务中可用 sandbox.UploadFile 上传现有 .docx）
+	loCmd := `python3 -c "import docx; d=docx.Document(); d.add_heading('服务协议', 0); d.add_paragraph('甲方与乙方达成技术合作。'); d.save('contract.docx')" && ` +
+		`mkdir -p .tmp/lo-profile out && libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile --convert-to pdf --outdir out contract.docx`
+	loRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: loCmd,
+		Timeout: 120 * time.Second,
+	})
+	if err != nil || loRes.ExitCode != 0 {
+		log.Fatalf("LibreOffice 转换失败: err=%v out=%s", err, loRes.Stdout)
+	}
+	if _, err := sandbox.DownloadToFile(ctx, id, "out/contract.pdf", "./contract.pdf"); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX）
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=brief.md" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n'
+
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p out && pandoc brief.md -o out/brief.pdf --pdf-engine=xelatex -V CJKmainfont=\"Noto Sans CJK SC\" -V geometry:margin=2cm","timeout_seconds":90}'
+
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/brief.pdf" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o brief.pdf
+
+# 2. 上传本地 Word 文档并通过 LibreOffice 无头模式转为 PDF
+# （先用 PUT /v1/path?path=contract.docx --upload-file ./contract.docx 上传，再执行下面转换命令）
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p .tmp/lo-profile out && libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile --convert-to pdf --outdir out contract.docx","timeout_seconds":120}'
+```
+
+</Tab>
+</Tabs>
+
+## 编译报错排查与长耗时后台构建
+
+当大模型生成的 LaTeX 出现未闭合花括号或未定义宏时，按下面三步即可让 Agent 自动定位并自愈修复：
+
+1. **确认镜像层级**：若报错 `latexmk: command not found` 或 `libreoffice: not found`，检查当前空间绑定的镜像是否为 `xy200303/runbox:v0.6.0`（`full`）。
+2. **精准提取 `.tmp/latex/report.log` 错误行**：编译参数中开启了 `-file-line-error` 后，TeX 会在日志里输出 `report.tex:18: Undefined control sequence` 格式的定位行。无须把整份几千行的编译日志塞进模型上下文，运行 `rg -n -C 3 '^!|report\.tex:[0-9]+:' .tmp/latex/report.log`（或通过 `read_text(".tmp/latex/report.log", start_line=1, end_line=120)` 分段查看）即可拿到准确报错位置，配合 `edit_text` 修复后再重跑。
+3. **长篇论文改走后台任务**：包含大量 TikZ 矢量绘图、BibTeX 参考文献与多遍索引的百页文档可能耗时 2～5 分钟。改用[后台异步长任务](/guide/agent#后台异步长任务与增量长轮询)（`start_job` + `job_output` 长轮询）提交编译命令，避免中间网关切断长连接；同一身份下并行编译多份文档时，请为每个任务分配独立的输出目录（如 `.tmp/latex-job1` 与 `out/job1/report.pdf`）。
+
+## 安全加固：处理用户提交的不可信源文件
+
+不要把 TeX 当成纯静态标记语言。默认配置下的 TeX 与 `latexmk` 允许在编译期执行外部 Shell 命令或读取任意文件。处理外部用户上传的 `.tex` 压缩包或 Office 文档时，必须同时启用命令层与容器层双重防护：
+
+- **`-no-shell-escape`**：彻底关闭 TeX 的 `\write18` 外部命令执行能力，阻止恶意宏包在编译期间派发 Shell 子进程。
+- **`-norc`**：禁止 `latexmk` 自动加载当前目录或工作区中的 `latexmkrc` / `.latexmkrc` Perl 配置文件，堵住借配置文件执行任意代码的入口。
+- **`-interaction=nonstopmode -halt-on-error`**：遇到语法错误立即以非零状态码退出，防止 `xelatex` 停在标准输入等待人工交互直至占满超时预算。
+- **使用 `ephemeral` 一次性隔离池**：通过 `sandbox.with_isolation("ephemeral")`（Node.js 为 `sandbox.withIsolation('ephemeral')`，Go 为 `sandbox.WithIsolation(runbox.IsolationEphemeral)`，HTTP 请求头为 `X-Runbox-Isolation: ephemeral`）将不可信文档送入无外网（`--network=none`）的一次性容器编译（宿主机安装 gVisor 时自动启用 `runsc` 用户态内核隔离），单次任务结束后容器即刻销毁。详见[身份与隔离边界](/guide/identity)。

@@ -1,0 +1,969 @@
+---
+icon: Bot
+title: 命令执行、流、会话、终端与 MCP
+description: 对比同步命令、NDJSON 实时流、后台异步长任务、有状态解释器会话与 WebSocket 终端五种执行方式，详解 /mcp 工具服务配置与全部 16 个工具参数。
+---
+
+AI Agent 在沙箱里既会跑半秒结束的 `rg` 搜索，也会跑持续数分钟的集成测试、跨轮次保留内存变量的 Python REPL，甚至挂载交互式 Linux 终端。Runbox 在同一工作区上提供五种执行接口与原生 `/mcp` 工具端点，按任务形态对号入座即可。
+
+## 五种执行方式怎么选
+
+| 执行方式 | 接口路径 | 输出与状态特征 | 客户端断线后 | 典型场景 |
+| --- | --- | --- | --- | --- |
+| **同步命令** | `POST /v1/exec` | 一次返回 `exit_code`、合并后的 `stdout` 与 `out/` 产物列表；支持单请求随附输入文件 | 立即取消命令 | 跑脚本、单次编译、`rg` 检索代码 |
+| **实时流式输出** | `POST /v1/exec/stream` | 逐行推送 NDJSON 事件，`stdout` 与 `stderr` 分离输出 | 立即取消命令 | 向前端实时打印构建进度与测试输出 |
+| **后台异步长任务** | `POST /v1/jobs` | 立即返回任务 `id`；支持 `offset` + `wait_ms` 长轮询增量拉取日志 | **继续在后台运行** | 耗时数分钟的测试套件、数据处理、长文档编译 |
+| **有状态解释器会话** | `POST /v1/sessions` | 常驻 `python`、`node` 或 `shell` 进程，跨请求保留内存变量、已导入包与当前目录 | 会话保持存活直至空闲或生命周期超时 | Notebook 式多轮数据分析、渐进式代码验证 |
+| **交互式终端** | `GET /v1/terminal` | WebSocket 双向 Linux PTY，支持按键输入、窗口 `resize` 与 `Ctrl+C` 中断 | 关闭终端进程 | 网页 WebSSH 控制台、调试交互式命令行工具 |
+
+下文示例默认已配置环境变量 `RUNBOX_TOKEN` 并操作身份 `alice` 的工作区。生产环境中请始终在受信任的业务后端保管 `RUNBOX_TOKEN`，详见[身份与隔离](/guide/identity)。
+
+## 同步命令、随附文件与代码检索
+
+`POST /v1/exec` 是最常用的短命令入口。即使命令退出码非 `0`，HTTP 状态码依然为 `200`，调用方应始终检查响应中的 `exit_code`；同步模式下标准输出与标准错误合并存放在 `stdout` 字段中。
+
+你可以通过 `files` 参数在发起执行的同时流式上传一批输入文件，省去先传文件再跑命令的额外往返。而在执行 `rg --files` 列文件或 `rg -n` 搜代码这类纯查询命令时，开启 `skip_outputs` 可跳过 `out/` 目录扫描以降低延迟（`ripgrep` 退出码 `0` 表示命中，`1` 表示无匹配，`2` 表示参数或路径错误）。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. 单次请求同时上传输入文件并运行脚本，检查 exit_code
+res = sandbox.exec(
+    "mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt",
+    timeout=60,
+    files=[
+        FileUpload(
+            "src/analyze.py",
+            data=b"import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n",
+        ),
+        FileUpload("data/items.csv", data=b"name,qty\napple,3\npear,5\n"),
+    ],
+)
+if res["exit_code"] != 0:
+    raise RuntimeError(res["stdout"])
+print("发现产物:", res["files"])
+
+# 2. 使用预装的 ripgrep 快速列出与检索源码，开启 skip_outputs 省去 out/ 扫描
+file_list = sandbox.exec("rg --files -g '*.py'", skip_outputs=True)
+print("Python 文件:\n" + file_list["stdout"])
+
+matches = sandbox.exec("rg -n -F -- 'splitlines' src/", skip_outputs=True)
+if matches["exit_code"] == 0:
+    print("命中代码行:\n" + matches["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. 单请求随附输入文件并同步执行命令
+const res = await sandbox.exec(
+  'mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt',
+  {
+    timeoutSeconds: 60,
+    files: [
+      {
+        path: 'src/analyze.py',
+        data: "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n",
+      },
+      { path: 'data/items.csv', data: 'name,qty\napple,3\npear,5\n' },
+    ],
+  },
+)
+if (res.exit_code !== 0) throw new Error(res.stdout)
+console.log('发现产物:', res.files)
+
+// 2. 用 ripgrep 列出文件与定位行号，开启 skipOutputs 提升响应速度
+const fileList = await sandbox.exec("rg --files -g '*.py'", { skipOutputs: true })
+console.log('Python 文件:\n' + fileList.stdout)
+
+const matches = await sandbox.exec("rg -n -F -- 'splitlines' src/", { skipOutputs: true })
+if (matches.exit_code === 0) {
+  console.log('命中代码行:\n' + matches.stdout)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. 单请求随附输入文件并同步执行命令
+	script := "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n"
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt",
+		Timeout: 60 * time.Second,
+		Files: []runbox.FileUpload{
+			{Path: "src/analyze.py", Reader: strings.NewReader(script)},
+			{Path: "data/items.csv", Reader: strings.NewReader("name,qty\napple,3\npear,5\n")},
+		},
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("执行失败: err=%v out=%s", err, res.Stdout)
+	}
+	fmt.Println("发现产物:", res.Files)
+
+	// 2. 使用 ripgrep 搜索代码，开启 SkipOutputs 快速模式
+	filesRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command:     "rg --files -g '*.py'",
+		SkipOutputs: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print("Python 文件:\n", filesRes.Stdout)
+
+	matchRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command:     "rg -n -F -- 'splitlines' src/",
+		SkipOutputs: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if matchRes.ExitCode == 0 {
+		fmt.Print("命中代码行:\n", matchRes.Stdout)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+printf "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n" > analyze.py
+printf "name,qty\napple,3\npear,5\n" > items.csv
+
+# 1. multipart/form-data 一次提交命令与随附文件（manifest 排在 files 之前）
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -F "command=mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt" \
+  -F "timeout_seconds=60" \
+  -F 'manifest=[{"path":"src/analyze.py"},{"path":"data/items.csv"}]' \
+  -F "files=@./analyze.py" \
+  -F "files=@./items.csv"
+
+# 2. JSON 请求配合 skip_outputs=true 快速运行 ripgrep 检索
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"rg --files -g '\''*.py'\'' && rg -n -F -- '\''splitlines'\'' src/","skip_outputs":true}'
+```
+
+</Tab>
+</Tabs>
+
+## 实时流式输出 (NDJSON)
+
+`POST /v1/exec/stream` 以 `application/x-ndjson` 格式逐行推送事件。与同步接口不同，流式接口将标准输出与标准错误拆分为独立的 `stdout` 和 `stderr` 事件；每条事件都严格对齐到完整 UTF-8 字符边界，但可能只包含半行输出，打印时无需额外追加换行符。流结束时会收到一条携带 `result` 的 `exit` 事件，或者携带错误详情的 `error` 事件。若前方挂有 Nginx 等反向代理，请确认代理未缓冲该响应（服务端默认附带 `X-Accel-Buffering: no`）。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+import sys
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+cmd = 'python3 -u -c "import sys, time; print(\'step 1\'); time.sleep(0.3); print(\'warn\', file=sys.stderr)"'
+for event in sandbox.exec_stream(cmd, timeout=30, skip_outputs=True):
+    kind = event["type"]
+    if kind == "stdout":
+        sys.stdout.write(event["data"])
+        sys.stdout.flush()
+    elif kind == "stderr":
+        sys.stderr.write(event["data"])
+        sys.stderr.flush()
+    elif kind == "exit":
+        print(f"\n退出码: {event['result']['exit_code']}")
+    elif kind == "error":
+        raise RuntimeError(event["error"]["message"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const cmd = 'python3 -u -c "import sys, time; print(\'step 1\'); time.sleep(0.3); print(\'warn\', file=sys.stderr)"'
+for await (const event of sandbox.execStream(cmd, { timeoutSeconds: 30, skipOutputs: true })) {
+  if (event.type === 'stdout') {
+    process.stdout.write(event.data)
+  } else if (event.type === 'stderr') {
+    process.stderr.write(event.data)
+  } else if (event.type === 'exit') {
+    console.log(`\n退出码: ${event.result.exit_code}`)
+  } else if (event.type === 'error') {
+    throw new Error(`${event.error.code}: ${event.error.message}`)
+  }
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Stream 在收到 error 事件时直接返回 error，收到 exit 事件时返回最终 *runbox.Result
+	res, err := sandbox.Stream(ctx, runbox.Command{
+		Command:        `python3 -u -c "import sys, time; print('step 1'); time.sleep(0.3); print('warn', file=sys.stderr)"`,
+		TimeoutSeconds: 30,
+		SkipOutputs:    true,
+	}, func(e runbox.Event) error {
+		switch e.Type {
+		case "stdout":
+			fmt.Fprint(os.Stdout, e.Data)
+		case "stderr":
+			fmt.Fprint(os.Stderr, e.Data)
+		}
+		return nil
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("\n退出码: %d\n", res.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 加上 -N (--no-buffer) 逐行实时打印 NDJSON 事件（stdout / stderr / exit / error）
+curl -fsSN http://127.0.0.1:8099/v1/exec/stream \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/x-ndjson" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -u -c \"import sys, time; print(\x27step 1\x27); time.sleep(0.3); print(\x27warn\x27, file=sys.stderr)\"","timeout_seconds":30,"skip_outputs":true}'
+```
+
+</Tab>
+</Tabs>
+
+## 后台异步长任务与增量长轮询
+
+当测试套件、依赖安装或报表构建超过网关 HTTP 超时时间，或者你希望客户端网络重连后还能接着往下读日志时，使用 `POST /v1/jobs` 提交后台任务。接口以 `202 Accepted` 立即返回任务 `id`。
+
+读取日志时调用 `GET /v1/jobs/{id}/output` 并传入 `offset` 与 `wait_ms=10000`：若当前没有新输出且任务仍在运行，服务端会挂起最多 `10` 秒（上限 `30000` 毫秒），一旦产生新日志或任务结束立刻返回，无需客户端高频空转轮询。下次请求将 `offset` 更新为响应中的 `next_offset` 即可。
+
+内存环形日志缓冲区最多保留最近 `1 MiB` 输出（同时受策略标准输出上限约束）。若响应中 `dropped_bytes` 大于 `0`，代表更早的日志已滚出内存窗口；需要完整归档数兆日志时，请在命令中同时重定向到工作区文件（如 `> out/build.log 2>&1`）。执行器重启会清空内存中的任务列表。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. 启动后台异步任务
+job = sandbox.start_job(
+    'python3 -u -c "import time\nfor i in range(3):\n    print(f\'tick {i}\')\n    time.sleep(0.5)"',
+    timeout=120,
+)
+print("已启动任务:", job["id"], "当前工作区任务数:", len(sandbox.jobs()))
+
+# 2. 长轮询增量读取输出（wait_ms=10000 避免空转轮询）
+offset = 0
+while True:
+    page = sandbox.job_output(job["id"], offset=offset, wait_ms=10000)
+    if page["dropped_bytes"] > 0:
+        print(f"[提示] 已滚动丢弃 {page['dropped_bytes']} 字节旧日志")
+    print(page["output"], end="")
+    offset = page["next_offset"]
+    if page["done"]:
+        break
+
+# 3. 查询最终状态；若需中途主动终止可调用 sandbox.stop_job(job["id"])
+final = sandbox.job(job["id"])
+print("最终状态:", final["status"], "退出码:", final.get("exit_code"))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. 启动后台异步任务
+const job = await sandbox.startJob(
+  'python3 -u -c "import time\nfor i in range(3):\n    print(f\'tick {i}\')\n    time.sleep(0.5)"',
+  { timeoutSeconds: 120 },
+)
+const allJobs = await sandbox.jobs()
+console.log('已启动任务:', job.id, '当前任务数:', allJobs.length)
+
+// 2. 长轮询增量拉取日志
+let offset = 0
+for (;;) {
+  const page = await sandbox.jobOutput(job.id, { offset, wait_ms: 10000 })
+  if (page.dropped_bytes > 0) {
+    console.warn(`[提示] 已滚动丢弃 ${page.dropped_bytes} 字节旧日志`)
+  }
+  process.stdout.write(page.output)
+  offset = page.next_offset
+  if (page.done) break
+}
+
+// 3. 查询最终状态；如需中途取消运行中的任务可调用 await sandbox.stopJob(job.id)
+const finalJob = await sandbox.job(job.id)
+console.log('最终状态:', finalJob.status, '退出码:', finalJob.exit_code)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. 启动后台异步任务
+	job, err := sandbox.StartJob(ctx, runbox.Command{
+		Command:        `python3 -u -c "import time; [print(f'tick {i}') or time.sleep(0.5) for i in range(3)]"`,
+		TimeoutSeconds: 120,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	jobs, _ := sandbox.Jobs(ctx)
+	fmt.Println("已启动任务:", job.ID, "当前任务数:", len(jobs))
+
+	// 2. 使用 offset 与 waitMS=10000 长轮询增量读取日志
+	var offset int64
+	for {
+		page, err := sandbox.JobOutput(ctx, job.ID, offset, 0, 10000)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if page.DroppedBytes > 0 {
+			fmt.Printf("[提示] 已滚动丢弃 %d 字节旧日志\n", page.DroppedBytes)
+		}
+		fmt.Print(page.Output)
+		offset = page.NextOffset
+		if page.Done {
+			break
+		}
+	}
+
+	// 3. 查看最终状态；如需中途停止任务可调用 sandbox.StopJob(ctx, job.ID)
+	finalJob, err := sandbox.Job(ctx, job.ID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("最终状态:", finalJob.Status)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 提交后台任务并提取任务 ID
+JOB_ID=$(curl -fsS http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -u -c \"import time; print(1); time.sleep(1); print(2)\"","timeout_seconds":120}' \
+  | jq -r '.id')
+
+# 2. 长轮询读取输出（将响应中的 next_offset 作为下一次请求的 offset，直至 done=true）
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$JOB_ID/output?offset=0&wait_ms=10000" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 3. 列出工作区全部任务 / 查看单任务详情 / 主动停止任务
+curl -fsS http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/jobs/$JOB_ID" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+## 有状态解释器会话 (Python / Node / Shell)
+
+每次调用 `POST /v1/exec` 都会启动一个全新的子进程。当 Agent 需要先加载几百兆的 Pandas 数据表，再根据观察结果分多轮调整查询逻辑时，调用 `POST /v1/sessions` 创建一个常驻解释器会话（`runtime` 支持 `python`、`node` 或 `shell`）可以避免反复冷启动解释器。
+
+同一个会话内的 `exec_session` 请求按顺序串行执行，内存变量、已导入模块以及 `cd` 切换的工作目录在多轮调用之间全程保留。请显式调用 `print(...)` 或 `console.log(...)` 输出需要读取的结果。单步执行超时会自动关闭该会话；使用完毕后请调用 `close_session` 主动释放进程。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+session = sandbox.create_session(
+    "python",
+    idle_timeout_seconds=60,
+    lifetime_seconds=300,
+)
+try:
+    # 第一轮：在内存中初始化变量与数据结构
+    sandbox.exec_session(session["id"], "records = [12, 18, 12]")
+
+    # 第二轮：直接读取上一轮保留在内存中的 records
+    step2 = sandbox.exec_session(session["id"], "print('total =', sum(records))", timeout=15)
+    print(step2["stdout"])  # total = 42
+
+    # 查看当前活跃会话列表
+    print("活跃会话数:", len(sandbox.sessions()))
+finally:
+    sandbox.close_session(session["id"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const session = await sandbox.createSession('python', {
+  idleTimeoutSeconds: 60,
+  lifetimeSeconds: 300,
+})
+try {
+  // 第一轮：定义内存变量
+  await sandbox.execSession(session.id, 'records = [12, 18, 12]')
+
+  // 第二轮：跨请求直接复用内存状态
+  const step2 = await sandbox.execSession(session.id, "print('total =', sum(records))", {
+    timeoutSeconds: 15,
+  })
+  console.log(step2.stdout) // total = 42
+
+  const active = await sandbox.sessions()
+  console.log('活跃会话数:', active.length)
+} finally {
+  await sandbox.closeSession(session.id)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	sess, err := sandbox.CreateSession(ctx, runbox.SessionOptions{
+		Runtime:            "python",
+		IdleTimeoutSeconds: 60,
+		LifetimeSeconds:    300,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sandbox.CloseSession(ctx, sess.ID)
+
+	if _, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{
+		Code: "records = [12, 18, 12]",
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	step2, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{
+		Code:           "print('total =', sum(records))",
+		TimeoutSeconds: 15,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(step2.Stdout) // total = 42
+
+	active, _ := sandbox.Sessions(ctx)
+	fmt.Println("活跃会话数:", len(active))
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 创建常驻 Python 会话（runtime 可选 python / node / shell）
+SID=$(curl -fsS http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"runtime":"python","idle_timeout_seconds":60,"lifetime_seconds":300}' \
+  | jq -r '.id')
+
+# 2. 多轮执行代码，跨请求保留内存中的 records 变量
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$SID/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"records = [12, 18, 12]"}'
+
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$SID/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"print(\"total =\", sum(records))","timeout_seconds":15}'
+
+# 3. 列出活跃会话并关闭释放
+curl -fsS http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/sessions/$SID" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+## 交互式 WebSocket 终端 (Linux PTY)
+
+`GET /v1/terminal` 通过 HTTP Upgrade 建立 WebSocket 连接，在 Linux 容器内分配真实伪终端（PTY）。服务端在握手阶段校验 `Authorization` 与 `X-Runbox-Identity` 请求头；对接前端 `xterm.js` 时，应由你的业务后端校验登录态后再代理转发 WebSocket 帧，不要把 `RUNBOX_TOKEN` 下发到浏览器。
+
+连接建立后，客户端与服务端通过 JSON 文本帧通信：
+
+- **客户端 → 服务端**：首帧必须发送 `type: "start"`（可选 `command`、`cols`、`rows`、`timeout_seconds`，SDK 已在打开时自动完成首帧握手）；随后可发送 `type: "input"`（`data` 键盘输入）、`type: "resize"`（`cols`、`rows` 正整数窗口尺寸）、`type: "interrupt"`（发送 `Ctrl+C`）或 `type: "close"`。
+- **服务端 → 客户端**：终端就绪时推送 `type: "ready"`，产生回显与输出时推送 `type: "output"`（`data`），进程结束时推送 `type: "exit"`（含 `result.exit_code`），异常时推送 `type: "error"`。
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# terminal() 自动完成 start -> ready 握手
+with sandbox.terminal(rows=36, cols=120) as term:
+    term.send("resize", cols=132, rows=40)
+    term.send("input", data="echo hello-pty && pwd\n")
+    # 如需向当前前台命令发送 Ctrl+C，调用 term.send("interrupt")
+    term.send("input", data="exit 0\n")
+
+    while True:
+        event = term.receive()
+        if event["type"] == "output":
+            print(event["data"], end="")
+        elif event["type"] == "exit":
+            print("\n终端退出码:", event["result"]["exit_code"])
+            break
+        elif event["type"] == "error":
+            raise RuntimeError(event["error"]["message"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// openTerminal 自动发送 start 并等待 ready 帧
+const term = await sandbox.openTerminal({ rows: 36, cols: 120 })
+try {
+  term.send({ type: 'resize', cols: 132, rows: 40 })
+  term.send({ type: 'input', data: 'echo hello-pty && pwd\n' })
+  // 发送 Ctrl+C 中断信号可用：term.send({ type: 'interrupt' })
+  term.send({ type: 'input', data: 'exit 0\n' })
+
+  for (;;) {
+    const event = await term.receive()
+    if (event.type === 'output') {
+      process.stdout.write(event.data)
+    } else if (event.type === 'exit') {
+      console.log('\n终端退出码:', event.result.exit_code)
+      break
+    } else if (event.type === 'error') {
+      throw new Error(event.error.message)
+    }
+  }
+} finally {
+  term.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// OpenTerminal 自动发送 start 帧并校验服务端返回的 ready 帧
+	term, err := sandbox.OpenTerminal(ctx, runbox.Event{Cols: 120, Rows: 36})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer term.Close()
+
+	_ = term.Send(ctx, runbox.Event{Type: "resize", Cols: 132, Rows: 40})
+	_ = term.Send(ctx, runbox.Event{Type: "input", Data: "echo hello-pty && pwd\nexit 0\n"})
+
+	for {
+		event, err := term.Receive(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch event.Type {
+		case "output":
+			fmt.Print(event.Data)
+		case "exit":
+			fmt.Println("\n终端退出码:", event.Result.ExitCode)
+			return
+		}
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 使用 websocat（或任意 WebSocket 客户端）连接 /v1/terminal，逐行发送 JSON 帧：
+websocat "ws://127.0.0.1:8099/v1/terminal" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" <<'EOF'
+{"type":"start","cols":120,"rows":36}
+{"type":"resize","cols":132,"rows":40}
+{"type":"input","data":"echo hello-pty\n"}
+{"type":"interrupt"}
+{"type":"input","data":"exit 0\n"}
+EOF
+
+# 服务端依次返回的 JSON 帧示例：
+# {"type":"ready"}
+# {"type":"output","data":"hello-pty\r\n"}
+# {"type":"exit","result":{"exit_code":0,"stdout":"","files":[],"queue_ms":0}}
+```
+
+</Tab>
+</Tabs>
+
+## 接入 MCP 工具服务 (/mcp)
+
+Runbox 内置符合官方规范的 **Streamable HTTP** MCP 服务端（端点为 `/mcp`）。它的核心安全设计是**连接级身份绑定**：认证令牌（`Authorization`）与目标工作区身份（`X-Runbox-Identity`，以及可选的 `X-Runbox-Namespace`）全部在 HTTP 请求头中由宿主程序注入，16 个工具的参数结构里没有任何身份或密钥字段。大模型既看不到 `RUNBOX_TOKEN`，也无法通过幻觉参数越权读写其他用户的工作区。
+
+> MCP 协议用于结构化工具调用；传输大体积二进制文件或打包归档时，请继续走 `/v1/path` 与 `/v1/archive` 高速流式通道。
+
+### Cursor、Claude Desktop 与 MCP Host 配置
+
+在支持 Streamable HTTP 的 MCP 客户端配置文件（如 `.cursor/mcp.json`）中填入以下 JSON，即可把一个专属沙箱工作区直接挂载给本地 Agent：
+
+```json
+{
+  "mcpServers": {
+    "runbox": {
+      "url": "http://127.0.0.1:8099/mcp",
+      "headers": {
+        "Authorization": "Bearer rb_replace_with_your_token",
+        "X-Runbox-Identity": "dev-alice"
+      }
+    }
+  }
+}
+```
+
+如果令牌绑定了多命名空间或你想为该 Agent 指定专属容器隔离池，可以在 `headers` 中一并加上 `"X-Runbox-Namespace": "team-a"` 或 `"X-Runbox-Isolation": "dedicated"`。
+
+### 通过三语言 SDK 连接 MCP 会话
+
+在自研 Agent 编排代码中，Python、Node.js 与 Go SDK 都能自动复用客户端的身份头（含集群路由解析）并直接返回官方 MCP `ClientSession`：
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+# 安装可选 MCP 依赖：python -m pip install 'runbox-sdk[mcp]'
+import asyncio
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+async def main():
+    async with sandbox.mcp() as session:
+        tools = await session.list_tools()
+        print("可用工具数:", len(tools.tools))
+
+        result = await session.call_tool(
+            "execute_command",
+            {"command": "rg --files", "skip_outputs": True},
+        )
+        print(result.content[0].text)
+
+asyncio.run(main())
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+// 确保已安装：npm install runbox-sdk @modelcontextprotocol/sdk
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const mcp = await sandbox.connectMCP()
+try {
+  const { tools } = await mcp.listTools()
+  console.log('可用工具数:', tools.length)
+
+  const result = await mcp.callTool({
+    name: 'execute_command',
+    arguments: { command: 'rg --files', skip_outputs: true },
+  })
+  console.log(result.structuredContent ?? result.content)
+} finally {
+  await mcp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	session, err := sandbox.ConnectMCP(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer session.Close()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "execute_command",
+		Arguments: map[string]any{
+			"command":      "rg --files",
+			"skip_outputs": true,
+		},
+	})
+	if err != nil || res.IsError {
+		log.Fatalf("MCP 调用失败: err=%v isError=%v", err, res.IsError)
+	}
+	fmt.Printf("工具返回内容条数: %d\n", len(res.Content))
+}
+```
+
+</Tab>
+</Tabs>
+
+### 全部 16 个 MCP 工具参考表
+
+若客户端所持令牌缺少对应权限（例如只读审查令牌仅授予了 `files.read`），调用越权工具会直接收到权限拒绝错误：
+
+| 工具名称 | 所需权限 | 输入参数 | 功能说明 |
+| --- | --- | --- | --- |
+| `execute_command` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs` | 在工作区同步运行 Shell 命令，返回 `exit_code`、`stdout` 与 `out/` 产物列表 |
+| `list_directory` | `files.read` | `path`（可选，省略则列根目录） | 列出指定工作区目录下的文件与子目录元信息 |
+| `read_file` | `files.read` | `path`（必填）、`start_line`、`end_line`、`offset`、`max_bytes` | 按 1 起始闭区间行号或字节偏移读取 UTF-8 文本，未读完时返回 `next_byte` |
+| `write_file` | `files.write` | `path`（必填）、`content`（必填） | 创建或整份覆盖单个 UTF-8 文本文件；`content` 为空字符串时清空文件 |
+| `edit_file` | `files.write` | `path`（必填）、`edits`（必填，`1~64` 项 `old_text`、`new_text`、可选 `start_line`） | 在单文件内执行 `1` 到 `64` 处互不重叠的精确替换，`start_line` 用于消除重复匹配歧义 |
+| `apply_patch` | `files.write` | `diff`（必填）、`check`（可选布尔值） | 在工作区内校验（`check=true`）或正式应用多文件 Git `unified diff` 补丁 |
+| `create_session` | `execute` | `runtime`（必填：`shell`、`python` 或 `node`）、`idle_timeout_seconds`、`lifetime_seconds` | 启动常驻有状态解释器进程，返回 32 位十六进制会话 `id` |
+| `list_sessions` | `execute` | 无参数 | 列出当前身份下所有存活的解释器会话 |
+| `get_session` | `execute` | `id`（必填） | 查询单个解释器会话的运行状态（`idle`、`running`、`closed`）与过期时间 |
+| `exec_session` | `execute` | `id`（必填）、`code`（必填）、`timeout_seconds` | 在指定常驻解释器中执行代码并保留内存状态；单步执行超时会关闭会话 |
+| `close_session` | `execute` | `id`（必填） | 终止指定解释器会话并释放进程资源 |
+| `start_job` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs` | 启动后台异步 Shell 任务并立即返回任务 `id` |
+| `list_jobs` | `execute` | 无参数 | 列出当前工作区正在运行与近期结束的后台任务 |
+| `get_job` | `execute` | `id`（必填） | 查询后台任务状态、退出码、累计输出字节数与起止时间 |
+| `job_output` | `execute` | `id`（必填）、`offset`、`limit`、`wait_ms`（最大 `30000`） | 按字节偏移长轮询增量读取任务日志，下一页把 `offset` 设为返回的 `next_offset` |
+| `stop_job` | `execute` | `id`（必填） | 主动取消正在运行的后台任务 |

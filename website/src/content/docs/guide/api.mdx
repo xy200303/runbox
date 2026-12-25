@@ -1,0 +1,1577 @@
+---
+icon: Code
+title: 沙箱数据面 API 参考
+description: Runbox v0.6.0 沙箱数据面全量 HTTP、流式 NDJSON、WebSocket 终端与 MCP 接口说明及多语言调用示例。
+---
+
+Runbox 默认在单端口 `:8099` 上提供全部数据面接口。无论你的后端使用 Python、Node.js、Go 还是任意支持 HTTP 的语言，都可以通过同一套 REST、NDJSON 流、WebSocket 与 MCP 协议驱动持久化 Linux 沙箱工作区。
+
+## 请求认证、公共请求头与双通道架构
+
+### 单机与集群认证流程
+
+单机部署时，后端请求直接发往 `http://127.0.0.1:8099`，携带业务空间密钥（或主密钥 `RUNBOX_TOKEN`）以及工作区身份头 `X-Runbox-Identity`。只要两次请求携带相同的业务空间与 `X-Runbox-Identity`，它们就会落入同一个持久化工作区目录。
+
+集群部署时，客户端先向主节点调用 `POST /v1/routes/resolve` 解析归属节点，拿到目标从节点的 `endpoint` 与短期 `access_token`（JWT），随后直连该从节点的 `:8099` 发起命令或文件请求。直连从节点时只需携带 `Authorization: Bearer <access_token>`，不能再附带 `X-Runbox-Identity` 或 `X-Runbox-Namespace`（身份与命名空间已密封在短期 JWT 中）。官方多语言 SDK 开启 `cluster` 选项后会自动完成路由解析与本地缓存。
+
+### 宿主机裸盘与容器执行双通道
+
+开启宿主机容器池（`RUNBOX_POOL_ENABLED=true`）后，`:8099` 会按接口类型自动分流到两条本地通道：
+
+1. **宿主机裸盘高速通道**：`PUT /v1/path`、`GET /v1/path`、`HEAD /v1/path`、`POST /v1/files/batch`、`GET /v1/archive`、`POST /v1/transfers` 与 `DELETE /v1/workspace` 直接读写宿主机磁盘目录，不经过 Docker 网络栈，也不会唤醒处于休眠状态的专属容器。
+2. **沙箱容器执行通道**：`/v1/exec`、`/v1/exec/stream`、`/v1/sessions*`、`/v1/jobs*`、`/v1/terminal`、`/v1/text`、`/v1/patch`、`/v1/list`、`DELETE /v1/path` 与 `/mcp` 通过宿主机本地 `exec.sock`（macOS 与 Windows 下为虚拟机桥接通道）零缓冲转发至容器内部执行。
+
+### 公共请求头与响应头
+
+| 头名称 | 方向 | 必填 | 取值规则与用途 |
+| --- | --- | --- | --- |
+| `Authorization` | 请求 | 是（匿名开发模式除外） | 格式为 `` `Bearer <token>` ``。支持主密钥、业务空间密钥、集群短期 JWT，或在 `/v1/path` 上使用单次传输令牌 `rbt_...`。 |
+| `X-Runbox-Identity` | 请求 | 数据面接口必填 | 1 到 256 个可见 ASCII 字符（不含空格），如 `user-42` 或 `thread-9001`。用于定位独立工作区。直连集群从节点使用短期 JWT 时不要携带。 |
+| `X-Runbox-Namespace` | 请求 | 否 | 1 到 128 位字母、数字、`.`、`_` 或 `-`。使用独立业务空间密钥调用时，若省略该头，服务端自动填充为该空间名称。 |
+| `X-Runbox-Isolation` | 请求 | 否 | 按请求指定容器隔离档位：`shared`（多 UID 共享容器）、`dedicated`（单工作区独享容器，空闲自动休眠）或 `ephemeral`（单次隔离容器，默认断网）。 |
+| `X-Runbox-Stateless` | 请求 | 否 | 设为 `true` 或 `1` 时，请求直接调度到预热池中的一次性无状态 `ephemeral` 容器，不挂载持久化工作区，执行完毕立即销毁。 |
+| `Range` | 请求 | 否 | 仅用于 `GET /v1/path`，遵循标准 HTTP 字节范围格式（如 `bytes=0-1048575`），支持大文件分片下载与断点续传。 |
+| `X-Request-Id` | 响应 | 自动返回 | 每次请求生成的 16 位十六进制追踪 ID，同步写入访问日志与管理面审计记录，排查问题时可直接检索。 |
+
+---
+
+## 统一错误格式与状态码速查表
+
+当接口返回 `4xx` 或 `5xx` 状态码时（`GET /ready` 除外），响应体统一为 `application/json` 错误对象：
+
+```json
+{
+  "code": "too_large",
+  "message": "file exceeds the 20971520 byte upload limit",
+  "completed": [
+    {
+      "path": "input/part1.csv",
+      "name": "part1.csv",
+      "size": 4096
+    }
+  ],
+  "failed_index": 1
+}
+```
+
+`completed` 与 `failed_index` 仅在多文件上传（`POST /v1/files/batch` 或附带输入文件的 `POST /v1/exec`）中途失败时出现。Runbox 按文件顺序逐个落盘，前面已成功写入的文件会保留在工作区并列在 `completed` 中，`failed_index`（从 `0` 开始）标明出错的文件序号，客户端只需从断点继续补传。
+
+| HTTP 状态码 | 错误码 `code` | 触发原因与处理建议 |
+| --- | --- | --- |
+| `400` | `bad_request` | JSON 字段非法、缺少必填查询参数、路径含 `..` 或反斜杠 `\`、身份格式不合法，或 `X-Runbox-Stateless: true` 与非 `ephemeral` 档位混用。 |
+| `401` | `unauthorized` | 缺少 `Authorization` 头、密钥无效、密钥已吊销或过期，或预签名 URL 签名校验未通过。 |
+| `403` | `forbidden` | 密钥缺少接口所需权限（如只读密钥调用 `POST /v1/exec`）、请求的命名空间超出密钥授权范围，或持集群 JWT 时试图覆盖身份头。 |
+| `404` | `not_found` | 接口路径不存在，或工作区内找不到目标文件、目录、会话 ID、后台任务 ID。 |
+| `405` | `method_not_allowed` | 当前路由不支持该 HTTP 方法。 |
+| `408` | `canceled` | 客户端在排队或命令执行完成前主动断开连接。 |
+| `409` | `busy` | 并发准入队列已满，或工作区存在未结束的任务导致无法删除。建议做指数退避重试。 |
+| `409` | `timeout` | 命令或会话代码执行时间超出 `timeout_seconds` 上限。会话超时后会自动关闭该解释器以防残留卡死状态。 |
+| `409` | `one_shot_consumed` | 一次性 `ephemeral` 容器已被消费，需重新申请路由或发起新请求。 |
+| `409` | `patch_failed` / `overlapping_edits` / `session_closed` | Git 补丁上下文冲突、`PATCH /v1/text` 传入了互相重叠的编辑区间，或目标解释器会话已关闭。 |
+| `413` | `too_large` | 请求体、上传文件、补丁文本或编辑后的代码超出 `RUNBOX_MAX_UPLOAD_BYTES`、`RUNBOX_MAX_REQUEST_BYTES` 或策略上限（即 Payload Too Large）。 |
+| `415` | `unsupported_media_type` | `Content-Type` 不匹配（如 `PUT /v1/path` 需要 `application/octet-stream`、`PUT /v1/text` 需要 `text/plain`），或向 `/v1/text` 传入非 UTF-8 字节。 |
+| `416` | `http_416` | `GET /v1/path` 携带的 `Range` 字节区间超出文件实际大小（Range Not Satisfiable）。 |
+| `501` | `unsupported` | 在未开启容器池的非 Linux 宿主机上调用了依赖 Linux PTY 的 `GET /v1/terminal`。 |
+| `503` | `unavailable` / `not_ready` / `pool_not_ready` / `container_timeout` / `no_worker` | 容器池镜像仍在拉取、缓存或磁盘剩余空间触发保护阈值，或集群暂无可用从节点。 |
+| `504` | `http_504` | 上游反向代理（如 Nginx、ALB）读超时短于命令执行时长。请将反向代理超时调至 `RUNBOX_MAX_TIMEOUT + 30s` 以上。 |
+
+---
+
+## 1. 健康探针、能力发现与指标
+
+这组接口用于负载均衡存活探测、启动就绪检查、运行时能力自动发现以及 Prometheus 监控拉取。
+
+| 方法 | 路径 | 所需权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/health` | 无需认证 | 进程存活探针，始终返回 `200 OK`、版本号与运行秒数。 |
+| `GET` | `/ready` | 无需认证 | 就绪探针，检查存储、缓存、Docker 容器池及从节点同步状态。就绪返回 `200`，未就绪返回 `503`。 |
+| `GET` | `/v1/capabilities` | 任意有效业务密钥 | 返回当前节点的角色、操作系统、架构、配额上限（`limits`）以及已安装工具链开关（`features`）。 |
+| `GET` | `/metrics` | `metrics.read` | 输出 Prometheus `0.0.4` 文本格式监控指标，各指标含义见 [CLI、配置与监控指标参考](/guide/cli-config)。 |
+
+### `GET /v1/capabilities` 响应示例
+
+```json
+{
+  "role": "server",
+  "version": "0.6.0",
+  "os": "linux",
+  "arch": "amd64",
+  "limits": {
+    "max_upload_bytes": 20971520,
+    "max_command_bytes": 65536,
+    "max_attachments": 64,
+    "max_stdout_bytes": 204800,
+    "max_output_files": 20,
+    "max_output_bytes": 209715200,
+    "max_batch_files": 1000,
+    "max_batch_bytes": 1073741824,
+    "retention_seconds": 604800,
+    "default_timeout_seconds": 60,
+    "max_timeout_seconds": 300
+  },
+  "features": {
+    "apply_patch": true,
+    "container_pool": true,
+    "exec_stream": true,
+    "git": true,
+    "jobs": true,
+    "libreoffice": true,
+    "mcp": true,
+    "node": true,
+    "presigned_urls": true,
+    "python": true,
+    "rg": true,
+    "session_node": true,
+    "session_python": true,
+    "session_shell": true,
+    "terminal": true,
+    "text_api": true,
+    "transfers": true,
+    "xelatex": true
+  }
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+client = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+)
+
+print(client.health())
+client.wait_ready(timeout=15.0)
+
+caps = client.capabilities()
+print("容器池已启用:", caps["features"].get("container_pool"))
+print("单文件上传上限:", caps["limits"]["max_upload_bytes"])
+
+# 读取 Prometheus 指标（需要密钥具备 metrics.read 权限）
+print(client.metrics()[:200])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+console.log(await client.health())
+await client.waitReady(15_000)
+
+const caps = await client.capabilities()
+console.log('Features:', caps.features)
+
+const metricsText = await client.metrics()
+console.log(metricsText.slice(0, 200))
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	if err := client.WaitReady(ctx, 250*time.Millisecond); err != nil {
+		panic(err)
+	}
+	health, _ := client.Health(ctx)
+	caps, _ := client.Capabilities(ctx)
+	metrics, _ := client.Metrics(ctx)
+
+	fmt.Println("status:", health.Status, "arch:", caps.Arch)
+	fmt.Println(metrics[:min(200, len(metrics))])
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+curl -fsS http://127.0.0.1:8099/health
+curl -fsS http://127.0.0.1:8099/ready
+
+curl -fsS http://127.0.0.1:8099/v1/capabilities \
+  -H "Authorization: Bearer $RUNBOX_TOKEN"
+
+curl -fsS http://127.0.0.1:8099/metrics \
+  -H "Authorization: Bearer $RUNBOX_TOKEN"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 2. 集群路由解析
+
+- **方法与路径**：`POST /v1/routes/resolve`（仅在集群主节点开启）
+- **所需权限**：任意有效业务空间密钥或主密钥，请求头必须携带 `X-Runbox-Identity`（及可选的 `X-Runbox-Namespace`）
+
+集群主节点会根据身份哈希查找或分配一台健康的从节点，把该工作区固定绑定到该节点上，并签发短期 Ed25519 JWT。当客户端设置 `stateless: true` 时，主节点每次都会按实时负载挑出空闲节点并签发 `one_shot: true` 一次性凭证。
+
+### 请求与响应字段
+
+请求体（`application/json`，可选，不传请求体时沿用默认隔离策略）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `isolation` | `string` | 否 | 请求的容器隔离档位：`shared`、`dedicated` 或 `ephemeral`。也可通过 `X-Runbox-Isolation` 头传入。 |
+| `stateless` | `boolean` | 否 | 设为 `true` 时申请无状态一次性容器路由，不绑定持久化工作区。 |
+| `required_features` | `string[]` | 否 | 要求目标从节点必须具备的能力列表（如 `["xelatex", "gvisor"]`）。 |
+
+响应体（`200 OK`）：
+
+```json
+{
+  "node_id": "node_worker_01",
+  "endpoint": "https://worker-01.example.com:8099",
+  "isolation": "dedicated",
+  "one_shot": false,
+  "stateless": false,
+  "access_token": "eyJhbGciOiJFZERTQSIs...",
+  "expires_in": 300
+}
+```
+
+`expires_in` 为 `access_token` 的剩余有效秒数。`access_token` 仅限后端服务直连从节点使用，切勿下发给前端浏览器；浏览器直传文件请使用 `POST /v1/transfers` 预签名 URL。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, Isolation
+
+# 开启 cluster=True 后，exec/upload 等方法会自动解析并缓存路由
+client = Client(
+    base_url="https://box-server.example.com:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+    cluster=True,
+    isolation=Isolation.DEDICATED,
+)
+
+# 也可显式查看当前分配的从节点路由
+route = client.resolve()
+print(route["node_id"], route["endpoint"], route["expires_in"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client, Isolation } from 'runbox-sdk'
+
+const client = new Client({
+  baseUrl: 'https://box-server.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+  cluster: true,
+  isolation: Isolation.Dedicated,
+})
+
+const route = await client.resolve()
+console.log(route.node_id, route.endpoint, route.expires_in)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	client, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:   "https://box-server.example.com:8099",
+		Token:     os.Getenv("RUNBOX_TOKEN"),
+		Identity:  runbox.NewIdentity("alice"),
+		Cluster:   true,
+		Isolation: runbox.IsolationDedicated,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	route, err := client.Resolve(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(route.NodeID, route.Endpoint, route.ExpiresIn)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 向主节点解析路由
+route=$(curl -fsS -X POST https://box-server.example.com:8099/v1/routes/resolve \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"isolation":"dedicated","stateless":false}')
+
+endpoint=$(printf '%s' "$route" | jq -r .endpoint)
+worker_jwt=$(printf '%s' "$route" | jq -r .access_token)
+
+# 2. 持短期 JWT 直连从节点（不再携带 X-Runbox-Identity）
+curl -fsS "$endpoint/v1/exec" \
+  -H "Authorization: Bearer $worker_jwt" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"uname -a"}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 3. 同步与流式命令执行
+
+Runbox 在工作区根目录中启动非特权进程执行 Shell 命令。默认情况下，执行结束后会自动扫描工作区 `out/` 目录下新增或变更的产物文件，并在响应中返回文件清单。
+
+### `POST /v1/exec`（同步执行，支持一次性附带输入文件）
+
+- **所需权限**：`execute`（携带 `files` 输入文件时同时写入工作区）
+- **请求格式 1（`application/json`）**：
+  - `command`（`string`，必填）：要执行的 Shell 命令，最大不超过 `max_command_bytes`（默认 64 KiB）。
+  - `timeout_seconds`（`int`，可选）：超时秒数，默认 `60`，受 `max_timeout_seconds` 与资源策略上限约束。
+  - `skip_outputs`（`bool`，可选）：设为 `true` 时跳过 `out/` 目录产物扫描，适合高频纯命令调用。
+- **请求格式 2（`multipart/form-data`）**：在一次 HTTP 请求里先上传输入文件再立即执行命令。文本表单字段（`command`、可选 `timeout_seconds`、可选 `skip_outputs`、`manifest`）必须排在所有 `files` 二进制字段之前，`manifest` 为形如 `[{"path":"in/data.csv"}]` 的 JSON 字符串，`files` 的顺序和数量必须与 `manifest` 严格一致。
+
+响应体（`200 OK`）：
+
+```json
+{
+  "exit_code": 0,
+  "stdout": "processed 120 rows\n",
+  "files": [
+    {
+      "name": "summary.json",
+      "path": "out/summary.json",
+      "size": 512
+    }
+  ],
+  "queue_ms": 0,
+  "duration_ms": 38
+}
+```
+
+命令退出码非 `0` 时 HTTP 状态码仍为 `200 OK`，请通过 `exit_code` 判断命令本身是否成功。同步接口 `POST /v1/exec` 会将标准输出和标准错误合并写入 `stdout` 字段；如果需要分别实时消费 `stdout` 和 `stderr`，请使用下方的流式接口。
+
+### `POST /v1/exec/stream`（流式 NDJSON 执行）
+
+- **所需权限**：`execute`
+- **请求体（`application/json`）**：包含 `command`、`timeout_seconds`、`skip_outputs`，字段含义与 `POST /v1/exec` 相同。
+- **响应体（`200 OK`，`application/x-ndjson`）**：每行一条独立的 JSON 事件对象，按产生时间实时刷出：
+
+```json
+{"type":"stdout","data":"Compiling...\n"}
+{"type":"stderr","data":"warning: unused variable\n"}
+{"type":"exit","result":{"exit_code":0,"stdout":"","files":[{"name":"app","path":"out/app","size":18432}],"queue_ms":0,"duration_ms":410}}
+```
+
+若执行超时或启动失败，流末尾会输出 `{"type":"error","error":{"code":"timeout","message":"..."}}` 事件并关闭连接。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. 携带内存输入文件同步执行命令
+res = sandbox.exec(
+    "mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt",
+    timeout=60,
+    files=[FileUpload("input/items.csv", data=b"id,name\n1,apple\n2,banana\n")],
+)
+print("exit:", res["exit_code"], "stdout:", res["stdout"], "files:", res["files"])
+
+# 2. 流式获取实时 stdout / stderr
+for event in sandbox.exec_stream("python3 -u -c 'import sys; print(1); print(2, file=sys.stderr)'"):
+    if event["type"] in ("stdout", "stderr"):
+        print(f"[{event['type']}] {event['data']}", end="")
+    elif event["type"] == "exit":
+        print("done, exit_code=", event["result"]["exit_code"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. 附带文件同步执行
+const res = await sandbox.exec(
+  'mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt',
+  {
+    timeoutSeconds: 60,
+    files: [{ path: 'input/items.csv', data: 'id,name\n1,apple\n2,banana\n' }],
+  },
+)
+console.log(res.exit_code, res.stdout, res.files)
+
+// 2. 流式消费 NDJSON 事件
+for await (const event of sandbox.execStream('for i in 1 2 3; do echo step-$i; done', { skipOutputs: true })) {
+  if (event.type === 'stdout' || event.type === 'stderr') {
+    process.stdout.write(`[${event.type}] ${event.data}`)
+  } else if (event.type === 'exit') {
+    console.log('exit_code:', event.result.exit_code)
+  }
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. 附带输入流同步执行
+	csvData := "id,name\n1,apple\n2,banana\n"
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p out && wc -l input/items.csv > out/count.txt && cat out/count.txt",
+		Timeout: 60 * time.Second,
+		Files: []runbox.FileUpload{
+			{Path: "input/items.csv", Reader: strings.NewReader(csvData), Size: int64(len(csvData))},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(res.ExitCode, res.Stdout, res.Files)
+
+	// 2. 流式执行
+	final, err := sandbox.Stream(ctx, runbox.Command{
+		Command:     "echo hello && echo warn >&2",
+		SkipOutputs: true,
+	}, func(ev runbox.Event) error {
+		fmt.Printf("[%s] %s", ev.Type, ev.Data)
+		return nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("exit:", final.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. JSON 同步执行
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -c \"print(6 * 7)\"","timeout_seconds":30,"skip_outputs":true}'
+
+# 2. Multipart 附带文件并执行（manifest 排在 files 之前）
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -F 'command=wc -l input/items.csv' \
+  -F 'timeout_seconds=60' \
+  -F 'manifest=[{"path":"input/items.csv"}]' \
+  -F 'files=@items.csv'
+
+# 3. NDJSON 实时流式执行
+curl -fsSN http://127.0.0.1:8099/v1/exec/stream \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/x-ndjson" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"for i in 1 2 3; do echo tick-$i; sleep 1; done"}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 4. 有状态解释器会话
+
+解释器会话在工作区内常驻一个 `shell`、`python` 或 `node` 进程。AI Agent 多轮推理时可以在上一步导入大型依赖库或加载 DataFrame，下一步直接读写内存变量，免去重复冷启动开销。所有会话接口均要求 `execute` 权限。
+
+| 方法 | 路径 | 成功状态码 | 请求体 / 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/v1/sessions` | `201 Created` | 创建会话：`{"runtime": "python", "idle_timeout_seconds": 300, "lifetime_seconds": 1800}`。`runtime` 支持 `shell`、`python`、`node`。 |
+| `GET` | `/v1/sessions` | `200 OK` | 列出当前身份下所有存活会话，返回 `{"sessions": [...]}`。 |
+| `GET` | `/v1/sessions/{id}` | `200 OK` | 查询单个 32 位十六进制会话 `{id}` 的状态（`idle`、`running` 或 `closed`）及过期时间。 |
+| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | 在会话内执行一段代码：`{"code": "x += 1\nprint(x)", "timeout_seconds": 30}`，返回 `Result` 结构。 |
+| `DELETE` | `/v1/sessions/{id}` | `200 OK` | 终止解释器进程并释放内存资源，返回关闭后的 `Session` 对象。 |
+
+### 会话对象 JSON 示例
+
+```json
+{
+  "id": "8f1c2e4a9b0d4c3e8a1b2c3d4e5f6071",
+  "runtime": "python",
+  "status": "idle",
+  "started_at": "2026-04-12T09:00:00Z",
+  "last_active_at": "2026-04-12T09:01:15Z",
+  "expires_at": "2026-04-12T09:30:00Z",
+  "idle_timeout_seconds": 300
+}
+```
+
+在 Python 或 Node.js 会话中，请通过 `print(...)` 或 `console.log(...)` 显式打印需要带回给调用方的结果。如果某次 `exec` 触发 `409 timeout`，服务端会自动销毁该会话，避免残留死循环阻塞后续请求。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+sess = sandbox.create_session("python", idle_timeout_seconds=300, lifetime_seconds=1800)
+sid = sess["id"]
+try:
+    sandbox.exec_session(sid, "items = [10, 20, 30]")
+    out = sandbox.exec_session(sid, "print(sum(items))", timeout=15)
+    print("sum =", out["stdout"].strip())
+    print("active sessions:", len(sandbox.sessions()))
+finally:
+    sandbox.close_session(sid)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const sess = await sandbox.createSession('node', {
+  idleTimeoutSeconds: 300,
+  lifetimeSeconds: 1800,
+})
+try {
+  await sandbox.execSession(sess.id, 'globalThis.counter = 41')
+  const out = await sandbox.execSession(sess.id, 'console.log(++globalThis.counter)', {
+    timeoutSeconds: 15,
+  })
+  console.log('counter =', out.stdout.trim())
+} finally {
+  await sandbox.closeSession(sess.id)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	sess, err := sandbox.CreateSession(ctx, runbox.SessionOptions{
+		Runtime:            "python",
+		IdleTimeoutSeconds: 300,
+		LifetimeSeconds:    1800,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer sandbox.CloseSession(ctx, sess.ID)
+
+	_, _ = sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{Code: "total = 21 * 2"})
+	res, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{Code: "print(total)", TimeoutSeconds: 15})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("total =", res.Stdout)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 创建 Python 会话
+sid=$(curl -fsS -X POST http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"runtime":"python","idle_timeout_seconds":300}' | jq -r .id)
+
+# 2. 跨请求共享内存变量
+curl -fsS -X POST "http://127.0.0.1:8099/v1/sessions/$sid/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"nums = [2, 4, 6]"}'
+
+curl -fsS -X POST "http://127.0.0.1:8099/v1/sessions/$sid/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"print(sum(nums))","timeout_seconds":15}'
+
+# 3. 查询与关闭会话
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$sid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/sessions/$sid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5. 后台异步任务
+
+编译大型工程、跑全量测试套件或执行长耗时数据处理时，调用 `POST /v1/jobs` 可以立即拿到任务 ID 返回，随后通过增量偏移量与长轮询（`wait_ms`）按需拉取日志，无需长时间挂住单条 HTTP 连接。全部后台任务接口均要求 `execute` 权限。
+
+| 方法 | 路径 | 成功状态码 | 说明 |
+| --- | --- | --- | --- |
+| `POST` | `/v1/jobs` | `202 Accepted` | 启动后台命令：`{"command": "...", "timeout_seconds": 300}`，立即返回 `Job` 对象。 |
+| `GET` | `/v1/jobs` | `200 OK` | 列出当前身份正在运行及最近 30 分钟内结束的任务（最多保留 64 条历史），返回 `{"jobs": [...]}`。 |
+| `GET` | `/v1/jobs/{id}` | `200 OK` | 查询任务状态（`running`、`succeeded`、`failed`、`canceled`、`timed_out`）与结束后的 `exit_code`。 |
+| `GET` | `/v1/jobs/{id}/output` | `200 OK` | 增量读取任务输出，支持查询参数 `offset`（字节偏移）、`limit`（单次最大字节数）和 `wait_ms`（最长 `30000` 毫秒长轮询等待新日志）。 |
+| `DELETE` | `/v1/jobs/{id}` | `200 OK` | 终止正在运行的后台任务，返回取消后的 `Job` 对象。 |
+
+### `Job` 与 `JobOutput` 响应结构
+
+`GET /v1/jobs/{id}` 返回：
+
+```json
+{
+  "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "status": "succeeded",
+  "started_at": "2026-04-12T09:10:00Z",
+  "finished_at": "2026-04-12T09:10:04Z",
+  "exit_code": 0,
+  "output_bytes": 142
+}
+```
+
+`GET /v1/jobs/{id}/output?offset=0&limit=65536&wait_ms=5000` 返回：
+
+```json
+{
+  "output": "step 1 ok\nstep 2 ok\n",
+  "offset": 0,
+  "next_offset": 20,
+  "dropped_bytes": 0,
+  "status": "succeeded",
+  "done": true
+}
+```
+
+每个任务维护 1 MiB 环形输出缓冲区。下次轮询时将上次返回的 `next_offset` 作为 `offset` 传入；若输出速率极快导致旧日志滑出环形窗口，`dropped_bytes` 会告诉你被跳过的字节数。当 `done` 变为 `true` 后，再调用一次 `GET /v1/jobs/{id}` 即可读取最终的 `exit_code`。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+job = sandbox.start_job("for i in 1 2 3; do echo progress-$i; sleep 0.5; done", timeout=120)
+offset = 0
+while True:
+    chunk = sandbox.job_output(job["id"], offset=offset, limit=65536, wait_ms=5000)
+    if chunk["output"]:
+        print(chunk["output"], end="")
+    offset = chunk["next_offset"]
+    if chunk["done"]:
+        break
+
+final = sandbox.job(job["id"])
+print("status:", final["status"], "exit_code:", final.get("exit_code"))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const job = await sandbox.startJob('for i in 1 2 3; do echo progress-$i; sleep 0.5; done', {
+  timeoutSeconds: 120,
+})
+
+let offset = 0
+for (;;) {
+  const chunk = await sandbox.jobOutput(job.id, { offset, limit: 65536, wait_ms: 5000 })
+  if (chunk.output) process.stdout.write(chunk.output)
+  offset = chunk.next_offset
+  if (chunk.done) break
+}
+
+const final = await sandbox.job(job.id)
+console.log('status:', final.status, 'exit_code:', final.exit_code)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	job, err := sandbox.StartJob(ctx, runbox.Command{
+		Command:        "for i in 1 2 3; do echo progress-$i; sleep 0.5; done",
+		TimeoutSeconds: 120,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	var offset int64
+	for {
+		chunk, err := sandbox.JobOutput(ctx, job.ID, offset, 65536, 5000)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Print(chunk.Output)
+		offset = chunk.NextOffset
+		if chunk.Done {
+			break
+		}
+	}
+
+	final, _ := sandbox.Job(ctx, job.ID)
+	fmt.Println("status:", final.Status, "exit_code:", *final.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 启动后台任务
+jid=$(curl -fsS -X POST http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"sleep 1 && echo build-ok","timeout_seconds":120}' | jq -r .id)
+
+# 2. 长轮询等待增量输出（最长等待 5000ms）
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$jid/output?offset=0&limit=65536&wait_ms=5000" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 3. 查询退出码（若需提前终止可发 DELETE /v1/jobs/$jid）
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$jid" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 6. 交互式 WebSocket 终端
+
+- **方法与路径**：`GET /v1/terminal`（WebSocket 协议升级）
+- **所需权限**：`execute`
+
+用于连接网页终端（如 `xterm.js`）或需要伪终端（PTY）交互的命令行程序。WebSocket 握手完成后，客户端必须在 10 秒内发送第一条 `start` JSON 帧，服务端分配 PTY 成功后回复 `ready`，随后双向收发 JSON 消息帧。
+
+### 客户端发往服务端的消息
+
+| `type` | JSON 示例 | 说明 |
+| --- | --- | --- |
+| `start` | `{"type":"start","command":"exec /bin/bash -i","cols":100,"rows":30,"timeout_seconds":300}` | 首条握手帧。`command`（默认交互式 `bash`）、`cols`（默认 `100`）、`rows`（默认 `30`）与 `timeout_seconds` 均可选。 |
+| `input` | `{"type":"input","data":"ls -la\n"}` | 向终端标准输入写入按键序列。 |
+| `resize` | `{"type":"resize","cols":120,"rows":40}` | 调整终端窗口行列数（必须为正整数）。 |
+| `interrupt` | `{"type":"interrupt"}` | 向终端发送中断控制符（`Ctrl-C` / `\x03`）。 |
+| `close` | `{"type":"close"}` | 主动关闭终端会话。 |
+
+### 服务端推向客户端的消息
+
+| `type` | JSON 示例 | 说明 |
+| --- | --- | --- |
+| `ready` | `{"type":"ready"}` | PTY 已分配就绪，可以开始发送 `input` 与 `resize`。 |
+| `output` | `{"type":"output","data":"alice@sandbox:~$ "}` | 终端实时屏幕输出流。 |
+| `exit` | `{"type":"exit","result":{"exit_code":0,"stdout":"","files":[],"queue_ms":0}}` | 终端进程正常退出。 |
+| `error` | `{"type":"error","error":{"code":"timeout","message":"..."}}` | 参数非法或会话超时。 |
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+with sandbox.terminal(command="sh", rows=30, cols=100, timeout=60) as term:
+    term.send("input", data="echo hello-pty && exit\n")
+    while True:
+        ev = term.receive(timeout=10)
+        if ev["type"] == "output":
+            print(ev["data"], end="")
+        elif ev["type"] == "exit":
+            print("\nexited:", ev["result"]["exit_code"])
+            break
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const term = await sandbox.openTerminal({ command: 'sh', cols: 100, rows: 30, timeout_seconds: 60 })
+try {
+  term.send({ type: 'input', data: 'echo hello-pty && exit\n' })
+  for (;;) {
+    const ev = await term.receive()
+    if (ev.type === 'output') process.stdout.write(ev.data)
+    if (ev.type === 'exit') {
+      console.log('\nexited:', ev.result.exit_code)
+      break
+    }
+  }
+} finally {
+  term.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	term, err := sandbox.OpenTerminal(ctx, runbox.Event{
+		Command:        "sh",
+		Cols:           100,
+		Rows:           30,
+		TimeoutSeconds: 60,
+	})
+	if err != nil {
+		panic(err)
+	}
+	defer term.Close()
+
+	_ = term.Send(ctx, runbox.Event{Type: "input", Data: "echo hello-pty && exit\n"})
+	for {
+		ev, err := term.Receive(ctx)
+		if err != nil {
+			panic(err)
+		}
+		if ev.Type == "output" {
+			fmt.Print(ev.Data)
+		} else if ev.Type == "exit" {
+			fmt.Println("\nexited:", ev.Result.ExitCode)
+			break
+		}
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 使用 websocat 连接交互式 WebSocket 终端并发送首条 start 帧与 input 帧
+{
+  printf '%s\n' '{"type":"start","command":"sh","cols":100,"rows":30,"timeout_seconds":60}'
+  sleep 0.2
+  printf '%s\n' '{"type":"input","data":"echo hello-pty && exit\n"}'
+} | websocat -n1 \
+  -H="Authorization: Bearer $RUNBOX_TOKEN" \
+  -H="X-Runbox-Identity: alice" \
+  ws://127.0.0.1:8099/v1/terminal
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 7. UTF-8 代码读写、局部编辑与 Git 补丁
+
+这组结构化接口专为代码生成与重构 Agent 设计。直接按行号读取或精确替换代码块，可以彻底避免拼接 `sed`、`cat <<EOF` 时常见的引号转义错误。所有 `path` 参数均为正斜杠相对路径（如 `src/app.py`）。
+
+| 方法 | 路径与参数 | 所需权限 | 请求与响应说明 |
+| --- | --- | --- | --- |
+| `GET` | `/v1/text?path=...` | `files.read` | 按行范围或字节偏移分页读取 UTF-8 文本。支持可选查询参数 `start_line`（从 `1` 开始，含）、`end_line`（含）、`offset`、`max_bytes`。返回 `TextPage`。 |
+| `PUT` | `/v1/text?path=...` | `files.write` | 创建或覆盖单个 UTF-8 文本文件（自动创建父目录）。要求 `Content-Type: text/plain; charset=utf-8`，新建返回 `201`，覆盖返回 `200`，响应 `{"path": "..."}`。 |
+| `PATCH` | `/v1/text?path=...` | `files.write` | 对单个文件原子应用 1 到 64 处互不重叠的文本替换。请求体 `{"edits": [{"old_text": "...", "new_text": "...", "start_line": 10}]}`，其中 `start_line` 可选，用于在多处相同文本中消歧。 |
+| `POST` | `/v1/patch` | `files.write` | 在工作区根目录执行 `git apply`。请求体 `{"diff": "...", "check": false}`；`check: true` 仅校验补丁能否干净合入（返回 `{"applied": false}`），实际合入返回 `{"applied": true}`。 |
+| `GET` | `/v1/list?path=...` | `files.read` | 列出目录内容（省略 `path` 时列出工作区根目录），返回 `{"entries": [...]}`。 |
+
+### `GET /v1/text` 与 `GET /v1/list` 响应示例
+
+`GET /v1/text?path=src/app.py&start_line=1&end_line=20`：
+
+```json
+{
+  "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
+  "start_line": 1,
+  "end_line": 2,
+  "total_lines": 2,
+  "next_byte": 0
+}
+```
+
+当文件较大被 `max_bytes` 截断时，`next_byte` 会大于 `0`，下一轮把 `next_byte` 作为 `offset` 传入即可继续翻页。
+
+`GET /v1/list?path=src`：
+
+```json
+{
+  "entries": [
+    {
+      "name": "app.py",
+      "path": "src/app.py",
+      "size": 49,
+      "is_dir": false,
+      "modified": "2026-04-12T09:20:00Z"
+    }
+  ]
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+# 1. 写入并局部编辑代码
+sandbox.write_text("src/math_util.py", "def calc(x):\n    return x + 1\n")
+sandbox.edit_text(
+    "src/math_util.py",
+    edits=[{"old_text": "return x + 1", "new_text": "return x * 10", "start_line": 2}],
+)
+
+# 2. 按行读取与列出目录
+page = sandbox.read_text("src/math_util.py", start_line=1, end_line=10)
+print(page["content"])
+print(sandbox.list("src"))
+
+# 3. 预检并应用 Git Unified Diff
+diff = """--- a/src/math_util.py
++++ b/src/math_util.py
+@@ -1,2 +1,2 @@
+ def calc(x):
+-    return x * 10
++    return x * 100
+"""
+sandbox.apply_patch(diff, check=True)
+print(sandbox.apply_patch(diff))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+await sandbox.writeText('src/mathUtil.js', 'export function calc(x) {\n  return x + 1\n}\n')
+await sandbox.editText('src/mathUtil.js', [
+  { old_text: 'return x + 1', new_text: 'return x * 10', start_line: 2 },
+])
+
+const page = await sandbox.readText('src/mathUtil.js', { start_line: 1, end_line: 10 })
+console.log(page.content)
+console.log(await sandbox.list('src'))
+
+const diff = `--- a/src/mathUtil.js
++++ b/src/mathUtil.js
+@@ -1,3 +1,3 @@
+ export function calc(x) {
+-  return x * 10
++  return x * 100
+ }
+`
+console.log(await sandbox.applyPatch(diff))
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	_ = sandbox.WriteText(ctx, "src/math.py", "def calc(x):\n    return x + 1\n")
+	_ = sandbox.EditText(ctx, "src/math.py", []runbox.Edit{
+		{OldText: "return x + 1", NewText: "return x * 10", StartLine: 2},
+	})
+
+	page, _ := sandbox.ReadText(ctx, "src/math.py", runbox.TextRange{StartLine: 1, EndLine: 10})
+	fmt.Print(page.Content)
+
+	entries, _ := sandbox.List(ctx, runbox.Identity{}, "src")
+	fmt.Println("entries:", len(entries))
+
+	diff := "--- a/src/math.py\n+++ b/src/math.py\n@@ -1,2 +1,2 @@\n def calc(x):\n-    return x * 10\n+    return x * 100\n"
+	res, err := sandbox.ApplyPatch(ctx, runbox.PatchRequest{Diff: diff})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("applied:", res.Applied)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 写入 UTF-8 文本文件
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=src/math.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'def calc(x):\n    return x + 1\n'
+
+# 2. 局部精确编辑
+curl -fsS -X PATCH "http://127.0.0.1:8099/v1/text?path=src/math.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"edits":[{"old_text":"return x + 1","new_text":"return x * 10","start_line":2}]}'
+
+# 3. 按行读取文本与查看目录
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/math.py&start_line=1&end_line=10" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+curl -fsS "http://127.0.0.1:8099/v1/list?path=src" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice"
+
+# 4. 应用 Git 补丁
+curl -fsS -X POST http://127.0.0.1:8099/v1/patch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"diff":"--- a/src/math.py\n+++ b/src/math.py\n@@ -1,2 +1,2 @@\n def calc(x):\n-    return x * 10\n+    return x * 100\n","check":false}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 8. 宿主机裸盘文件传输、归档、预签名与工作区清理
+
+开启宿主机容器池时，本组接口（`DELETE /v1/path` 除外）直接走宿主机文件系统，无需启动或唤醒容器即可高速流式传输 PDF、音视频、压缩包或数据集。
+
+| 方法 | 路径与参数 | 所需权限 | 说明 |
+| --- | --- | --- | --- |
+| `PUT` | `/v1/path?path=...` | `files.write`（或预签名/传输令牌） | 流式上传单个二进制文件（`Content-Type: application/octet-stream`），自动创建父目录。新建返回 `201`，覆盖返回 `200`，响应 `{"path": "...", "name": "...", "size": 1024}`。 |
+| `GET` | `/v1/path?path=...` | `files.read`（或预签名/传输令牌） | 流式下载单个文件。携带 `Range: bytes=0-1023` 头时返回 `206 Partial Content`，否则返回 `200 OK`。 |
+| `HEAD` | `/v1/path?path=...` | `files.read` | 获取文件大小（`Content-Length`）、文件名（`Content-Disposition`）及 `Accept-Ranges` 头，不传输文件内容。 |
+| `DELETE` | `/v1/path?path=...` | `files.write` | 删除工作区内的指定文件或子目录树，返回 `{"deleted": true}`。 |
+| `OPTIONS` | `/v1/path` | 无需密钥 | 浏览器跨域直传的 CORS 预检端点，要求请求携带单个合法的 HTTPS `Origin` 头与 `Access-Control-Request-Method`（`GET` 或 `PUT`），返回 `204 No Content`。 |
+| `POST` | `/v1/files/batch` | `files.write` | `multipart/form-data` 批量上传。先发送 `manifest` 字段（如 `[{"path":"a.bin"},{"path":"b.bin"}]`），再按相同顺序发送对应数量的 `files` 字段，返回 `{"files": [...]}`。 |
+| `GET` | `/v1/archive?path=a&path=b` | `files.read` | 将一个或多个文件、目录实时打包为 `application/x-tar` 流下载（默认文件名 `runbox-files.tar`）。 |
+| `POST` | `/v1/transfers` | 对应 `files.read` 或 `files.write` | 签发绑定单一路径、单一方法的单次传输令牌（`rbt_...`）或浏览器直传 HMAC 预签名 URL（匿名开发模式下不可用）。 |
+| `DELETE` | `/v1/workspace` | `workspace.delete` | 驱逐该身份关联的专属容器并彻底删除整个工作区目录，返回 `{"deleted": true}`。若工作区仍有在途任务则返回 `409 busy`。 |
+
+### `POST /v1/transfers` 请求与响应字段
+
+请求体（`application/json`）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `method` | `string` | 是 | `"PUT"`（上传，需调用方具备 `files.write`）或 `"GET"`（下载，需调用方具备 `files.read`）。 |
+| `path` | `string` | 是 | 允许读写的唯一工作区相对路径，如 `"uploads/slides.pdf"`。 |
+| `max_bytes` | `int64` | 是 | `PUT` 时允许上传的最大字节数（必须 `> 0` 且不超过配额）；`GET` 时可传 `0`。 |
+| `origin` | `string` | 否 | 限制浏览器跨域来源（必须为 HTTPS Origin，如 `"https://app.example.com"`）。消费令牌时服务端会严格校验 `Origin` 头并注入对应 CORS 响应头。 |
+| `ttl_seconds` | `int` | 否 | 凭证有效秒数，默认 `60`。 |
+| `presign` | `boolean` | 否 | 设为 `true` 时返回免 `Authorization` 头的单次 HMAC 预签名 `url`；默认 `false` 返回单次 Bearer `token`（`rbt_...`）。 |
+
+响应示例（`201 Created`，`presign: true`）：
+
+```json
+{
+  "url": "https://worker-01.example.com:8099/v1/path?expires=1776000060&id=tr_9a8b...&path=uploads%2Fslides.pdf&signature=4f2e...",
+  "method": "PUT",
+  "path": "uploads/slides.pdf",
+  "max_bytes": 10485760,
+  "expires_at": "2026-04-12T09:31:00Z"
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+
+# 1. 单文件与批量上传
+sandbox.upload("docs/readme.bin", b"\x00\x01\x02\x03")
+sandbox.upload_batch([
+    FileUpload("data/a.csv", data=b"k,v\n1,10\n"),
+    FileUpload("data/b.csv", data=b"k,v\n2,20\n"),
+])
+
+# 2. 分片 Range 下载与 tar 归档下载
+with sandbox.open_path("docs/readme.bin", range_header="bytes=0-1") as resp:
+    print("first 2 bytes:", resp.read())
+
+sandbox.download_archive(["docs", "data"], "bundle.tar")
+
+# 3. 为前端浏览器签发单次直传预签名 URL
+upload_url = sandbox.presign(
+    "PUT",
+    "uploads/report.pdf",
+    max_bytes=10 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=120,
+)
+print("presigned PUT URL:", upload_url)
+
+# 4. 清理整个工作区
+sandbox.delete_workspace()
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. 单文件与批量上传
+await sandbox.upload('docs/readme.bin', new Uint8Array([0, 1, 2, 3]))
+await sandbox.uploadBatch([
+  { path: 'data/a.csv', data: 'k,v\n1,10\n' },
+  { path: 'data/b.csv', data: 'k,v\n2,20\n' },
+])
+
+// 2. 分片流读取与 tar 归档落盘
+const part = await sandbox.openPathStream('docs/readme.bin', { range: 'bytes=0-1' })
+console.log('part size:', part.size)
+part.stream.destroy()
+
+await sandbox.downloadArchive(['docs', 'data'], './bundle.tar')
+
+// 3. 签发浏览器单次直传预签名 URL
+const uploadUrl = await sandbox.presign({
+  method: 'PUT',
+  path: 'uploads/report.pdf',
+  max_bytes: 10 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 120,
+})
+console.log('presigned PUT URL:', uploadUrl)
+
+// 4. 删除工作区
+await sandbox.deleteWorkspace()
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+
+	// 1. 单文件与批量上传
+	_, _ = sandbox.UploadBytes(ctx, "docs/readme.bin", []byte{0, 1, 2, 3})
+	_, _ = sandbox.UploadBatch(ctx, []runbox.FileUpload{
+		{Path: "data/a.csv", Reader: strings.NewReader("k,v\n1,10\n")},
+		{Path: "data/b.csv", Reader: strings.NewReader("k,v\n2,20\n")},
+	})
+
+	// 2. Range 分片下载与 tar 归档读取
+	rc, meta, err := sandbox.OpenPathWithOptions(ctx, id, "docs/readme.bin", runbox.PathOptions{Range: "bytes=0-1"})
+	if err != nil {
+		panic(err)
+	}
+	headBytes, _ := io.ReadAll(rc)
+	rc.Close()
+	fmt.Println("file:", meta.Name, "bytes:", len(headBytes))
+
+	// 3. 签发单次预签名 URL
+	signedURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "PUT",
+		Path:       "uploads/report.pdf",
+		MaxBytes:   10 << 20,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 120,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("presigned URL:", signedURL)
+
+	// 4. 删除整个工作区
+	_ = sandbox.DeleteWorkspace(ctx, id)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN" -H "X-Runbox-Identity: alice")
+
+# 1. 上传与 Range 分片下载二进制文件
+curl -fsS -X PUT "$url/v1/path?path=docs/report.pdf" "${auth[@]}" \
+  -H "Content-Type: application/octet-stream" --data-binary @report.pdf
+
+curl -fsSI "$url/v1/path?path=docs/report.pdf" "${auth[@]}"
+curl -fsS "$url/v1/path?path=docs/report.pdf" "${auth[@]}" -H "Range: bytes=0-1023" -o head.bin
+
+# 2. 批量上传与 tar 打包下载
+curl -fsS "$url/v1/files/batch" "${auth[@]}" \
+  -F 'manifest=[{"path":"a/report.pdf"},{"path":"b/report.pdf"}]' \
+  -F 'files=@report.pdf' -F 'files=@report.pdf'
+
+curl -fsS "$url/v1/archive?path=a&path=b" "${auth[@]}" -o bundle.tar
+
+# 3. 签发预签名 URL 并直接用该 URL 上传
+signed=$(curl -fsS -X POST "$url/v1/transfers" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"PUT","path":"uploads/direct.pdf","max_bytes":10485760,"ttl_seconds":120,"presign":true}' | jq -r .url)
+
+curl -fsS -X PUT "$url$signed" \
+  -H "Content-Type: application/octet-stream" --data-binary @report.pdf
+
+# 4. 删除单个路径或清理整个工作区
+curl -fsS -X DELETE "$url/v1/path?path=b/report.pdf" "${auth[@]}"
+curl -fsS -X DELETE "$url/v1/workspace" "${auth[@]}"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 9. MCP 服务端点
+
+- **方法与路径**：`POST /mcp`、`GET /mcp`、`DELETE /mcp`
+- **传输协议**：MCP Streamable HTTP（JSON-RPC 2.0，无状态模式，最大请求体 8 MiB）
+- **认证要求**：请求头携带 `Authorization: Bearer <token>` 与 `X-Runbox-Identity`（及可选 `X-Runbox-Namespace`、`X-Runbox-Isolation`）
+
+任何支持官方 Model Context Protocol Streamable HTTP 传输的 AI 框架、Agent SDK 或 IDE，都可以直接挂载 `/mcp` 端点，无需在本地额外启动中转进程。完整接入方式详见 [Agent 接入指南](/guide/agent)。
+
+### 内置 16 个 MCP 工具与权限速查
+
+| 工具分类 | MCP 工具名 | 所需权限 | 对应能力 |
+| --- | --- | --- | --- |
+| 命令执行 | `execute_command` | `execute` | 在工作区同步运行 Shell 命令并返回退出码、输出与 `out/` 产物。 |
+| 目录与代码读写 | `list_directory`、`read_file` | `files.read` | 列出目录内容，或按行号区间、字节偏移读取 UTF-8 文件。 |
+| 代码编辑与补丁 | `write_file`、`edit_file`、`apply_patch` | `files.write` | 新建/覆盖文件、应用 1 到 64 处精确替换，或执行 `git apply` 补丁。 |
+| 有状态解释器 | `create_session`、`list_sessions`、`get_session`、`exec_session`、`close_session` | `execute` | 创建、查询、执行并关闭 `shell`、`python` 或 `node` 常驻会话。 |
+| 后台异步任务 | `start_job`、`list_jobs`、`get_job`、`job_output`、`stop_job` | `execute` | 启动长耗时后台任务、长轮询读取增量日志或取消任务。 |
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import asyncio
+import os
+from runbox import Client
+
+# 需安装可选依赖: pip install "runbox-sdk[mcp]"
+async def main():
+    sandbox = Client("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"], identity="alice")
+    async with sandbox.mcp() as session:
+        tools = await session.list_tools()
+        print("MCP tools:", [t.name for t in tools.tools])
+
+        res = await session.call_tool("execute_command", {"command": "echo hello-mcp", "skip_outputs": True})
+        print(res.structuredContent)
+
+asyncio.run(main())
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const mcp = await sandbox.connectMCP()
+try {
+  const { tools } = await mcp.listTools()
+  console.log('MCP tools:', tools.map((t) => t.name))
+
+  const res = await mcp.callTool({
+    name: 'execute_command',
+    arguments: { command: 'echo hello-mcp', skip_outputs: true },
+  })
+  console.log(res)
+} finally {
+  await mcp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, _ := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+
+	session, err := sandbox.ConnectMCP(ctx)
+	if err != nil {
+		panic(err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("MCP tool count:", len(tools.Tools))
+
+	out, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "execute_command",
+		Arguments: map[string]any{"command": "echo hello-mcp", "skip_outputs": true},
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("isError:", out.IsError)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 直接通过 JSON-RPC 2.0 调用 /mcp 列出全部内置工具
+curl -fsS -X POST http://127.0.0.1:8099/mcp \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+</Tab>
+</Tabs>

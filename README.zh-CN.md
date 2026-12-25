@@ -5,6 +5,7 @@
 <p align="center">
   <a href="#一键安装">一键安装</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#多业务空间隔离">业务空间</a> ·
   <a href="https://runbox.xyun.dev/guide/agent">Agent 接入</a> ·
   <a href="https://runbox.xyun.dev/guide/api">HTTP API</a> ·
   <a href="https://runbox.xyun.dev/validation">测试报告</a> ·
@@ -20,88 +21,57 @@
 
 # Runbox
 
-Runbox 是一个可自托管的 **AI Agent 代码沙箱**。宿主机运行 `runboxd` 守护服务，在本地磁盘直接处理高速文件上传下载与浏览器预签名直传，并通过本机 Unix 域套接字（Unix Domain Socket，`exec.sock`）驱动容器内的无状态执行器 `runbox-exec`。每个身份拥有独立 Linux UID、`0700` 私有目录和包安装空间。默认使用 `shared` 常驻容器，也可按策略或单次请求切换为 `dedicated`（每用户独立容器，空闲自动回收，来流量自动唤醒）或 `ephemeral`（一次性断网容器，可选 gVisor `runsc` 与空白预热池）。单机与中小集群直接用内置 SQLite 就能运行，无需额外部署外部数据库。
+Runbox 是一个可自托管的 AI Agent 代码沙箱，支持 Linux、macOS 与 Windows 三端宿主机部署。宿主机运行 `runboxd` 服务，通过单一端口 `:8099` 同时提供裸盘高速文件传输、`/mcp` 工具流、命令执行与 `/admin` 网页管理台。容器内无状态执行器 `runbox-exec` 不监听任何 TCP 端口，仅监听 `0700` 权限的 `exec.sock`（Linux 直连宿主机挂载套接字，macOS 与 Windows 直接复用 Docker 管道 `vsock` 长连接流）。
 
-`shared` 模式适合内部编程助手、文档生成和半可信任务。运行互不信任的代码时，请开启 `ephemeral` 模式并配置 `runsc` 运行时。[查看安全边界](docs/security.md)
-
-[Runbox 的工作原理](https://runbox.xyun.dev/guide/architecture) · 图解单机与集群架构、请求流程和故障恢复。
+每个调用身份拥有独立 Linux UID、`0700` 私有工作目录与包安装空间。默认使用 `shared` 常驻容器，也可按业务空间或单次请求切换为 `dedicated`（按需启动、空闲休眠、流量自动唤醒）或 `ephemeral`（一次性断网容器，支持 gVisor `runsc` 与预热池）。单机与中小集群直接使用内置 SQLite 运行，无需额外部署外部数据库。[查看安全边界](docs/security.md) · [工作原理图解](https://runbox.xyun.dev/guide/architecture)
 
 ## 一键安装
 
-在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）主机上执行下方单行命令，即可带实时下载进度条拉取脚本并进入**双语交互向导**（选择语言 -> 选择单机或集群模式 -> 配置端口并自动检测端口占用 -> 可选自动安装 Docker 与配置国内镜像加速源）：
+重跑安装脚本会自动识别已安装版本并保留配置文件、全部密钥与工作区无损升级；安装时自动复用系统 Docker 已配置的镜像加速源。
+
+**Linux（`.deb` / `.rpm`）与 macOS（Intel / Apple Silicon）**：
 
 ```bash
+# 国内高速源（Gitee 分片镜像）
 curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
-```
 
-海外服务器可直接走 GitHub 源：
-
-```bash
+# 海外源（GitHub）
 curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 ```
 
-也可传入 `-y` 与 `--port` 执行非交互自动化安装，或直接用 `apt-get` / `dnf` 安装系统包：
+**Windows（x64 / ARM64，PowerShell）**：
 
-```bash
-# 国内服务器自动化静默安装（指定业务端口 18099、管理端口 18100 并自动配置 Docker 与加速源）
-curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && \
-  sudo sh install.sh -y --china-mirror --with-docker --port 18099 --admin-port 18100
+```powershell
+# 国内高速源（Gitee）
+irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 
-# Debian / Ubuntu 直接下载安装 .deb 包（ARM64 将 amd64 换为 arm64）
-curl -fLO --progress-bar https://github.com/xy200303/runbox/releases/download/v0.5.1/runbox_0.5.1_amd64.deb
-sudo apt-get install -y ./runbox_0.5.1_amd64.deb
-
-# RHEL / Rocky / AlmaLinux / Fedora 直接下载安装 .rpm 包（ARM64 将 x86_64 换为 aarch64）
-curl -fLO --progress-bar https://github.com/xy200303/runbox/releases/download/v0.5.1/runbox-0.5.1-1.x86_64.rpm
-sudo dnf install -y ./runbox-0.5.1-1.x86_64.rpm
+# 海外源（GitHub）
+irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 ```
 
-安装完成后，所有服务启停、端口与模式切换、镜像加速与集群扩容均通过 `runbox` 命令完成：
+安装完成后，服务启停、业务空间密钥、镜像切换与集群扩容均通过 `runbox` 命令或 `http://127.0.0.1:8099/admin/` 网页管理台完成：
 
 | 常用命令 | 作用 |
 | --- | --- |
-| `sudo runbox setup` | 重新打开双语交互向导（选择中英文 -> 选择部署模式 -> 配置端口并自动检测占用） |
-| `sudo runbox start` / `stop` / `restart` | 启动、停止、重启 `runboxd` 服务并等待就绪 |
-| `sudo runbox status` / `sudo runbox logs -f` | 查看节点角色、三态容器池与集群状态，或实时跟随服务日志 |
-| `sudo runbox token --raw` | 输出纯文本业务密钥（支持 `export RUNBOX_TOKEN="$(sudo runbox token --raw)"`） |
-| `sudo runbox mode` | 交互式或通过 `--port` / `standalone` / `primary` / `worker` 切换服务类型与监听端口 |
-| `sudo runbox mirror --reload` | 无损合并国内 Docker Hub 镜像加速源到 `/etc/docker/daemon.json` 并重载 Docker |
-| `sudo runbox cluster init --advertise <url> --restart` | 将单机原地无损升级为内置 SQLite 集群主节点（历史工作区自动绑定本机） |
-| `sudo runbox join-command` / `sudo runbox join` | 在主节点打印入群命令；在新机器交互式或命令行加入集群 |
-| `sudo runbox schedule on\|off` | 在线开启或暂停主节点的本机沙箱容器调度 |
-| `sudo runbox pull [full\|toolbox\|minimal] --save` | 带实时进度条与加速源回退拉取并切换默认沙箱镜像 |
+| `runbox setup` / `runbox upgrade` | 打开交互式配置向导，或原地升级宿主机程序与沙箱镜像 |
+| `runbox start` / `stop` / `restart` | 启动、停止、重启后台服务（`systemd` / `launchd` / Windows Service） |
+| `runbox status` / `runbox doctor` | 查看运行健康度、容器池状态与 Docker 镜像加速源诊断 |
+| `runbox token` / `runbox token --raw` | 查看主密钥与 `/admin/` 管理台地址，或输出纯文本供环境变量引用 |
+| `runbox token create bi --dir /data/bi --isolated` | 新建独立业务空间的 `RUNBOX_TOKEN`（独立目录与专属容器） |
+| `runbox cluster init --advertise <url> --restart` | 将单机无损开启为内置 SQLite 集群主节点，历史工作区保留在本机 |
+| `runbox join-command` / `runbox join` | 在主节点生成从节点加入命令，或将新机器作为 `worker` 接入集群 |
+| `runbox pull [full\|toolbox\|minimal] --save` | 拉取并切换默认沙箱镜像 |
 
 ## 快速开始
 
-如果已通过一键脚本或系统包完成宿主机安装，先导出本机业务密钥：
+导出本机自动生成的主密钥并验证服务就绪：
 
 ```bash
 export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
 
-如果在本地开发机（如 macOS 或 Windows Docker Desktop）直接试用单容器模式，请运行以下命令：
-
-```bash
-export RUNBOX_TOKEN="$(openssl rand -hex 32)"
-
-docker run -d --name runbox \
-  --read-only \
-  --tmpfs /tmp:rw,exec,nosuid,size=512m \
-  --cap-drop ALL \
-  --cap-add CHOWN --cap-add FOWNER --cap-add SETUID \
-  --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
-  --security-opt no-new-privileges:true \
-  -p 127.0.0.1:8099:8099 \
-  --cpus 2 --memory 2g --pids-limit 256 \
-  -e RUNBOX_TOKEN \
-  -v runbox-050-data:/workspace \
-  xy200303/runbox:v0.5.1
-
-curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
-```
-
-用 `alice` 身份运行 Python，再发起一次独立请求读取文件。第一条响应中的 `exit_code` 应为 `0`，第二条命令会打印 `42`。
+用 `alice` 身份运行 Python 生成文件，再通过宿主机高速通道直接读取结果：
 
 ```bash
 curl -fsS http://127.0.0.1:8099/v1/exec \
@@ -115,30 +85,35 @@ curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
   -H "X-Runbox-Identity: alice"
 ```
 
-`RUNBOX_TOKEN` 应保存在服务端。业务 Token 可在授权的命名空间内选择身份。对外提供服务时，网关应去掉客户端传入的身份头，按认证会话写入身份。[部署与加固](https://runbox.xyun.dev/guide/deploy)
+## 多业务空间隔离
 
-## 接入 Agent
+同一台服务器接入多个后端业务时，Runbox 直接用不同的 `RUNBOX_TOKEN` 代表不同的业务空间，调用端无需传额外的分组请求头：
 
-| 任务 | 调用方式 |
-| --- | --- |
-| 搜索和阅读代码 | 通过执行接口运行 `rg -n`、`rg --json` 或 `git diff`，再用 `GET /v1/text` 按行读取 |
-| 编辑文件 | 写入 UTF-8、精确替换文本，或通过 `POST /v1/patch` 检查并应用多文件 Git 补丁 |
-| 跟踪构建 | 用 `POST /v1/exec/stream` 读取 NDJSON 事件，断线后仍要继续运行的任务用 `POST /v1/jobs` |
-| 交互调试 | 通过 `/v1/terminal` 建立 WebSocket 连接，操作 Linux PTY |
-| 使用 MCP | 连接 `/mcp` 的 Streamable HTTP 服务，通过 `tools/list` 获取工具 |
-| 传输文件 | 通过 HTTP 流式上传、分段下载文件，或把目录打包成 tar 下载 |
+- **多个业务共用环境**：让它们配置同一把 `RUNBOX_TOKEN`，各自传入用户 `identity` 即可按 UID 隔离。
+- **业务之间物理隔离**：新建一把业务专属 `RUNBOX_TOKEN`，绑定独立宿主机目录、镜像与容器配额（业务密钥仅能访问自身空间的数据接口，无法访问 `/admin`）：
 
-### SDK
+```bash
+# 为 BI 业务创建独立目录与 4C4G 专属 full 容器
+sudo runbox token create bi --dir /data/bi --isolated --image full --cpus 4 --memory 4096
+
+# 为办公业务创建共享目录与 minimal 轻量容器
+sudo runbox token create office --dir /data/office --image minimal
+
+# 查看、在线调整配额或吊销空间密钥
+sudo runbox token list
+sudo runbox token update bi --memory 8192 --idle-ttl 30m
+sudo runbox token revoke office
+```
+
+## 接入 Agent 与 SDK
 
 | 语言 | 安装 | 流式上传 / 下载 |
 | --- | --- | --- |
 | [Python](sdk/python) | `python -m pip install runbox-sdk` | `upload_stream` / `open_path` |
 | [Node.js](sdk/node) | `npm install runbox-sdk` | `uploadStream` / `openPath` |
-| [Go](sdk/go) | `go get github.com/xy200303/runbox/sdk/go` | `Upload` / `OpenPath` |
+| [Go](sdk/go) | `go get github.com/xy200303/runbox/sdk/go@latest` | `Upload` / `OpenPath` |
 
-下面用 Python 客户端修改一行代码并执行。写入无需提供版本号，并发修改同一个文件时由调用方协调顺序。
-
-执行命令和读写文件用 `Client`，默认连接 8099。管理设置和授权用 `AdminClient`，默认连接 8100。[三种语言的初始化示例](https://runbox.xyun.dev/guide/clients) · [选择 Token](https://runbox.xyun.dev/guide/tokens) · [网页直传流程图](https://runbox.xyun.dev/guide/transfers)
+`Client` 与 `AdminClient` 默认均连接 `8099` 单一端口。[初始化示例](https://runbox.xyun.dev/guide/clients) · [空间与密钥说明](https://runbox.xyun.dev/guide/tokens) · [浏览器预签名直传](https://runbox.xyun.dev/guide/transfers)
 
 ```python
 import os
@@ -156,32 +131,30 @@ sandbox.edit_text("hello.py", [
 print(sandbox.exec("python3 hello.py")["stdout"])  # Runbox
 ```
 
-Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `GET /v1/capabilities` 检查服务端能力。[三种 SDK 方法对照](docs/agent-api.md) · [运行示例](examples/) · [文件读写与命令执行](docs/agent-file-operations.zh-CN.md)
+Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方法对照](docs/agent-api.md) · [代码示例](examples/)
 
 ## 选择镜像
 
-| 版本 | 固定标签 | 适合 |
+| 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.5.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.5.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.5.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
-三个版本使用相同接口。对应的滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。宿主机可随时执行 `sudo runbox pull minimal --save` 切换默认池镜像。[工具清单](docs/toolchain.md) · [安装与构建](docs/deployment.md)
+三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
-## 运维与扩容
+## 运维与集群扩容
 
-宿主机 `runboxd` 通过 `:8099` 单端口同时承载本地裸盘文件流与本机 `exec.sock` 执行转发，并在 `127.0.0.1:8100` 提供独立的 [Admin](https://runbox.xyun.dev/guide/operations) 管理端。将主节点设为 `RUNBOX_ROLE=primary` 即可基于内置 SQLite 组建集群，主节点默认同时参与本机调度。新机器执行 `sudo runbox join <primary-url> --token <join-token> --advertise <worker-url> --restart` 加入集群，维护时可用 `runbox relocate` 在宿主机之间在线流式迁移工作区。需要多主双活时可切换 PostgreSQL 与 Redis。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属宿主机，数据流不经主节点转发。
+Runbox 只有 `server`（主节点）和 `worker`（计算从节点）两种角色。装好默认是单机 `server`，需要横向扩容时执行 `runbox cluster init --advertise https://box1.example.com:8099 --restart` 即可开启从节点接入，主节点不想跑容器可执行 `runbox schedule off`。计算机器通过 `runbox join` 加入后，SDK 会直接与归属节点传输文件与执行流；维护机器时可用 `runbox relocate` 在节点间在线流式热迁移工作区。[集群部署指南](https://runbox.xyun.dev/guide/cluster)
 
 ## 性能与使用边界
 
-在 2 CPU、2 GiB 内存、回环网络与 tmpfs 的 Linux 开发容器内，预热后测量 60 次短命令，中位耗时为 **3.09 ms**。另一次规模测试保持产物目录为空，1 万个源文件时中位耗时为 **3.61 ms**，30 万个文件时为 **3.78 ms**。
+在 2 CPU、2 GiB 内存、回环网络与 tmpfs 的 Linux 容器内，预热后测量 60 次短命令，中位耗时为 **3.09 ms**。保持产物目录为空时，1 万个源文件下中位耗时为 **3.61 ms**，30 万个源文件下为 **3.78 ms**。在腾讯云 Ubuntu 24.04（2 vCPU / 2 GiB）宿主机实测中，`exec.sock` 代理附加中位开销为 **0.46 ms**，宿主机裸盘单连接上传与下载吞吐分别达到 **456.8 MiB/s** 与 **1047.5 MiB/s**。
 
-默认由调用方协调并发，可在线配置节点和身份预算、磁盘余量和 inode 低水位。磁盘硬上限由数据卷提供。后台任务、内存日志和解释器会话在重启时结束。
-
-[测试结果与局限](https://runbox.xyun.dev/validation) · [13 页 PDF 报告](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) · [原始数据与复现步骤](docs/benchmarks/) · [上线检查清单](docs/production.md)
+[测试结果与局限](https://runbox.xyun.dev/validation) · [25 页基准测试 PDF 报告](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) · [原始数据与复现脚本](docs/benchmarks/) · [上线检查清单](docs/production.md)
 
 ## 参与开发
 
-宿主机服务入口在 [cmd/runboxd](cmd/runboxd)，运维命令在 [cmd/runbox](cmd/runbox)，容器内无状态执行器在 [cmd/runbox-exec](cmd/runbox-exec)。容器池、执行与存储逻辑在 [internal](internal)，镜像与 `.deb`/`.rpm` 打包在 [deploy](deploy)，中英文 Fumapress 官网在 [website](website)。提交 PR 前请运行 `make check`。
+宿主机服务入口在 [cmd/runboxd](cmd/runboxd)，运维命令在 [cmd/runbox](cmd/runbox)，容器内执行器在 [cmd/runbox-exec](cmd/runbox-exec)。核心代码按 `internal/{daemon,executor,cli,shared}` 分层，三端服务适配位于 `internal/cli/platform/{linux,darwin,windows}`，独立多语言 SDK 在 [sdk](sdk)，三端打包器在 [scripts/pkgbuild](scripts/pkgbuild)，官网在 [website](website)。提交代码前请运行 `make check`。
 
 [架构设计](docs/architecture.md) · [工程文档](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [报告安全问题](SECURITY.md) · [MIT 许可证](LICENSE)

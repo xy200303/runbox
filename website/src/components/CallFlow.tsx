@@ -11,9 +11,9 @@ function diagrams(en: boolean): Record<'cluster' | 'transfer' | 'admin', Flow> {
   return {
     cluster: {
       title: t('首次选路与后续请求', 'Route discovery and subsequent calls'),
-      actors: [t('后端 SDK', 'Backend SDK'), 'Primary / Controller', 'Worker'],
+      actors: [t('后端 SDK', 'Backend SDK'), 'Server', 'Worker'],
       steps: [
-        [0, 1, t('请求路由 · 身份和业务 Token', 'Resolve identity + business token')],
+        [0, 1, t('请求路由 · 身份和 RUNBOX_TOKEN', 'Resolve identity + RUNBOX_TOKEN')],
         [1, 0, t('返回节点地址和短期 JWT', 'Worker endpoint + short-lived JWT')],
         [0, 2, t('直传文件 · PUT /v1/path', 'Upload · PUT /v1/path'), true],
         [0, 2, t('执行命令、创建任务或打开终端', 'Run a command, start a job or open a terminal')],
@@ -38,14 +38,14 @@ function diagrams(en: boolean): Record<'cluster' | 'transfer' | 'admin', Flow> {
     },
     admin: {
       title: t('Admin 登录与平台接入', 'Admin sign-in and platform access'),
-      actors: [t('管理员浏览器', 'Admin browser'), 'Admin API', t('平台后端', 'Platform')],
+      actors: [t('管理员浏览器', 'Admin browser'), 'Server (:8099/admin/)', t('平台后端', 'Platform')],
       steps: [
-        [0, 1, t('通过 HTTPS 登录 Admin', 'Sign in over HTTPS')],
+        [0, 1, t('使用主 RUNBOX_TOKEN 登录 /admin/', 'Sign in at /admin/ with Master RUNBOX_TOKEN')],
         [1, 0, t('会话 Cookie 和 CSRF 值', 'Session cookie and CSRF value')],
-        [0, 1, t('携带会话与 CSRF 值修改设置', 'Update with session + CSRF')],
+        [0, 1, t('携带会话与 CSRF 值修改空间与策略', 'Manage spaces & policies with session + CSRF')],
         [1, 0, t('返回生效值', 'Effective settings')],
-        [2, 1, t('AdminClient · 管理 Token', 'AdminClient + Admin token')],
-        [1, 2, t('返回授权范围内的数据', 'Return permitted data')],
+        [2, 1, t('AdminClient · 主 RUNBOX_TOKEN', 'AdminClient + Master RUNBOX_TOKEN')],
+        [1, 2, t('返回业务空间、节点与策略数据', 'Return space, node and policy data')],
       ],
     },
   }

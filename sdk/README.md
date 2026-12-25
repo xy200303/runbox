@@ -1,30 +1,21 @@
 # Runbox SDKs
 
-Use matching **v0.4.1** clients and servers. See the [standalone guide](../docs/standalone-v0.4.0.zh-CN.md).
+Official client and management SDKs for Runbox **v0.6.0**. Each SDK lives in its own standalone package/module with zero server dependencies:
 
-| Language | Install | Source |
-|---|---|---|
-| Go | `go get github.com/xy200303/runbox/sdk/go` | [`sdk/go`](go) |
-| Python | `pip install runbox-sdk` | [`sdk/python`](python) |
-| Node | `npm install runbox-sdk` | [`sdk/node`](node) |
+| Language | Install | Import | Source |
+| --- | --- | --- | --- |
+| Go | `go get github.com/xy200303/runbox/sdk/go@latest` | `import "github.com/xy200303/runbox/sdk/go/runbox"` | [`sdk/go`](go) |
+| Python | `python -m pip install runbox-sdk` | `from runbox import Client, AdminClient` | [`sdk/python`](python) |
+| Node.js | `npm install runbox-sdk` | `import { Client, AdminClient } from 'runbox-sdk'` | [`sdk/node`](node) |
 
-All three clients use bearer tokens. A workspace request sends
-`X-Runbox-Identity` and, for a tenant, `X-Runbox-Namespace`. Uploads, command
-attachments and downloads use the caller's exact workspace-relative path.
+Both `Client` and `AdminClient` connect to the unified `:8099` port by default:
 
 | Task | Client | Default URL | Credential |
 | --- | --- | --- | --- |
-| Commands, files, sessions, presigned links | `Client` (`sandbox`) | `http://127.0.0.1:8099` | `RUNBOX_TOKEN` and an identity |
-| Settings, audit, grants, nodes | `AdminClient` (`admin`) | `http://127.0.0.1:8100` | `RUNBOX_ADMIN_TOKEN` |
+| Commands, files, sessions, jobs, PTY, MCP, presigned URLs | `Client` | `http://127.0.0.1:8099` | Space `RUNBOX_TOKEN` (`rb_<space>_...`) or Master `RUNBOX_TOKEN`, plus an `Identity` |
+| Space tokens, policies, settings, audit, cluster nodes & live migration | `AdminClient` | `http://127.0.0.1:8099` | Master `RUNBOX_TOKEN` |
 
-Pass the service origin without an API prefix. [Initialization examples in all three languages](https://runbox.xyun.dev/en/guide/clients). A backend can issue one-use [browser URLs](../docs/api.md#post-v1transfers) with Go `sandbox.Presign`, Python `sandbox.presign` or Node `sandbox.presign`. Never pass the cluster route or a service credential to a browser.
+- `sdk/go` is an independent pure-Go (`CGO_ENABLED=0`) module (`github.com/xy200303/runbox/sdk/go`) tagged as `sdk/go/vX.Y.Z` so `go get` never downloads daemon dependencies (`gorm`, `sqlite`, `gin`, or Admin UI assets).
+- `sdk/python` and `sdk/node` are published independently to PyPI and npm from `.github/workflows/release.yml`.
 
-By default the caller controls parallelism. Requests sharing an identity can run concurrently. Use distinct output paths for parallel tasks and coordinate edits to the same file in the caller.
-
-Go lives in the root Go module. Python and Node are packaged independently and
-released from `.github/workflows/release.yml`.
-
-
-[See the method matrix](../docs/agent-api.md#reusable-interpreters) for reusable interpreters.
-Management clients expose OpenAPI, cleanup preview, resource policies, node recovery and placement.
-See [cluster operations](../docs/cluster-v0.4.0.zh-CN.md) and [the Admin UI](../docs/admin-v0.4.0.zh-CN.md).
+See [initialization examples in all three languages](https://runbox.xyun.dev/en/guide/clients), [Spaces & tokens](https://runbox.xyun.dev/en/guide/tokens), and [Browser presigned uploads](https://runbox.xyun.dev/en/guide/transfers).

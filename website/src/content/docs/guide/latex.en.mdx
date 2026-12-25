@@ -1,0 +1,470 @@
+---
+icon: FileText
+title: "Recipe: Chinese LaTeX & Document Pipeline"
+description: Compile Chinese XeLaTeX documents with equations and tables into PDFs using the Runbox v0.6.0 full image, convert Markdown, Word, and HTML via Pandoc and LibreOffice, inspect TeX build logs, and harden untrusted inputs.
+---
+
+Generating publication-grade CJK PDFs and converting enterprise Word or Markdown files are among the most common deliverables for AI agents — yet bundling TeX Live, CJK fonts, Pandoc, and LibreOffice inside your own microservice image easily adds several gigabytes. Runbox's default `full` image (`xy200303/runbox:v0.6.0`) ships the entire Chinese typesetting and office conversion pipeline ready to run.
+
+## Prepare the v0.6.0 Full Image Environment
+
+Start `xy200303/runbox:v0.6.0` following the [Quick Start](/en/guide/quickstart) (the one-line host installer pulls the `full` image by default). Out of the box, `xy200303/runbox:v0.6.0` includes:
+
+- **Chinese TeX Toolchain**: `latexmk`, `xelatex` (`texlive-xetex`), `ctex` with Fandol CJK fonts (`texlive-lang-chinese`), `amsmath` and `booktabs` (`texlive-latex-extra`), plus `Noto CJK` and `Liberation` system fonts.
+- **Office & Markup Converters**: `pandoc` and headless `libreoffice` (Writer, Calc, Impress), paired with Python document libraries (`python-docx`, `python-pptx`, `openpyxl`, `pypdf`, `pdfplumber`).
+
+The slimmer `v0.6.0-minimal` and `v0.6.0-toolbox` images omit TeX and LibreOffice. Ensure `RUNBOX_TOKEN` is set in your shell before running the examples below.
+
+## End-to-End: Compile Chinese XeLaTeX with Math & Tables
+
+The following complete example writes a UTF-8 Chinese `ctexart` document containing display math and a `booktabs` three-line table into `alice`'s workspace, runs `latexmk -xelatex` to resolve cross-references automatically, and streams `out/report.pdf` back to local disk via the `/v1/path` fast channel.
+
+Intermediate files (`.aux`, `.log`, `.fls`, `.fdb_latexmk`) are routed into `.tmp/latex/` and only the finished PDF is copied into `out/report.pdf`. That keeps `out/` clean for artifact discovery while preserving `.tmp/latex/report.log` whenever an agent needs to diagnose a syntax error.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+TEX_SOURCE = r"""\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{Automated Analyst Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & Trusted internal scripts \\
+    dedicated & 45  & Persistent per-tenant dev \\
+    ephemeral & 110 & Untrusted code \& documents \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+"""
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+sandbox.write_text("report.tex", TEX_SOURCE)
+result = sandbox.exec(
+    "mkdir -p .tmp/latex out && "
+    "latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error "
+    "-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && "
+    "cp .tmp/latex/report.pdf out/report.pdf",
+    timeout=120,
+)
+if result["exit_code"] != 0:
+    raise RuntimeError(result["stdout"])
+
+sandbox.download_path("out/report.pdf", "report.pdf")
+print("Saved compiled PDF to ./report.pdf")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const texSource = String.raw`\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{Automated Analyst Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & Trusted internal scripts \\
+    dedicated & 45  & Persistent per-tenant dev \\
+    ephemeral & 110 & Untrusted code \& documents \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+`
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+await sandbox.writeText('report.tex', texSource)
+const result = await sandbox.exec(
+  'mkdir -p .tmp/latex out && ' +
+    'latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error ' +
+    '-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && ' +
+    'cp .tmp/latex/report.pdf out/report.pdf',
+  { timeoutSeconds: 120 },
+)
+if (result.exit_code !== 0) throw new Error(result.stdout)
+
+await sandbox.downloadPath('out/report.pdf', './report.pdf')
+console.log('Saved compiled PDF to ./report.pdf')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+const texSource = `\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{Automated Analyst Agent}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[
+  W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda)
+\]
+
+\section{各隔离池实测指标}
+\begin{table}[htbp]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+    \midrule
+    shared    & 12  & Trusted internal scripts \\
+    dedicated & 45  & Persistent per-tenant dev \\
+    ephemeral & 110 & Untrusted code \& documents \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+\end{document}
+`
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := sandbox.WriteText(ctx, "report.tex", texSource); err != nil {
+		log.Fatal(err)
+	}
+
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p .tmp/latex out && " +
+			"latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error " +
+			"-file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && " +
+			"cp .tmp/latex/report.pdf out/report.pdf",
+		Timeout: 120 * time.Second,
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("LaTeX build failed: err=%v\n%s", err, res.Stdout)
+	}
+
+	bytesWritten, err := sandbox.DownloadToFile(ctx, id, "out/report.pdf", "./report.pdf")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Saved compiled PDF to ./report.pdf (%d bytes)\n", bytesWritten)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Write the UTF-8 Chinese LaTeX source file
+cat <<'EOF' | curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=report.tex" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary @-
+\documentclass[UTF8,fontset=fandol]{ctexart}
+\usepackage{amsmath,booktabs,geometry}
+\geometry{a4paper,margin=2.2cm}
+\title{Runbox 季度算力评估报告}
+\author{Automated Analyst Agent}
+\date{\today}
+\begin{document}
+\maketitle
+\section{吞吐与延迟模型}
+队列稳态下的平均响应时间满足：
+\[ W = \frac{1}{\mu - \lambda}, \quad (\mu > \lambda) \]
+\section{各隔离池实测指标}
+\begin{tabular}{lrr}
+\toprule
+隔离层级 & 冷启动耗时 (ms) & 适用负载 \\
+\midrule
+shared & 12 & Trusted internal scripts \\
+dedicated & 45 & Persistent per-tenant dev \\
+ephemeral & 110 & Untrusted code \& documents \\
+\bottomrule
+\end{tabular}
+\end{document}
+EOF
+
+# 2. Run latexmk + XeLaTeX and copy the finished PDF to out/report.pdf
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "command": "mkdir -p .tmp/latex out && latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error -file-line-error -no-shell-escape -outdir=.tmp/latex report.tex && cp .tmp/latex/report.pdf out/report.pdf",
+    "timeout_seconds": 120
+  }'
+
+# 3. Stream the compiled PDF down over the bare-disk fast channel
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/report.pdf" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o report.pdf
+```
+
+</Tab>
+</Tabs>
+
+## Document Conversion: Markdown, Word & HTML to PDF
+
+Beyond raw `.tex` files, the `full` image's preinstalled `pandoc` and `libreoffice` handle everyday document pipelines without extra packages:
+
+- **Markdown or HTML → Bilingual PDF**: Use `pandoc --pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC"` to render mixed English/CJK prose, tables, and fenced code blocks cleanly.
+- **Word (`.docx`), Excel (`.xlsx`), PowerPoint (`.pptx`), or HTML → PDF**: Run `libreoffice --headless --convert-to pdf`. Always pass a dedicated `-env:UserInstallation=file://...` profile directory per build so parallel conversions never collide on LibreOffice's default user profile lock.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Markdown -> CJK PDF via Pandoc + XeLaTeX + Noto Sans CJK SC
+sandbox.write_text("brief.md", "# Weekly Brief\n\n- Integrated **Runbox v0.6.0**\n- Export latency: `15ms`\n")
+md_res = sandbox.exec(
+    'mkdir -p out && pandoc brief.md -o out/brief.pdf '
+    '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
+    timeout=90,
+)
+if md_res["exit_code"] != 0:
+    raise RuntimeError(md_res["stdout"])
+sandbox.download_path("out/brief.pdf", "brief.pdf")
+
+# 2. Word (.docx) / HTML -> PDF via LibreOffice Headless
+docx_res = sandbox.exec(
+    "python3 -c \"import docx; d=docx.Document(); d.add_heading('Service Agreement', 0); "
+    "d.add_paragraph('Bilingual CJK support: 技术合作协议。'); d.save('contract.docx')\" && "
+    "mkdir -p .tmp/lo-profile out && "
+    "libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile "
+    "--convert-to pdf --outdir out contract.docx",
+    timeout=120,
+)
+if docx_res["exit_code"] != 0:
+    raise RuntimeError(docx_res["stdout"])
+sandbox.download_path("out/contract.pdf", "contract.pdf")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Markdown -> CJK PDF via Pandoc + XeLaTeX
+await sandbox.writeText(
+  'brief.md',
+  '# Weekly Brief\n\n- Integrated **Runbox v0.6.0**\n- Export latency: `15ms`\n',
+)
+const mdRes = await sandbox.exec(
+  'mkdir -p out && pandoc brief.md -o out/brief.pdf ' +
+    '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
+  { timeoutSeconds: 90 },
+)
+if (mdRes.exit_code !== 0) throw new Error(mdRes.stdout)
+await sandbox.downloadPath('out/brief.pdf', './brief.pdf')
+
+// 2. Word (.docx) -> PDF (in production, upload an existing .docx via sandbox.uploadStream)
+const docxRes = await sandbox.exec(
+  'python3 -c "import docx; d=docx.Document(); d.add_heading(\'Service Agreement\', 0); ' +
+    'd.add_paragraph(\'Bilingual CJK support: 技术合作协议。\'); d.save(\'contract.docx\')" && ' +
+    'mkdir -p .tmp/lo-profile out && ' +
+    'libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile ' +
+    '--convert-to pdf --outdir out contract.docx',
+  { timeoutSeconds: 120 },
+)
+if (docxRes.exit_code !== 0) throw new Error(docxRes.stdout)
+await sandbox.downloadPath('out/contract.pdf', './contract.pdf')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Markdown -> CJK PDF via Pandoc + XeLaTeX
+	md := "# Weekly Brief\n\n- Integrated **Runbox v0.6.0**\n- Export latency: `15ms`\n"
+	if err := sandbox.WriteText(ctx, "brief.md", md); err != nil {
+		log.Fatal(err)
+	}
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: `mkdir -p out && pandoc brief.md -o out/brief.pdf --pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm`,
+		Timeout: 90 * time.Second,
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("Pandoc conversion failed: err=%v out=%s", err, res.Stdout)
+	}
+	if _, err := sandbox.DownloadToFile(ctx, id, "out/brief.pdf", "./brief.pdf"); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Word (.docx) -> PDF (or upload an existing .docx first with sandbox.UploadFile)
+	loCmd := `python3 -c "import docx; d=docx.Document(); d.add_heading('Service Agreement', 0); d.add_paragraph('Bilingual CJK support: 技术合作协议。'); d.save('contract.docx')" && ` +
+		`mkdir -p .tmp/lo-profile out && libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile --convert-to pdf --outdir out contract.docx`
+	loRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: loCmd,
+		Timeout: 120 * time.Second,
+	})
+	if err != nil || loRes.ExitCode != 0 {
+		log.Fatalf("LibreOffice conversion failed: err=%v out=%s", err, loRes.Stdout)
+	}
+	if _, err := sandbox.DownloadToFile(ctx, id, "out/contract.pdf", "./contract.pdf"); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Markdown -> CJK PDF via Pandoc + XeLaTeX
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=brief.md" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'# Weekly Brief\n\n- Integrated **Runbox v0.6.0**\n- Export latency: `15ms`\n'
+
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p out && pandoc brief.md -o out/brief.pdf --pdf-engine=xelatex -V CJKmainfont=\"Noto Sans CJK SC\" -V geometry:margin=2cm","timeout_seconds":90}'
+
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/brief.pdf" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o brief.pdf
+
+# 2. Convert an uploaded Word (.docx) document to PDF via headless LibreOffice
+# (Upload first with PUT /v1/path?path=contract.docx --upload-file ./contract.docx)
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"mkdir -p .tmp/lo-profile out && libreoffice --headless -env:UserInstallation=file://$(pwd)/.tmp/lo-profile --convert-to pdf --outdir out contract.docx","timeout_seconds":120}'
+```
+
+</Tab>
+</Tabs>
+
+## Diagnosing Build Errors & Running Multi-Minute Builds
+
+When LLM-generated LaTeX fails due to an unclosed brace or undefined macro, give your agent a tight self-healing loop:
+
+1. **Verify the image tag**: If `latexmk` or `libreoffice` returns `command not found`, confirm the space is running `xy200303/runbox:v0.6.0` (`full`) rather than `minimal` or `toolbox`.
+2. **Pinpoint errors in `.tmp/latex/report.log`**: Because `-file-line-error` is enabled, XeLaTeX emits exact locations like `report.tex:18: Undefined control sequence`. Instead of feeding a multi-thousand-line `.log` file into your prompt context, extract just the error lines with `rg -n -C 3 '^!|report\.tex:[0-9]+:' .tmp/latex/report.log` (or inspect line ranges via `read_text(".tmp/latex/report.log", start_line=1, end_line=120)`), patch the offending line with `edit_text`, and rebuild.
+3. **Run multi-minute builds as Background Jobs**: Large theses or books with TikZ diagrams, BibTeX bibliographies, and three or four XeLaTeX passes can take several minutes. Submit those builds via [Background Jobs](/en/guide/agent#detached-background-jobs--long-polling-logs) (`start_job` + `job_output` long-polling) so reverse-proxy read timeouts never interrupt compilation. When running concurrent builds under the same identity, assign distinct directories per build (such as `.tmp/latex-job1` and `out/job1/report.pdf`).
+
+## Security Hardening for Untrusted TeX & Office Inputs
+
+TeX is Turing-complete and, if invoked with permissive defaults, can execute shell commands or load arbitrary scripts from the working directory. Whenever you compile `.tex` archives or convert Office files uploaded by external users, combine CLI lockdown flags with container-level isolation:
+
+- **`-no-shell-escape`**: Disables TeX `\write18` shell execution so packages and macros cannot spawn external shell commands during compilation.
+- **`-norc`**: Prevents `latexmk` from executing Perl code inside an attacker-supplied `latexmkrc` or `.latexmkrc` file in the uploaded directory.
+- **`-interaction=nonstopmode -halt-on-error`**: Forces immediate non-zero exit on syntax errors instead of blocking on stdin waiting for interactive user input until timeout.
+- **Dispatch to the `ephemeral` container tier**: Call `sandbox.with_isolation("ephemeral")` (`sandbox.withIsolation('ephemeral')` in Node.js, `sandbox.WithIsolation(runbox.IsolationEphemeral)` in Go, or `-H "X-Runbox-Isolation: ephemeral"`). Each untrusted build runs inside a fresh one-shot `--network=none` container (backed by gVisor `runsc` when available on the host) that is destroyed immediately after the build finishes. See [Identity & Isolation](/en/guide/identity) for tier details.

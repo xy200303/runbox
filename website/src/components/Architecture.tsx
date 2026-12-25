@@ -19,9 +19,9 @@ export function Architecture({ lang }: { lang: Language }) {
   const heartbeat = t('心跳 / 热迁移', 'Health / migrate')
   const lease = t('租约与策略', 'Lease + policy')
   const paths = [
-    [admin, 'Admin API', operations], [sdk, 'Primary / Controller', route],
-    [sdk, 'Worker', stream], ['Worker', 'Primary / Controller', heartbeat],
-    ['Primary / Controller', 'Worker', lease], ['Primary / Controller', 'SQLite / PG + Redis', db],
+    [admin, 'Server (:8099/admin/)', operations], [sdk, 'Server (:8099)', route],
+    [sdk, 'Worker (:8099)', stream], ['Worker', 'Server', heartbeat],
+    ['Server', 'Worker', lease], ['Server', 'SQLite / PG + Redis', db],
     ['Worker', host, disk],
   ]
   const lines = paths.map(([from, to, label]) => from + ' → ' + to + ' · ' + label)
@@ -40,12 +40,12 @@ export function Architecture({ lang }: { lang: Language }) {
           <path d="M0 0L10 5L0 10Z" fill="context-stroke" />
         </marker>
       </defs>
-      {block(8, 4, admin, 'Admin  /  AdminClient')}
+      {block(8, 4, admin, 'Admin UI  /  AdminClient')}
       {block(412, 4, sdk, 'Client  ·  Go / Python / Node.js')}
       <g className="rb-control">
         <path d="M102 80V171" />
-        <text x="102" y="120">Admin API</text>
-        <text x="102" y="140">:8100</text>
+        <text x="102" y="120">/admin/</text>
+        <text x="102" y="140">:8099</text>
         <path d="M450 80V124H250V171" strokeDasharray="5 4" />
         <text x="350" y="112">{route}</text>
       </g>
@@ -56,7 +56,7 @@ export function Architecture({ lang }: { lang: Language }) {
       </g>
       <g className="rb-control">
         <rect x="8" y="174" width="280" height="142" rx="14" />
-        <text x="148" y="207" className="rb-node">Primary / Controller</text>
+        <text x="148" y="207" className="rb-node">Server (:8099)</text>
         <text x="148" y="237">{control}</text>
         <text x="148" y="261">{operations}</text>
         <text x="148" y="286">{t('节点注册 · 本机可选调度', 'Registration · optional local pool')}</text>

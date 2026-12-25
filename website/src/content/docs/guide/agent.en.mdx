@@ -1,0 +1,968 @@
+---
+icon: Bot
+title: Commands, Streams, Sessions, PTY & MCP
+description: Compare Runbox's five execution modes — synchronous commands, NDJSON live streams, detached background jobs, stateful interpreter sessions, and WebSocket PTY terminals — plus full /mcp configuration and all 16 MCP tool schemas.
+---
+
+An AI agent might run a sub-second `rg` search on one turn, stream a compiler build on the next, keep a Pandas DataFrame alive across five Python REPL steps, or attach an interactive Linux PTY terminal. Runbox exposes five purpose-built execution modes alongside a native `/mcp` Streamable HTTP endpoint on the exact same workspace.
+
+## Choosing Among the 5 Execution Modes
+
+| Mode | Endpoint | Output & State Behavior | On Client Disconnect | Best For |
+| --- | --- | --- | --- | --- |
+| **Synchronous Command** | `POST /v1/exec` | Returns `exit_code`, combined `stdout`, and `out/` artifacts in one response; supports inline input `files` | Cancels the command | Short scripts, single-step builds, `rg` code search |
+| **Real-Time Stream** | `POST /v1/exec/stream` | Streams NDJSON events line by line with `stdout` and `stderr` separated | Cancels the command | Live build logs, package installs, progressive UI feedback |
+| **Background Job** | `POST /v1/jobs` | Returns a job `id` immediately; supports incremental log long-polling via `offset` and `wait_ms` | **Continues running in the background** | Multi-minute test suites, ETL pipelines, heavy document builds |
+| **Stateful Session** | `POST /v1/sessions` | Keeps a live `python`, `node`, or `shell` interpreter process in memory across requests | Stays alive until idle or lifetime expiry | Notebook-style multi-turn data exploration and REPL loops |
+| **Interactive PTY** | `GET /v1/terminal` | Bidirectional WebSocket Linux PTY supporting keystrokes, `resize`, and `Ctrl+C` (`interrupt`) | Closes the PTY process | Browser WebSSH consoles, debugging interactive CLIs |
+
+All examples below assume `RUNBOX_TOKEN` is exported in your environment and target identity `alice`. Always keep `RUNBOX_TOKEN` on your backend server — see [Identity & Isolation](/en/guide/identity).
+
+## Synchronous Execution, Attached Files & Code Search
+
+`POST /v1/exec` runs a shell command and waits for it to finish. Non-zero exit codes still return HTTP `200`, so always inspect `exit_code`; in synchronous mode, standard output and standard error are combined into `stdout`.
+
+Pass `files` to stream input files into the workspace in the very same HTTP request before the command starts. For read-only queries such as `rg --files` or `rg -n`, set `skip_outputs` (`skip_outputs=True` / `skipOutputs: true` / `SkipOutputs: true`) to skip scanning `out/` (`ripgrep` exits with `0` on matches, `1` when no matches are found, and `2` on error).
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client, FileUpload
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Attach input files and execute a command in a single request
+res = sandbox.exec(
+    "mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt",
+    timeout=60,
+    files=[
+        FileUpload(
+            "src/analyze.py",
+            data=b"import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n",
+        ),
+        FileUpload("data/items.csv", data=b"name,qty\napple,3\npear,5\n"),
+    ],
+)
+if res["exit_code"] != 0:
+    raise RuntimeError(res["stdout"])
+print("Artifacts in out/:", res["files"])
+
+# 2. Fast code discovery & search with ripgrep + skip_outputs=True
+file_list = sandbox.exec("rg --files -g '*.py'", skip_outputs=True)
+print("Python files:\n" + file_list["stdout"])
+
+matches = sandbox.exec("rg -n -F -- 'splitlines' src/", skip_outputs=True)
+if matches["exit_code"] == 0:
+    print("Matching lines:\n" + matches["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Attach input files and run a command in one round-trip
+const res = await sandbox.exec(
+  'mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt',
+  {
+    timeoutSeconds: 60,
+    files: [
+      {
+        path: 'src/analyze.py',
+        data: "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n",
+      },
+      { path: 'data/items.csv', data: 'name,qty\napple,3\npear,5\n' },
+    ],
+  },
+)
+if (res.exit_code !== 0) throw new Error(res.stdout)
+console.log('Artifacts in out/:', res.files)
+
+// 2. Discover files and search code with ripgrep + skipOutputs: true
+const fileList = await sandbox.exec("rg --files -g '*.py'", { skipOutputs: true })
+console.log('Python files:\n' + fileList.stdout)
+
+const matches = await sandbox.exec("rg -n -F -- 'splitlines' src/", { skipOutputs: true })
+if (matches.exit_code === 0) {
+  console.log('Matching lines:\n' + matches.stdout)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Attach input files and execute synchronously in one request
+	script := "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n"
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt",
+		Timeout: 60 * time.Second,
+		Files: []runbox.FileUpload{
+			{Path: "src/analyze.py", Reader: strings.NewReader(script)},
+			{Path: "data/items.csv", Reader: strings.NewReader("name,qty\napple,3\npear,5\n")},
+		},
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("exec failed: err=%v out=%s", err, res.Stdout)
+	}
+	fmt.Println("Artifacts in out/:", res.Files)
+
+	// 2. Search code quickly with ripgrep and SkipOutputs: true
+	filesRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command:     "rg --files -g '*.py'",
+		SkipOutputs: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print("Python files:\n", filesRes.Stdout)
+
+	matchRes, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command:     "rg -n -F -- 'splitlines' src/",
+		SkipOutputs: true,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if matchRes.ExitCode == 0 {
+		fmt.Print("Matching lines:\n", matchRes.Stdout)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+printf "import sys\nlines = open(sys.argv[1]).read().splitlines()\nprint(f'rows={len(lines)-1}')\n" > analyze.py
+printf "name,qty\napple,3\npear,5\n" > items.csv
+
+# 1. Multipart POST /v1/exec with attached files (manifest must precede files parts)
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -F "command=mkdir -p out && python3 src/analyze.py data/items.csv > out/summary.txt" \
+  -F "timeout_seconds=60" \
+  -F 'manifest=[{"path":"src/analyze.py"},{"path":"data/items.csv"}]' \
+  -F "files=@./analyze.py" \
+  -F "files=@./items.csv"
+
+# 2. Fast JSON exec with skip_outputs=true for ripgrep searches
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"rg --files -g '\''*.py'\'' && rg -n -F -- '\''splitlines'\'' src/","skip_outputs":true}'
+```
+
+</Tab>
+</Tabs>
+
+## Real-Time NDJSON Command Streaming
+
+`POST /v1/exec/stream` streams newline-delimited JSON (`application/x-ndjson`) events as output arrives. Unlike synchronous `exec`, streaming separates `stdout` and `stderr` into distinct events. Each chunk is aligned to a valid UTF-8 rune boundary and may represent a partial line, so write chunks directly without adding extra newlines. The stream concludes with either an `exit` event carrying `result` or an `error` event. Disable response buffering in any reverse proxy in front of Runbox (Runbox automatically sets `X-Accel-Buffering: no`).
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+import sys
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+cmd = 'python3 -u -c "import sys, time; print(\'step 1\'); time.sleep(0.3); print(\'warn\', file=sys.stderr)"'
+for event in sandbox.exec_stream(cmd, timeout=30, skip_outputs=True):
+    kind = event["type"]
+    if kind == "stdout":
+        sys.stdout.write(event["data"])
+        sys.stdout.flush()
+    elif kind == "stderr":
+        sys.stderr.write(event["data"])
+        sys.stderr.flush()
+    elif kind == "exit":
+        print(f"\nExit code: {event['result']['exit_code']}")
+    elif kind == "error":
+        raise RuntimeError(event["error"]["message"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const cmd = 'python3 -u -c "import sys, time; print(\'step 1\'); time.sleep(0.3); print(\'warn\', file=sys.stderr)"'
+for await (const event of sandbox.execStream(cmd, { timeoutSeconds: 30, skipOutputs: true })) {
+  if (event.type === 'stdout') {
+    process.stdout.write(event.data)
+  } else if (event.type === 'stderr') {
+    process.stderr.write(event.data)
+  } else if (event.type === 'exit') {
+    console.log(`\nExit code: ${event.result.exit_code}`)
+  } else if (event.type === 'error') {
+    throw new Error(`${event.error.code}: ${event.error.message}`)
+  }
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Stream surfaces "error" events as a Go error and returns *runbox.Result on "exit"
+	res, err := sandbox.Stream(ctx, runbox.Command{
+		Command:        `python3 -u -c "import sys, time; print('step 1'); time.sleep(0.3); print('warn', file=sys.stderr)"`,
+		TimeoutSeconds: 30,
+		SkipOutputs:    true,
+	}, func(e runbox.Event) error {
+		switch e.Type {
+		case "stdout":
+			fmt.Fprint(os.Stdout, e.Data)
+		case "stderr":
+			fmt.Fprint(os.Stderr, e.Data)
+		}
+		return nil
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("\nExit code: %d\n", res.ExitCode)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# Pass -N (--no-buffer) so curl prints each NDJSON event immediately
+curl -fsSN http://127.0.0.1:8099/v1/exec/stream \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Accept: application/x-ndjson" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -u -c \"import sys, time; print(\x27step 1\x27); time.sleep(0.3); print(\x27warn\x27, file=sys.stderr)\"","timeout_seconds":30,"skip_outputs":true}'
+```
+
+</Tab>
+</Tabs>
+
+## Detached Background Jobs & Long-Polling Logs
+
+For workloads that outlive a single HTTP request or must survive client disconnects, launch a detached job via `POST /v1/jobs`. Runbox returns HTTP `202 Accepted` immediately with the job `id`.
+
+Follow output incrementally with `GET /v1/jobs/{id}/output` using `offset` and `wait_ms=10000`: when no new bytes are ready yet and the job is still running, Runbox holds the request for up to `10` seconds (`30000` ms max) and responds as soon as new output arrives or `done` becomes `true`. Advance `offset` to `next_offset` on each iteration.
+
+The in-memory ring buffer retains up to `1 MiB` of recent output (also bounded by stdout policy limits). If `dropped_bytes` is greater than `0`, older log lines rolled off the buffer; redirect output to a workspace file (such as `> out/build.log 2>&1`) whenever you need full archival logs. In-memory job records clear if the executor restarts.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Start a detached background job
+job = sandbox.start_job(
+    'python3 -u -c "import time\nfor i in range(3):\n    print(f\'tick {i}\')\n    time.sleep(0.5)"',
+    timeout=120,
+)
+print("Started job:", job["id"], "Total jobs:", len(sandbox.jobs()))
+
+# 2. Long-poll incremental logs without busy-waiting
+offset = 0
+while True:
+    page = sandbox.job_output(job["id"], offset=offset, wait_ms=10000)
+    if page["dropped_bytes"] > 0:
+        print(f"[notice] {page['dropped_bytes']} older log bytes rolled off the buffer")
+    print(page["output"], end="")
+    offset = page["next_offset"]
+    if page["done"]:
+        break
+
+# 3. Inspect final status (call sandbox.stop_job(job["id"]) to cancel a running job)
+final = sandbox.job(job["id"])
+print("Final status:", final["status"], "Exit code:", final.get("exit_code"))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Start a detached background job
+const job = await sandbox.startJob(
+  'python3 -u -c "import time\nfor i in range(3):\n    print(f\'tick {i}\')\n    time.sleep(0.5)"',
+  { timeoutSeconds: 120 },
+)
+const allJobs = await sandbox.jobs()
+console.log('Started job:', job.id, 'Total jobs:', allJobs.length)
+
+// 2. Long-poll incremental output
+let offset = 0
+for (;;) {
+  const page = await sandbox.jobOutput(job.id, { offset, wait_ms: 10000 })
+  if (page.dropped_bytes > 0) {
+    console.warn(`[notice] ${page.dropped_bytes} older log bytes rolled off the buffer`)
+  }
+  process.stdout.write(page.output)
+  offset = page.next_offset
+  if (page.done) break
+}
+
+// 3. Inspect final status (or cancel mid-flight with await sandbox.stopJob(job.id))
+const finalJob = await sandbox.job(job.id)
+console.log('Final status:', finalJob.status, 'Exit code:', finalJob.exit_code)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Start a detached background job
+	job, err := sandbox.StartJob(ctx, runbox.Command{
+		Command:        `python3 -u -c "import time; [print(f'tick {i}') or time.sleep(0.5) for i in range(3)]"`,
+		TimeoutSeconds: 120,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	jobs, _ := sandbox.Jobs(ctx)
+	fmt.Println("Started job:", job.ID, "Total jobs:", len(jobs))
+
+	// 2. Long-poll incremental logs using offset and waitMS=10000
+	var offset int64
+	for {
+		page, err := sandbox.JobOutput(ctx, job.ID, offset, 0, 10000)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if page.DroppedBytes > 0 {
+			fmt.Printf("[notice] %d older log bytes rolled off the buffer\n", page.DroppedBytes)
+		}
+		fmt.Print(page.Output)
+		offset = page.NextOffset
+		if page.Done {
+			break
+		}
+	}
+
+	// 3. Check final status (call sandbox.StopJob(ctx, job.ID) to cancel early)
+	finalJob, err := sandbox.Job(ctx, job.ID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Final status:", finalJob.Status)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Start a background job and capture its ID
+JOB_ID=$(curl -fsS http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 -u -c \"import time; print(1); time.sleep(1); print(2)\"","timeout_seconds":120}' \
+  | jq -r '.id')
+
+# 2. Long-poll incremental output (pass next_offset as the next offset until done=true)
+curl -fsS "http://127.0.0.1:8099/v1/jobs/$JOB_ID/output?offset=0&wait_ms=10000" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 3. List jobs or cancel a running job
+curl -fsS http://127.0.0.1:8099/v1/jobs \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/jobs/$JOB_ID" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+## Stateful Interpreter Sessions (Python / Node / Shell)
+
+Each `POST /v1/exec` call spawns a fresh process. When an agent loads a heavy dataset or builds state across multiple reasoning steps, create a persistent interpreter session via `POST /v1/sessions` (`runtime` accepts `python`, `node`, or `shell`).
+
+Calls to `exec_session` on the same session run sequentially inside the live process, preserving in-memory variables, imported packages, and working directory changes across turns. Use explicit `print(...)` or `console.log(...)` statements to emit output. If a step hits its execution timeout, the session closes automatically; always call `close_session` when finished to release resources immediately.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+session = sandbox.create_session(
+    "python",
+    idle_timeout_seconds=60,
+    lifetime_seconds=300,
+)
+try:
+    # Turn 1: populate state in memory
+    sandbox.exec_session(session["id"], "records = [12, 18, 12]")
+
+    # Turn 2: reuse variables from Turn 1 in the same Python process
+    step2 = sandbox.exec_session(session["id"], "print('total =', sum(records))", timeout=15)
+    print(step2["stdout"])  # total = 42
+
+    print("Active sessions:", len(sandbox.sessions()))
+finally:
+    sandbox.close_session(session["id"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const session = await sandbox.createSession('python', {
+  idleTimeoutSeconds: 60,
+  lifetimeSeconds: 300,
+})
+try {
+  // Turn 1: populate state in memory
+  await sandbox.execSession(session.id, 'records = [12, 18, 12]')
+
+  // Turn 2: reuse variables retained from Turn 1
+  const step2 = await sandbox.execSession(session.id, "print('total =', sum(records))", {
+    timeoutSeconds: 15,
+  })
+  console.log(step2.stdout) // total = 42
+
+  const active = await sandbox.sessions()
+  console.log('Active sessions:', active.length)
+} finally {
+  await sandbox.closeSession(session.id)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	sess, err := sandbox.CreateSession(ctx, runbox.SessionOptions{
+		Runtime:            "python",
+		IdleTimeoutSeconds: 60,
+		LifetimeSeconds:    300,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sandbox.CloseSession(ctx, sess.ID)
+
+	if _, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{
+		Code: "records = [12, 18, 12]",
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	step2, err := sandbox.ExecSession(ctx, sess.ID, runbox.SessionCode{
+		Code:           "print('total =', sum(records))",
+		TimeoutSeconds: 15,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(step2.Stdout) // total = 42
+
+	active, _ := sandbox.Sessions(ctx)
+	fmt.Println("Active sessions:", len(active))
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Start a stateful Python interpreter (runtime: python, node, or shell)
+SID=$(curl -fsS http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"runtime":"python","idle_timeout_seconds":60,"lifetime_seconds":300}' \
+  | jq -r '.id')
+
+# 2. Execute multiple turns sharing memory state
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$SID/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"records = [12, 18, 12]"}'
+
+curl -fsS "http://127.0.0.1:8099/v1/sessions/$SID/exec" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"code":"print(\"total =\", sum(records))","timeout_seconds":15}'
+
+# 3. List active sessions and close the interpreter
+curl -fsS http://127.0.0.1:8099/v1/sessions \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/sessions/$SID" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+## Interactive WebSocket PTY Terminal
+
+`GET /v1/terminal` upgrades to a WebSocket backed by a real Linux pseudo-terminal (PTY). Runbox validates `Authorization` and `X-Runbox-Identity` during the HTTP upgrade handshake; browser terminals (such as `xterm.js`) must connect through an authenticated WebSocket proxy on your backend so `RUNBOX_TOKEN` never reaches the browser.
+
+Once upgraded, client and server exchange JSON text frames:
+
+- **Client → Server**: The opening frame must be `type: "start"` (optional `command`, `cols`, `rows`, `timeout_seconds` — handled automatically by all three SDKs), followed by `type: "input"` (`data`), `type: "resize"` (positive `cols` and `rows`), `type: "interrupt"` (sends `Ctrl+C`), or `type: "close"`.
+- **Server → Client**: Emits `type: "ready"` once the PTY spawns, `type: "output"` (`data`) for terminal output, `type: "exit"` (`result.exit_code`) when the process terminates, or `type: "error"` on failure.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# terminal() automatically performs the start -> ready handshake
+with sandbox.terminal(rows=36, cols=120) as term:
+    term.send("resize", cols=132, rows=40)
+    term.send("input", data="echo hello-pty && pwd\n")
+    # Send Ctrl+C anytime via: term.send("interrupt")
+    term.send("input", data="exit 0\n")
+
+    while True:
+        event = term.receive()
+        if event["type"] == "output":
+            print(event["data"], end="")
+        elif event["type"] == "exit":
+            print("\nPTY exit code:", event["result"]["exit_code"])
+            break
+        elif event["type"] == "error":
+            raise RuntimeError(event["error"]["message"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// openTerminal sends start and waits for ready before resolving
+const term = await sandbox.openTerminal({ rows: 36, cols: 120 })
+try {
+  term.send({ type: 'resize', cols: 132, rows: 40 })
+  term.send({ type: 'input', data: 'echo hello-pty && pwd\n' })
+  // Send Ctrl+C anytime via: term.send({ type: 'interrupt' })
+  term.send({ type: 'input', data: 'exit 0\n' })
+
+  for (;;) {
+    const event = await term.receive()
+    if (event.type === 'output') {
+      process.stdout.write(event.data)
+    } else if (event.type === 'exit') {
+      console.log('\nPTY exit code:', event.result.exit_code)
+      break
+    } else if (event.type === 'error') {
+      throw new Error(event.error.message)
+    }
+  }
+} finally {
+  term.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// OpenTerminal sends the start frame and verifies the server's ready frame
+	term, err := sandbox.OpenTerminal(ctx, runbox.Event{Cols: 120, Rows: 36})
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer term.Close()
+
+	_ = term.Send(ctx, runbox.Event{Type: "resize", Cols: 132, Rows: 40})
+	_ = term.Send(ctx, runbox.Event{Type: "input", Data: "echo hello-pty && pwd\nexit 0\n"})
+
+	for {
+		event, err := term.Receive(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch event.Type {
+		case "output":
+			fmt.Print(event.Data)
+		case "exit":
+			fmt.Println("\nPTY exit code:", event.Result.ExitCode)
+			return
+		}
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# Connect to /v1/terminal with websocat (or any WebSocket CLI) and exchange JSON frames:
+websocat "ws://127.0.0.1:8099/v1/terminal" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" <<'EOF'
+{"type":"start","cols":120,"rows":36}
+{"type":"resize","cols":132,"rows":40}
+{"type":"input","data":"echo hello-pty\n"}
+{"type":"interrupt"}
+{"type":"input","data":"exit 0\n"}
+EOF
+
+# Example server JSON frames:
+# {"type":"ready"}
+# {"type":"output","data":"hello-pty\r\n"}
+# {"type":"exit","result":{"exit_code":0,"stdout":"","files":[],"queue_ms":0}}
+```
+
+</Tab>
+</Tabs>
+
+## Integrating MCP Tools (/mcp)
+
+Runbox ships a native **Streamable HTTP** Model Context Protocol server at `/mcp`. Its key security guarantee is **header-scoped workspace isolation**: `Authorization` and `X-Runbox-Identity` (plus optional `X-Runbox-Namespace`) are injected at the HTTP transport layer by the MCP host or your orchestrator. None of the 16 tool schemas accept credentials or identity parameters — the LLM never sees `RUNBOX_TOKEN` and can never prompt-inject its way into another user's workspace.
+
+> Use MCP for structured agent tool calls; continue using `/v1/path` and `/v1/archive` for streaming large binary uploads and downloads.
+
+### Cursor, Claude Desktop & MCP Host Configuration
+
+Drop this configuration into any Streamable HTTP MCP host (such as `.cursor/mcp.json`) to give your local coding assistant an isolated Linux sandbox:
+
+```json
+{
+  "mcpServers": {
+    "runbox": {
+      "url": "http://127.0.0.1:8099/mcp",
+      "headers": {
+        "Authorization": "Bearer rb_replace_with_your_token",
+        "X-Runbox-Identity": "dev-alice"
+      }
+    }
+  }
+}
+```
+
+You can also add `"X-Runbox-Namespace": "team-a"` or `"X-Runbox-Isolation": "dedicated"` inside `headers` when needed.
+
+### Connecting via the Python, Node.js & Go SDKs
+
+In custom agent backends, all three SDKs resolve cluster routes automatically, attach identity headers, and return an initialized official MCP `ClientSession`:
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+# Install optional MCP extra: python -m pip install 'runbox-sdk[mcp]'
+import asyncio
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+async def main():
+    async with sandbox.mcp() as session:
+        tools = await session.list_tools()
+        print("Available tools:", len(tools.tools))
+
+        result = await session.call_tool(
+            "execute_command",
+            {"command": "rg --files", "skip_outputs": True},
+        )
+        print(result.content[0].text)
+
+asyncio.run(main())
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+// Install peer package: npm install runbox-sdk @modelcontextprotocol/sdk
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const mcp = await sandbox.connectMCP()
+try {
+  const { tools } = await mcp.listTools()
+  console.log('Available tools:', tools.length)
+
+  const result = await mcp.callTool({
+    name: 'execute_command',
+    arguments: { command: 'rg --files', skip_outputs: true },
+  })
+  console.log(result.structuredContent ?? result.content)
+} finally {
+  await mcp.close()
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	session, err := sandbox.ConnectMCP(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer session.Close()
+
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "execute_command",
+		Arguments: map[string]any{
+			"command":      "rg --files",
+			"skip_outputs": true,
+		},
+	})
+	if err != nil || res.IsError {
+		log.Fatalf("MCP call failed: err=%v isError=%v", err, res.IsError)
+	}
+	fmt.Printf("Content blocks returned: %d\n", len(res.Content))
+}
+```
+
+</Tab>
+</Tabs>
+
+### Reference: All 16 MCP Tools
+
+Each tool enforces the token permissions bound to `Authorization` (for example, a read-only audit token granted only `files.read` can list and read files but cannot mutate files or execute commands):
+
+| Tool Name | Permission | Input Parameters | Description |
+| --- | --- | --- | --- |
+| `execute_command` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs` | Run a synchronous shell command in the workspace and return `exit_code`, `stdout`, and `out/` artifacts |
+| `list_directory` | `files.read` | `path` (optional; omit for workspace root) | List entries (`name`, `path`, `size`, `is_dir`, `modified`) in a workspace directory |
+| `read_file` | `files.read` | `path` (required), `start_line`, `end_line`, `offset`, `max_bytes` | Read UTF-8 text by inclusive 1-based line numbers or byte `offset`; continue pagination with `next_byte` |
+| `write_file` | `files.write` | `path` (required), `content` (required) | Create or overwrite one UTF-8 file; an empty `content` string truncates the file |
+| `edit_file` | `files.write` | `path` (required), `edits` (required: `1–64` items with `old_text`, `new_text`, optional `start_line`) | Apply `1` to `64` disjoint exact replacements in one UTF-8 file, using `start_line` to disambiguate matches |
+| `apply_patch` | `files.write` | `diff` (required), `check` (optional boolean) | Validate (`check=true`) or apply a multi-file Git `unified diff` patch across the workspace |
+| `create_session` | `execute` | `runtime` (required: `shell`, `python`, or `node`), `idle_timeout_seconds`, `lifetime_seconds` | Start a persistent stateful interpreter process and return its 32-char hex session `id` |
+| `list_sessions` | `execute` | *(none)* | List active interpreter sessions for the current workspace identity |
+| `get_session` | `execute` | `id` (required) | Read interpreter session status (`idle`, `running`, `closed`) and expiration timestamps |
+| `exec_session` | `execute` | `id` (required), `code` (required), `timeout_seconds` | Execute code in a live interpreter session while preserving memory state; a timeout closes the session |
+| `close_session` | `execute` | `id` (required) | Stop the interpreter session and release its process resources |
+| `start_job` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs` | Launch a detached background shell command and return its job `id` immediately |
+| `list_jobs` | `execute` | *(none)* | List running and recent background jobs in the current workspace |
+| `get_job` | `execute` | `id` (required) | Read background job status, `exit_code`, `output_bytes`, and timestamps |
+| `job_output` | `execute` | `id` (required), `offset`, `limit`, `wait_ms` (up to `30000`) | Long-poll incremental job output starting at `offset`; pass `next_offset` on the subsequent call |
+| `stop_job` | `execute` | `id` (required) | Cancel a running background job |

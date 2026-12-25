@@ -1,0 +1,206 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/internal/executor/proc"
+	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/caller"
+	"github.com/xy200303/runbox/internal/shared/workspace/fileops"
+	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+type execution struct {
+	budget  admission.Budget
+	upload  int64
+	key     string
+	spec    proc.Spec
+	wait    time.Duration
+	release func()
+}
+
+func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*execution, error) {
+	c, err := caller.ResolveContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return nil, sandbox.BadRequest("command is required")
+	}
+	if strings.ContainsRune(command, 0) {
+		return nil, sandbox.BadRequest("command contains a NUL byte")
+	}
+	if int64(len(command)) > s.opts.MaxCommandBytes {
+		return nil, sandbox.BadRequest(fmt.Sprintf("command exceeds the %d byte limit", s.opts.MaxCommandBytes))
+	}
+
+	use, err := s.acquire(ctx, c, true)
+	if err != nil {
+		return nil, err
+	}
+	if timeout <= 0 {
+		if sp, ok := s.resolveSpace(ctx, c.Namespace()); ok && sp.DefaultTimeoutSeconds > 0 {
+			timeout = time.Duration(sp.DefaultTimeoutSeconds) * time.Second
+		} else {
+			timeout = s.opts.DefaultTimeout
+		}
+	}
+	if s.opts.MaxTimeout > 0 && timeout > s.opts.MaxTimeout {
+		timeout = s.opts.MaxTimeout
+	}
+	if limit := use.budget.TimeoutSeconds; limit > 0 {
+		timeout = min(timeout, time.Duration(limit)*time.Second)
+	}
+	return &execution{
+		budget: use.budget,
+		upload: use.budget.Upload(s.opts.MaxUploadBytes),
+		key:    c.Key(),
+		wait:   use.wait,
+		spec: proc.Spec{
+			UID:         use.uid,
+			Dir:         use.dir,
+			Command:     command,
+			Timeout:     timeout,
+			MaxStdout:   use.budget.Stdout(s.opts.MaxStdoutBytes),
+			PipIndex:    s.opts.PipIndex,
+			NpmRegistry: s.opts.NpmRegistry,
+		},
+		release: use.release,
+	}, nil
+}
+
+func commandTimeout(seconds int) (time.Duration, error) {
+	if seconds < 0 || int64(seconds) > int64((1<<63-1)/time.Second) {
+		return 0, sandbox.BadRequest("invalid timeout_seconds")
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+func (s *Service) Exec(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*sandbox.Result, error) {
+	return s.execute(ctx, id, command, timeout, false, nil, nil)
+}
+
+func (s *Service) RunCommand(ctx context.Context, id sandbox.Identity, req sandbox.Command, stdout, stderr io.Writer) (*sandbox.Result, error) {
+	timeout, err := commandTimeout(req.TimeoutSeconds)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, id, req.Command, timeout, req.SkipOutputs, stdout, stderr)
+}
+
+func (s *Service) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, stdout, stderr io.Writer) (*sandbox.Result, error) {
+	run, err := s.reserve(ctx, id, command, timeout)
+	if err != nil {
+		return nil, err
+	}
+	defer run.release()
+	var snapshot *fileops.Handle
+	if !skipOutputs {
+		snapshot, err = s.files.Start(ctx, run.spec.Dir, run.spec.UID, fileops.Request{Op: fileops.Outputs, Limit: s.opts.MaxOutputBytes, MaxFiles: s.opts.MaxOutputFiles}, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer snapshot.Close()
+	}
+	run.spec.Stdout, run.spec.Stderr = stdout, stderr
+	outcome, err := proc.Run(ctx, run.spec)
+	if err != nil {
+		return nil, executionError(err)
+	}
+	files := []sandbox.Output{}
+	if snapshot != nil {
+		files, err = snapshot.Collect()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &sandbox.Result{
+		ExitCode:   outcome.ExitCode,
+		Stdout:     outcome.Combined,
+		Files:      files,
+		DurationMS: outcome.Duration.Milliseconds(),
+		QueueMS:    run.wait.Milliseconds(),
+	}, nil
+}
+
+func (s *Service) ApplyPatch(ctx context.Context, id sandbox.Identity, request sandbox.PatchRequest) (sandbox.PatchResult, error) {
+	var out sandbox.PatchResult
+	if strings.TrimSpace(request.Diff) == "" || strings.ContainsRune(request.Diff, 0) {
+		return out, sandbox.BadRequest("expected a unified diff")
+	}
+	if int64(len(request.Diff)) > min(s.opts.MaxUploadBytes, 4<<20) {
+		return out, sandbox.TooLarge("patch is too large")
+	}
+	run, err := s.reserve(ctx, id, "git apply", 0)
+	if err != nil {
+		return out, err
+	}
+	defer run.release()
+	if int64(len(request.Diff)) > run.upload {
+		return out, sandbox.TooLarge("patch exceeds upload policy")
+	}
+	args := []string{"apply", "--whitespace=nowarn"}
+	if request.Check {
+		args = append(args, "--check")
+	}
+	run.spec.Tool, run.spec.Args, run.spec.Input = "git", append(args, "-"), strings.NewReader(request.Diff)
+	result, err := proc.Run(ctx, run.spec)
+	if err != nil {
+		return out, executionError(err)
+	}
+	if result.ExitCode != 0 {
+		return out, sandbox.Conflict("patch_failed", strings.TrimSpace(result.Stderr))
+	}
+	out.Applied = !request.Check
+	return out, nil
+}
+
+func (s *Service) Terminal(ctx context.Context, id sandbox.Identity, start sandbox.Event, input <-chan proc.TerminalInput, ready func() error, output io.Writer) (int, error) {
+	if runtime.GOOS != "linux" {
+		return 0, sandbox.NewError(501, "unsupported", "interactive terminals require Linux")
+	}
+	if start.Command == "" {
+		start.Command = "exec /bin/bash --noprofile --norc -i"
+	}
+	if start.Cols == 0 {
+		start.Cols = 100
+	}
+	if start.Rows == 0 {
+		start.Rows = 30
+	}
+	timeout, err := commandTimeout(start.TimeoutSeconds)
+	if err != nil {
+		return 0, err
+	}
+	run, err := s.reserve(ctx, id, start.Command, timeout)
+	if err != nil {
+		return 0, err
+	}
+	defer run.release()
+	session, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.work.ctx, cancel)()
+	code, err := proc.RunTerminal(session, run.spec, start.Cols, start.Rows, input, ready, output)
+	if err != nil {
+		return 0, executionError(err)
+	}
+	return code, nil
+}
+
+func executionError(err error) error {
+	switch {
+	case errors.Is(err, proc.ErrCanceled):
+		return sandbox.NewError(408, "canceled", err.Error())
+	case errors.Is(err, proc.ErrTimeout):
+		return sandbox.Conflict("timeout", err.Error())
+	default:
+		return sandbox.Internal(err.Error())
+	}
+}

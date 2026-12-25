@@ -29,6 +29,7 @@ class RunboxIntegration(unittest.TestCase):
             RUNBOX_ROOT=str(self.root),
             RUNBOX_ADDR="127.0.0.1:8099",
             RUNBOX_TOKEN=self.token,
+            RUNBOX_POOL_ENABLED="false",
             RUNBOX_MAX_BATCH_FILES="1",
             RUNBOX_MAX_BATCH_BYTES="4",
             RUNBOX_SHUTDOWN_TIMEOUT="5s",
@@ -83,9 +84,9 @@ class RunboxIntegration(unittest.TestCase):
             with error:
                 return error.code, error.read()
 
-    def admin(self, token, path="tokens", method="GET", body=None, expected=200):
+    def admin(self, token, path="tokens", method="GET", body=None, expected=200, port=8099):
         headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
-        request = Request("http://127.0.0.1:8100/admin/v1/" + path, headers=headers,
+        request = Request(f"http://127.0.0.1:{port}/admin/v1/" + path, headers=headers,
                           method=method, data=json.dumps(body).encode() if body else None)
         try:
             response = urlopen(request, timeout=10)
@@ -133,22 +134,21 @@ class RunboxIntegration(unittest.TestCase):
 
     def test_management_schema_and_cleanup(self):
         self.stop()
-        token = secrets.token_hex(32)
-        self.start(RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR="127.0.0.1:8100", RUNBOX_ADMIN_TOKEN=token)
-        spec = self.admin(token, "openapi.json")
+        self.start(RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR="127.0.0.1:8100")
+        spec = self.admin(self.token, "openapi.json", port=8100)
         self.assertEqual(spec["openapi"], "3.1.0")
         paths = list(spec["paths"])
         self.assertTrue(any(p.endswith("/settings/preview") for p in paths))
         self.assertFalse(any("/nodes" in p for p in paths))
         self.request("/v1/exec", "true")
-        preview = self.admin(token, "settings/preview", "POST", {"retention_seconds": 60})
+        preview = self.admin(self.token, "settings/preview", "POST", {"retention_seconds": 60}, port=8100)
         self.assertEqual(preview["eligible"], 0)
-        self.admin(token, "settings/preview", "POST", {"retention_seconds": 0}, 400)
+        self.admin(self.token, "settings/preview", "POST", {"retention_seconds": 0}, 400, port=8100)
         values = {"retention_seconds": 600, "sweep_interval_seconds": 60}
-        settings = self.admin(token, "settings", "PATCH", values)
+        settings = self.admin(self.token, "settings", "PATCH", values, port=8100)
         for key, value in values.items():
             self.assertEqual(settings["effective"][key], value)
-        self.assertGreater(self.admin(token, "overview")["node"]["gateway"]["admitted"], 0)
+        self.assertGreater(self.admin(self.token, "overview", port=8100)["node"]["gateway"]["admitted"], 0)
 
     def test_same_identity_parallel_commands_and_files(self):
         # Each command signals that it is inside the sandbox. None can finish
@@ -181,9 +181,9 @@ class RunboxIntegration(unittest.TestCase):
 
     def test_live_admission_limits(self):
         self.stop()
-        admin = secrets.token_hex(32)
-        settings = {"RUNBOX_ADMIN_ENABLED": "true", "RUNBOX_ADMIN_TOKEN": admin}
+        settings = {"RUNBOX_ADMIN_ENABLED": "true"}
         self.start(**settings)
+        admin = self.token
         def patch(values, expected=200):
             return self.admin(admin, "settings", "PATCH", values, expected)
 
@@ -229,24 +229,19 @@ class RunboxIntegration(unittest.TestCase):
     def test_token_lifecycle(self):
         self.stop()
         self.start(RUNBOX_ADMIN_ENABLED="true")
-        def local(op):
-            return subprocess.run(["runboxd", "admin", "token", op], capture_output=True, timeout=10,
-                                  env=dict(os.environ, RUNBOX_ROOT=str(self.root)))
         def access(token, namespace="A"):
             headers = {"Authorization": "Bearer " + token}
             if namespace:
                 headers["X-Runbox-Namespace"] = namespace
             return headers
-        admin = local("show").stdout.decode().strip()
-        self.assertTrue(admin)
-        self.assertNotEqual(local("show").returncode, 0)
-        self.admin(self.token, expected=403)
-        self.assertEqual(self.file_request("PUT", "note", b"x", access(admin))[0], 403)
-        original = next(t for t in self.admin(admin)["tokens"] if t["purpose"] == "business")
+        admin = self.token
         def grant(permission):
             return self.admin(admin, method="POST", body={"purpose": "business",
                               "permissions": [permission], "namespaces": ["A"]}, expected=201)
         writer, reader = grant("files.write"), grant("files.read")
+        space = self.admin(admin, method="POST", body={"name": "bi", "isolated": True}, expected=201)
+        self.assertTrue(space["token"].startswith("rb_bi_"))
+        self.admin(space["token"], expected=403)
         for other in ("B", None):
             self.assertEqual(self.file_request("PUT", "note", b"x", access(writer["token"], other))[0], 403)
         self.assertFalse(list((self.root / "workspaces").iterdir()))
@@ -256,23 +251,18 @@ class RunboxIntegration(unittest.TestCase):
         self.assertEqual(self.file_request("GET", "note", headers=access(writer["token"]))[0], 403)
         self.assertEqual(len(list((self.root / "workspaces").iterdir())), 1)
         self.admin(admin, "tokens/" + writer["id"], "DELETE", expected=204)
-        rotated = self.admin(admin, "tokens/" + original["id"] + "/rotate", "POST")
+        rotated = self.admin(admin, "tokens/" + space["id"] + "/rotate", "POST")
         self.stop()
         self.start(RUNBOX_ADMIN_ENABLED="1")
-        self.assertNotEqual(local("show").returncode, 0)
-        for revoked in (writer["token"], self.token):
-            self.assertEqual(self.file_request("PUT", "note", b"bad", access(revoked))[0], 401)
-        for valid in (reader["token"], rotated["token"]):
-            self.assertEqual(self.file_request("GET", "note", headers=access(valid)), (200, b"one"))
-        reset = local("reset").stdout.decode().strip()
-        self.assertTrue(reset)
-        self.admin(admin, expected=401)
-        audit = self.admin(reset, "audit")
-        self.assertTrue({"token.bootstrap", "token.claim", "token.create", "token.rotate", "token.revoke",
-                         "token.reset"} <= {e["action"] for e in audit["events"]})
-        payload = json.dumps([audit, self.admin(reset)])
+        for revoked in (writer["token"], space["token"]):
+            self.assertEqual(self.file_request("PUT", "note", b"bad", access(revoked, "bi"))[0], 401)
+        self.assertEqual(self.file_request("GET", "note", headers=access(reader["token"])), (200, b"one"))
+        self.assertEqual(self.file_request("PUT", "note", b"bi", access(rotated["token"], None))[0], 201)
+        audit = self.admin(admin, "audit")
+        self.assertTrue({"token.bootstrap", "token.create", "token.rotate", "token.revoke"} <= {e["action"] for e in audit["events"]})
+        payload = json.dumps([audit, self.admin(admin)])
         self.assertNotIn("digest", payload)
-        for secret in (admin, reset, self.token, writer["token"], reader["token"], rotated["token"]):
+        for secret in (admin, writer["token"], reader["token"], space["token"], rotated["token"]):
             self.assertNotIn(secret, payload)
 
     def test_workspace_namespaces(self):
@@ -495,9 +485,8 @@ class RunboxIntegration(unittest.TestCase):
             for name in {required}; do
                 command -v "$name" || {{ echo "missing $name" >&2; exit 1; }}
             done
-            test -s /usr/local/lib/runbox/policy.bpf.o || {{
-                echo "missing or inaccessible network policy object" >&2
-                ls -ld /usr/local/lib/runbox /usr/local/lib/runbox/policy.bpf.o >&2
+            test -x /usr/local/bin/runboxd && test -x /usr/local/bin/runbox-exec || {{
+                echo "missing runboxd or runbox-exec binary" >&2
                 exit 1
             }}
         """)

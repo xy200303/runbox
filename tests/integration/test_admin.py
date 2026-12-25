@@ -10,9 +10,9 @@ from pathlib import Path
 from test_cluster import Cluster, ADMIN, BUSINESS, JOIN, SCOPE, IMAGE, unused_port, eventually
 
 
-def browser(c, role):
+def browser(c, role, join_token="unused"):
     env = dict(os.environ, RUNBOX_TEST_ADMIN_URL=c.url("admin"), RUNBOX_TEST_ADMIN_TOKEN=ADMIN,
-               RUNBOX_TEST_JOIN=JOIN, RUNBOX_TEST_ROLE=role)
+               RUNBOX_TEST_JOIN=join_token, RUNBOX_TEST_ROLE=role)
     observer = c.admin("POST", "tokens", 201, {"purpose": "admin", "permissions": ["settings.read"]})
     env["RUNBOX_TEST_READONLY"] = observer["token"]
     if role == "controller":
@@ -44,9 +44,9 @@ def join_variants(c, token):
     render = """
     import { command } from './admin/src/join.ts'
     const { controller, options, token } = JSON.parse(process.env.TEST_RENDER)
-    process.stdout.write(command(controller, '0.4.1', options, token))
+    process.stdout.write(command(controller, '0.6.0', options, token))
     """
-    tls = dict(SSL_CERT_FILE="/tls/cert", RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key")
+    tls = dict(SSL_CERT_FILE="/tls/cert", RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key", RUNBOX_POOL_ENABLED="false")
     for mode, inject in (("docker", False), ("docker", True), ("native", True)):
         name = mode + ("-env" if inject else "-inline")
         port = c.ports[name] = unused_port()
@@ -67,7 +67,7 @@ def join_variants(c, token):
                 assert argv[0] == "RUNBOX_JOIN_TOKEN=" + token
                 injected["RUNBOX_JOIN_TOKEN"] = argv.pop(0).split("=", 1)[1]
             assert argv[:5] == ["docker", "run", "-d", "--name", opts["name"]]
-            assert argv[-2:] == ["xy200303/runbox:v0.4.1", "--role=worker"]
+            assert argv[-2:] == ["xy200303/runbox:v0.6.0", "--role=worker"]
             assert c.volume(name + "-data") + ":/workspace" in argv
             assert "RUNBOX_JOIN_TOKEN" in argv and token not in " ".join(argv)
             # The release tag does not exist yet. Use the test binary and
@@ -93,23 +93,21 @@ def join_variants(c, token):
 
 def cluster(c):
     c.start("controller")
-    c.start("one")
-    row = eventually(lambda: next(iter(c.nodes()), None))
+    c.admin("PATCH", "cluster/join", body={"approval": "manual"})
+    initial_join = c.reveal_join_token()
+    c.start("one", join=initial_join)
+    row = eventually(lambda: next(iter(c.workers()), None))
     c.admin("POST", "nodes/" + row["node_id"] + "/approve", 204)
-    eventually(lambda: c.nodes()[0]["status"] == "ready")
-    # An installed runboxd in a disposable host. Feed the browser's native POSIX
-    # command over stdin, with a trusted CA and a fresh volume already mounted.
+    eventually(lambda: c.workers()[0]["status"] == "ready")
     c.ports["command"] = unused_port()
     caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
-    c.run("command", dict(SSL_CERT_FILE="/tls/cert", RUNBOX_ADDR=":8099",
+    c.run("command", dict(SSL_CERT_FILE="/tls/cert", RUNBOX_ADDR=":8099", RUNBOX_POOL_ENABLED="false",
                           RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key"),
           "--cap-drop", "ALL", *caps, "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m",
           "--security-opt", "no-new-privileges:true", "--memory", "384m", "--cpus", "1", "--pids-limit", "160",
           "-v", c.tls + ":/tls:ro", "-v", c.volume("command") + ":/workspace",
           "-p", f"127.0.0.1:{c.ports['command']}:8099", "--entrypoint", "sleep", IMAGE, "200")
-    c.start("two")
-    # Concurrent work outside the observer's namespace must be visible only
-    # to the full administrator. Keep one permitted job running after a stop.
+    c.start("two", join=initial_join)
     tenant = c.call("controller", "POST", "/v1/routes/resolve", BUSINESS,
                     headers={"X-Runbox-Identity": "task-0", "X-Runbox-Namespace": "other"})
     c.call("one", "POST", "/v1/jobs", tenant["access_token"], (200, 201, 202),
@@ -117,14 +115,14 @@ def cluster(c):
     for i, seconds in enumerate((6, 10, 100, 105)):
         access = c.resolve("task-" + str(i))["access_token"]
         c.call("one", "POST", "/v1/jobs", access, (200, 201, 202), {"command": "sleep " + str(seconds), "timeout_seconds": 120})
-    browser(c, "controller")
+    browser(c, "controller", initial_join)
     tasks = c.admin("GET", "tasks")
     assert not tasks["partial"] and sum(t["status"] == "canceled" for t in tasks["tasks"]) == 1
-    eventually(lambda: len(c.nodes()) == 3 and all(r["status"] == "ready" for r in c.nodes()))
+    eventually(lambda: len(c.workers()) == 3 and all(r["status"] == "ready" for r in c.workers()))
     eventually(lambda: c.call("command", "GET", "/ready", expected=(200, 503))["status"] == "ready")
     c.stop("command")
     rotated = c.admin("POST", "cluster/join/reveal")["join_token"]
-    assert rotated and rotated != JOIN
+    assert rotated and rotated != initial_join
     join_variants(c, rotated)
 
 

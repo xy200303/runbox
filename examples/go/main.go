@@ -1,7 +1,6 @@
-// Command example shows the small end-to-end flow: run Python and download the
-// artifact by its workspace-relative path.
+// Command example runs Python in a persistent Runbox workspace and downloads the artifact.
 //
-//	RUNBOX_URL=http://localhost:8099 RUNBOX_TOKEN=... go run ./examples/go
+//	RUNBOX_URL=http://127.0.0.1:8099 RUNBOX_TOKEN=... go run ./examples/go
 package main
 
 import (
@@ -12,15 +11,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/xy200303/runbox/sdk/go"
+	"github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 func main() {
-	baseURL := envOr("RUNBOX_URL", "http://localhost:8099")
-	client, err := sandbox.NewClient(sandbox.ClientOptions{
+	baseURL := envOr("RUNBOX_URL", "http://127.0.0.1:8099")
+	client, err := runbox.NewClient(runbox.ClientOptions{
 		BaseURL:  baseURL,
 		Token:    os.Getenv("RUNBOX_TOKEN"),
-		Identity: sandbox.ScopedIdentity(envOr("RUNBOX_NAMESPACE", "demo"), envOr("RUNBOX_IDENTITY", "alice")),
+		Identity: runbox.NewIdentity(envOr("RUNBOX_IDENTITY", "alice")),
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -35,8 +34,8 @@ func main() {
 	fmt.Printf("runner %s (%s/%s), python=%v, libreoffice=%v\n",
 		caps.Version, caps.OS, caps.Arch, caps.Features["python"], caps.Features["libreoffice"])
 
-	result, err := client.Run(ctx, sandbox.ExecRequest{
-		Command: `python3 -c "open('out/hello.txt','w').write('hello from runbox')"`,
+	result, err := client.Run(ctx, runbox.ExecRequest{
+		Command: `mkdir -p out && python3 -c "open('out/hello.txt','w').write('hello from runbox')"`,
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
@@ -46,16 +45,11 @@ func main() {
 
 	for _, output := range result.Files {
 		destination := filepath.Join(os.TempDir(), filepath.Base(output.Name))
-		file, err := os.Create(destination)
+		written, err := client.DownloadToFile(ctx, runbox.Identity{}, output.Path, destination)
 		if err != nil {
 			log.Fatal(err)
 		}
-		name, written, err := client.DownloadPathTo(ctx, sandbox.Identity{}, output.Path, file)
-		file.Close()
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Printf("downloaded %s as %s (%d bytes)\n", name, destination, written)
+		fmt.Printf("downloaded %s to %s (%d bytes)\n", output.Name, destination, written)
 	}
 }
 

@@ -12,23 +12,23 @@ const pages = JSON.parse(read('search.json')).filter(page => !page.href.includes
 const overview = [
   '# Runbox', '',
   '> ' + home.en.description, '',
-  `Version ${version}. Each identity has a separate Linux UID and workspace. All identities share a kernel. Keep business tokens on a trusted backend. Select a workspace by identity and optional namespace. In cluster mode, SDKs send commands and file streams directly to the assigned Worker.`,
-  'Use exec with rg for search. Coordinate concurrent writes in the caller. Use HTTP for streaming file transfers.',
+  `Version ${version}. Single port :8099 serves sandbox data APIs (/v1/*, /mcp, presigned transfers) and the /admin/ Web Console. One RUNBOX_TOKEN defines one isolated business space (host workspace_dir + container quota); each identity inside a space gets a separate Linux UID and 0700 directory. In cluster mode, SDKs resolve routes at the Server and stream commands and files directly to the assigned Worker.`,
+  'Official SDKs are available for Python (runbox-sdk), Node.js (runbox-sdk), and pure Go (github.com/xy200303/runbox/sdk/go/runbox), alongside HTTP, WebSocket PTY, and Streamable HTTP MCP (/mcp).',
 ]
 const references = [
   '## Sources', '',
   `- [Release ${version}](${repo}/releases/tag/v${version})`,
+  `- [Quick start](${origin}/en/guide/quickstart)`,
   `- [Architecture and execution flow](${origin}/en/guide/architecture)`,
-  `- [Client and AdminClient](${origin}/en/guide/clients)`,
-  `- [Token roles and rotation](${origin}/en/guide/tokens)`,
-  `- [Presigned upload and download flow](${origin}/en/guide/transfers)`,
-  `- [Cluster and SDK routing](${origin}/en/guide/cluster)`,
-  `- [Admin and resource policies](${origin}/en/guide/operations)`,
-  `- [HTTP API](${repo}/blob/main/docs/api.md)`,
-  `- [Agent API and SDK matrix](${repo}/blob/main/docs/agent-api.md)`,
+  `- [Python, Node.js, and Go SDK matrix](${origin}/en/guide/clients)`,
+  `- [Business spaces and token permissions](${origin}/en/guide/tokens)`,
+  `- [Sandbox Data API reference](${origin}/en/guide/api)`,
+  `- [Management and Admin API reference](${origin}/en/guide/admin-api)`,
+  `- [CLI, environment variables, and Prometheus metrics](${origin}/en/guide/cli-config)`,
+  `- [Presigned browser upload and download flow](${origin}/en/guide/transfers)`,
+  `- [Cluster and live workspace migration](${origin}/en/guide/cluster)`,
   `- [Performance and security report, PDF in Chinese](${origin}${report})`,
   `- [LaTeX sources and raw benchmark data](${origin}${sources})`,
-  `- [Reproduction steps](${repo}/tree/main/docs/benchmarks)`,
 ]
 
 const index = [...overview]
@@ -42,14 +42,14 @@ for (const lang of ['zh', 'en']) {
   const landing = { title, text: description, href }
   write(file(landing), [
     `# Runbox — ${title}`, '', description, '',
-    '```sh', 'docker pull xy200303/runbox:v' + version, '```', '',
+    '```sh',
+    'curl -fL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh',
+    '```', '',
     ...docs.map(doc => `- [${doc.title}](${origin}${doc.href})`),
     `- [GitHub](${repo})`,
   ])
   index.push('', en ? '## English' : '## 简体中文', '')
   for (const page of [landing, ...docs]) {
-    // GitHub Pages used to serve /guide/api.html at both /guide/api and
-    // /guide/api.html. Keep bookmarks and incoming links to those files valid.
     if (page.href !== '/') {
       const path = page.href.slice(1)
       copyFileSync(new URL(path + '/index.html', output), new URL(path + '.html', output))

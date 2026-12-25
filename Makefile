@@ -25,13 +25,15 @@ build: admin-build
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(EXEC_BINARY) ./cmd/runbox-exec
 
 package: admin-build
-	$(GO) run ./deploy/packaging/pkgbuild --version $(VERSION) --out dist/packages --mirror-out dist/gitee-packages
+	$(GO) run ./scripts/pkgbuild --version $(VERSION) --out dist/packages --mirror-out dist/gitee-packages
 
 test:
 	$(GO) test ./...
+	cd sdk/go && $(GO) test ./...
 
 test-race:
 	$(GO) test -race ./...
+	cd sdk/go && $(GO) test -race ./...
 
 test-integration:
 	docker run --rm -i --network none --read-only --tmpfs /tmp:rw,exec,nosuid,size=128m \
@@ -60,7 +62,7 @@ test-sdk-integration:
 
 fuzz:
 	for name in FuzzNormalizeRel FuzzValidNamespace; do \
-		$(GO) test ./sdk/go -run=^$$ -fuzz=$$name -fuzztime=30s || exit 1; \
+		(cd sdk/go && $(GO) test ./runbox -run=^$$ -fuzz=$$name -fuzztime=30s) || exit 1; \
 	done
 
 vet:
@@ -81,13 +83,13 @@ run: build
 docker: docker-full
 
 docker-full:
-	docker build -f deploy/Dockerfile.full --build-arg VERSION=$(VERSION) -t runbox:$(VERSION) -t runbox:latest .
+	docker build -f deploy/docker/Dockerfile.full --build-arg VERSION=$(VERSION) -t runbox:$(VERSION) -t runbox:latest .
 
 docker-minimal:
-	docker build -f deploy/Dockerfile.minimal --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-minimal -t runbox:latest-minimal .
+	docker build -f deploy/docker/Dockerfile.minimal --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-minimal -t runbox:latest-minimal .
 
 docker-toolbox:
-	docker build -f deploy/Dockerfile.toolbox --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-toolbox -t runbox:latest-toolbox .
+	docker build -f deploy/docker/Dockerfile.toolbox --build-arg VERSION=$(VERSION) -t runbox:$(VERSION)-toolbox -t runbox:latest-toolbox .
 
 sdk-python-test:
 	cd sdk/python && PYTHONPATH=src python -m unittest discover -s tests -v

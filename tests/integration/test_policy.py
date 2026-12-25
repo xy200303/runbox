@@ -13,13 +13,13 @@ def check(c, clustered):
         c.admin("PATCH", "cluster/join", body={"approval": "auto"})
         c.start("alpha")
         c.start("beta")
-        eventually(lambda: len(c.nodes()) == 2 and all(n["status"] == "ready" for n in c.nodes()))
+        eventually(lambda: len(c.workers()) == 2 and all(n["status"] == "ready" for n in c.workers()))
     else:
         c.start_local()
 
     def sync():
         if clustered:
-            eventually(lambda: all(not n["policy_pending"] and not n["policy_failed"] for n in c.nodes()))
+            eventually(lambda: all(not n["policy_pending"] and not n["policy_failed"] for n in c.workers()))
 
     def identity(ns, username="alice"):
         headers = {"X-Runbox-Identity": username}
@@ -119,7 +119,7 @@ def check(c, clustered):
         # The prior process can still have a live heartbeat in Redis. Require
         # readiness from this new process as well as the control-plane view.
         eventually(lambda: c.call(owner, "GET", "/ready", expected=(200, 503))["status"] == "ready")
-        eventually(lambda: all(n["status"] == "ready" for n in c.nodes()))
+        eventually(lambda: all(n["status"] == "ready" for n in c.workers()))
         sync()
     else:
         c.stop("local")

@@ -58,7 +58,6 @@ export interface NodeStatus {
   last_heartbeat?: string
   gateway?: GatewayStats
   lease_until?: string
-  restore_until?: string
   assignments: number
   policy_pending: number
   policy_failed: number

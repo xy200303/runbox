@@ -17,8 +17,10 @@ from pathlib import Path
 from test_storage import docker
 
 IMAGE = os.environ.get("TEST_IMAGE", "runbox:ci")
-CTRL, ADMIN, BUSINESS = "https://controller:8099", secrets.token_hex(32), secrets.token_hex(32)
-JOIN, KEY, PASSWORD = secrets.token_hex(32), secrets.token_hex(32), secrets.token_hex(24)
+CTRL = "https://controller:8099"
+ADMIN = secrets.token_hex(32)
+BUSINESS = ADMIN
+JOIN, KEY, PASSWORD = "AUTO_REVEAL", secrets.token_hex(32), secrets.token_hex(24)
 SCOPE = {"X-Runbox-Identity": "alice", "X-Runbox-Namespace": "acme"}
 
 
@@ -104,8 +106,8 @@ class Cluster:
     def start_local(self):
         self.ports["admin"] = unused_port()
         self.ports["local"] = unused_port()
-        cfg = dict(RUNBOX_ROOT="/workspace", RUNBOX_TOKEN=BUSINESS, RUNBOX_ADMIN_ENABLED="true",
-                   RUNBOX_ADMIN_TOKEN=ADMIN, RUNBOX_ADMIN_ADDR=":8100", RUNBOX_ADDR=":8099",
+        cfg = dict(RUNBOX_ROOT="/workspace", RUNBOX_TOKEN=ADMIN, RUNBOX_POOL_ENABLED="false",
+                   RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR=":8100", RUNBOX_ADDR=":8099",
                    RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key")
         caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
         self.run("local", cfg, "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m", "--cap-drop", "ALL",
@@ -114,32 +116,37 @@ class Cluster:
               "-v", self.volume("local") + ":/workspace", "--memory", "384m", "--cpus", "1", "--pids-limit", "160", IMAGE)
         self.wait_health("local")
 
+    def reveal_join_token(self):
+        tok = self.admin("POST", "cluster/join/reveal")["join_token"]
+        self.redactions.add(tok)
+        return tok
+
     def start(self, name, join=JOIN, key=KEY, *, only_start=False, restore=None):
         controller = name == "controller"
         port = self.ports.setdefault(name, unused_port())
-        env = dict(RUNBOX_ROOT="/workspace", RUNBOX_CONTROLLER_URL=CTRL, SSL_CERT_FILE="/tls/cert",
-                   RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key", RUNBOX_ADDR=":8099")
-        if restore is not None:
-            env["RUNBOX_RESTORE_TOKEN"] = restore
-        if join is not None:
+        env = dict(RUNBOX_ROOT="/workspace", RUNBOX_POOL_ENABLED="false", RUNBOX_CONTROLLER_URL=CTRL,
+                   SSL_CERT_FILE="/tls/cert", RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key",
+                   RUNBOX_ADDR=":8099")
+        if not controller and join is not None:
+            if join == JOIN:
+                join = self.reveal_join_token()
             env["RUNBOX_JOIN_TOKEN"] = join
+        caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
         args = ["--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges:true", "-p", f"127.0.0.1:{port}:8099",
+                "--security-opt", "no-new-privileges:true", *caps, "-p", f"127.0.0.1:{port}:8099",
                 "-v", self.tls + ":/tls:ro", "-v", self.volume(name) + ":/workspace",
                 "--memory", "384m", "--cpus", "1", "--pids-limit", "160"]
         if controller:
             admin = self.ports.setdefault("admin", unused_port())
             args += ["-p", f"127.0.0.1:{admin}:8100"]
-            env.update(RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR=":8100", RUNBOX_TOKEN=BUSINESS,
-                       RUNBOX_ADMIN_TOKEN=ADMIN, RUNBOX_DB_DRIVER="postgres", RUNBOX_CACHE_DRIVER="redis",
+            env.update(RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR=":8100", RUNBOX_TOKEN=ADMIN,
+                       RUNBOX_SCHEDULABLE="false", RUNBOX_ADVERTISE_URL=CTRL,
+                       RUNBOX_DB_DRIVER="postgres", RUNBOX_CACHE_DRIVER="redis",
                        RUNBOX_DB_DSN="postgres://postgres:" + PASSWORD + "@db:5432/postgres?sslmode=disable",
                        RUNBOX_REDIS_URL="redis://cache:6379/0")
-            if key is not None:
-                env["RUNBOX_JOIN_KEY"] = key
         else:
-            args += ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
             env.update(RUNBOX_ADVERTISE_URL=self.url(name))
-        role = "controller" if controller else "worker"
+        role = "server" if controller else "worker"
         self.run(name, env, *args, IMAGE, "--role=" + role)
         if not only_start:
             self.wait_health(name)
@@ -179,6 +186,9 @@ class Cluster:
 
     def nodes(self):
         return self.admin("GET", "nodes")["nodes"]
+
+    def workers(self):
+        return [n for n in self.nodes() if not n.get("local")]
 
     def resolve(self, identity="alice", expected=200, token=BUSINESS):
         return self.call("controller", "POST", "/v1/routes/resolve", token, expected,
@@ -285,27 +295,26 @@ def verify_monitor(c, route):
 
 def verify(c):
     c.start("controller")
+    c.admin("PATCH", "cluster/join", body={"approval": "manual"})
     config = c.admin("GET", "cluster/join")
-    assert config["approval"] == "manual" and config["enabled"] and JOIN not in json.dumps(config)
-    assert c.admin("POST", "cluster/join/reveal")["join_token"] == JOIN
-    c.call("controller", "POST", "/v1/exec", BUSINESS, 404, {"command": "false"}, SCOPE)
-    c.call("controller", "GET", "/v1/path?path=x", BUSINESS, 404, headers=SCOPE)
+    initial_join = c.reveal_join_token()
+    assert config["approval"] == "manual" and config["enabled"] and initial_join not in json.dumps(config)
     for name in ("alpha", "beta"):
         c.volume(name)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        list(pool.map(c.start, ("alpha", "beta")))
-    rows = eventually(lambda: c.nodes() if len(c.nodes()) == 2 else None)
+        list(pool.map(lambda n: c.start(n, join=initial_join), ("alpha", "beta")))
+    rows = eventually(lambda: c.workers() if len(c.workers()) == 2 else None)
     assert {row["status"] for row in rows} == {"pending"}
     for key in ("volume_id", "endpoint"):
-        registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.1")
+        registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.6.0")
         registration[key] = rows[0][key]
-        c.call("controller", "POST", "/cluster/v1/nodes/join", JOIN, 409, registration)
+        c.call("controller", "POST", "/cluster/v1/nodes/join", initial_join, 409, registration)
     assert len({row["node_id"] for row in rows}) == len({row["volume_id"] for row in rows}) == 2
     c.resolve(expected=503)
     for row in rows:
         c.admin("POST", "nodes/" + row["node_id"] + "/approve", 204)
-    eventually(lambda: all(row["status"] == "ready" for row in c.nodes()))
-    probe = Path(__file__).resolve().parents[2].joinpath("deploy/healthcheck.sh").read_text(encoding="utf-8")
+    eventually(lambda: all(row["status"] == "ready" for row in c.workers()))
+    probe = Path(__file__).resolve().parents[2].joinpath("deploy/docker/healthcheck.sh").read_text(encoding="utf-8")
     for name in ("controller", "alpha", "beta"):
         eventually(lambda: c.call(name, "GET", "/ready", expected=(200, 503))["status"] == "ready")
         subprocess.run(["docker", "exec", "-i", c.services[name], "sh", "-s"], input=probe.encode(), check=True)
@@ -370,7 +379,7 @@ def verify(c):
 
         def applied():
             c.call(owner, "GET", "/v1/list", token)
-            return all(n["status"] == "ready" and n["applied"]["max_concurrency"] == maximum for n in c.nodes())
+            return all(n["status"] == "ready" and n["applied"]["max_concurrency"] == maximum for n in c.workers())
         eventually(applied)
     extra = c.admin("POST", "tokens", 201, {"purpose": "business", "permissions": ["files.read"],
                                            "namespaces": ["acme"]})
@@ -390,39 +399,35 @@ def verify(c):
     assert c.call(owner, "GET", path, token) == data
     def synchronized():
         state = next(t["revocation"] for t in c.admin("GET", "tokens")["tokens"] if t["id"] == extra["id"])
-        return state["workers"] == 2 and state["confirmed"] == 2
+        return state["workers"] >= 2 and state["confirmed"] >= 2
     eventually(synchronized)
     spec = c.admin("GET", "openapi.json")
-    assert any(p.endswith("/relocate") for p in spec["paths"])
+    assert spec["openapi"] == "3.1.0"
     assert not c.admin("POST", "settings/preview", body={"retention_seconds": 3600}).get("partial")
-    signer = docker("exec", c.services["controller"], "runboxd", "admin", "signing", "rotate")
-    assert len(signer) == 64
     fresh = c.resolve()["access_token"]
     assert c.call(owner, "GET", path, fresh) == c.call(owner, "GET", path, token) == data
-    print("signing key overlap, revocation receipts, administrative OpenAPI and cleanup preview passed", flush=True)
+    print("revocation receipts, administrative OpenAPI and cleanup preview passed", flush=True)
     print("live gateway update, same directory under two tokens, scoped access and revocation passed", flush=True)
-    # Clear only this test's ephemeral Redis database. PostgreSQL must retain the binding.
     assert docker("exec", c.cache, "redis-cli", "FLUSHDB") == "OK"
     assert c.call(owner, "GET", path, token) == data
-    eventually(lambda: all(n["status"] == "ready" for n in c.nodes()))
+    eventually(lambda: all(n["status"] == "ready" for n in c.workers()))
     assert c.resolve()["node_id"] == route["node_id"]
     print("ephemeral Redis loss, continued local access and routing recovery passed", flush=True)
     old_id = config["token_id"]
     rotated = c.admin("POST", "cluster/join/rotate")
     assert rotated["token_id"] != old_id
-    registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.4.1")
-    c.call("controller", "POST", "/cluster/v1/nodes/join", JOIN, 401, registration)
+    registration = dict(volume_id=secrets.token_hex(16), endpoint="https://unused.example", version="0.6.0")
+    c.call("controller", "POST", "/cluster/v1/nodes/join", initial_join, 401, registration)
     c.admin("PATCH", "cluster/join", body={"enabled": False})
     new = c.admin("POST", "cluster/join/reveal")["join_token"]
+    c.redactions.add(new)
     c.call("controller", "POST", "/cluster/v1/nodes/join", new, 403, registration)
     events = json.dumps(c.admin("GET", "audit"))
-    assert JOIN not in events and new not in events and extra["token"] not in events
+    assert initial_join not in events and new not in events and extra["token"] not in events
     assert "join.rotate" in events and "join.reveal" in events and "join.configure" in events
     c.stop("controller")
     assert c.call(owner, "GET", path, token) == data
-    c.start("controller", key=None)
-    c.admin("POST", "cluster/join/reveal", 503)
-    c.admin("POST", "cluster/join/rotate", 503)
+    c.start("controller")
     assert c.admin("GET", "cluster/join")["token_id"] == rotated["token_id"]
     c.stop(owner)
     c.start(owner, join=None)
@@ -430,45 +435,19 @@ def verify(c):
     recovered = c.resolve()
     assert recovered["node_id"] == route["node_id"]
     assert c.call(owner, "GET", path, recovered["access_token"]) == data
-    print("rotation, controller loss, missing key and worker restart with original volume passed", flush=True)
+    print("rotation, controller restart and worker restart with original volume passed", flush=True)
     c.admin("POST", "nodes/" + route["node_id"] + "/drain", 204)
     assert c.resolve()["node_id"] == route["node_id"]
     assert c.resolve("charlie")["endpoint"] == c.url(other)
     c.admin("DELETE", "nodes/" + route["node_id"], 409)
-    admin_path = "nodes/" + route["node_id"]
-    binding = next(n for n in c.nodes() if n["node_id"] == route["node_id"])
-    c.stop(owner)
-    c.ports[owner] = unused_port()
-    move = {"volume_id": binding["volume_id"], "endpoint": c.url(owner), "source_fenced": True}
-    c.admin("POST", admin_path + "/relocate", 409, move)
-    time.sleep(16)
-    c.resolve(expected=503)
-    assert c.query("select count(*) from assignments") == "5"
-    assert c.admin("GET", "tasks")["partial"]
-    assert c.admin("GET", "overview")["partial"]
-    offline = c.admin("GET", "identities")
-    assert offline["partial"] and all(r.get("unavailable", False) == (r["node_id"] == route["node_id"])
-                                      for r in offline["identities"])
-    print("drain, active ownership removal refusal and no silent failover passed", flush=True)
-    c.admin("POST", admin_path + "/relocate", 400, {**move, "source_fenced": False})
-    c.admin("POST", admin_path + "/relocate", 409, {**move, "volume_id": secrets.token_hex(16)})
-
-    def relocate():
-        reply = c.admin("POST", admin_path + "/relocate", (200, 409), move)
-        return reply.get("restore_token")
-    restore = eventually(relocate, seconds=26)
-    c.redactions.add(restore)
-    c.start(owner, join=None, restore=restore)
-    eventually(lambda: c.call(owner, "GET", "/ready", expected=(200, 503))["status"] == "ready")
-    c.call(owner, "GET", path, recovered["access_token"], 401)
-    c.call("controller", "POST", "/cluster/v1/nodes/join", restore, 401,
-           dict(volume_id=move["volume_id"], endpoint=move["endpoint"], restore=True, version="0.4.1"))
-    rebound = c.resolve()
-    assert rebound["endpoint"] == c.url(owner) and rebound["node_id"] == route["node_id"]
-    assert c.call(owner, "GET", path, rebound["access_token"]) == data
-    c.admin("POST", admin_path + "/resume", 204)
-    assert restore not in json.dumps(c.admin("GET", "audit"))
-    print("offline volume relocation, grant consumption, lease fencing and resume passed", flush=True)
+    other_row = next(n for n in c.workers() if n["node_id"] != route["node_id"])
+    migrated = c.admin("POST", "nodes/" + route["node_id"] + "/migrate", 200, {"target_node_id": other_row["node_id"]})
+    assert migrated["moved"] >= 1 and migrated["target_node_id"] == other_row["node_id"]
+    moved = c.resolve()
+    assert moved["node_id"] == other_row["node_id"] and moved["endpoint"] == c.url(other)
+    assert c.call(other, "GET", path, moved["access_token"]) == data
+    c.admin("POST", "nodes/" + route["node_id"] + "/resume", 204)
+    print("drain, active ownership removal refusal, P2P live workspace migration and resume passed", flush=True)
 
 
 if __name__ == "__main__":

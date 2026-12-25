@@ -1,0 +1,365 @@
+---
+icon: KeyRound
+title: Spaces & RUNBOX_TOKENs
+description: One RUNBOX_TOKEN equals one isolated business space. Create spaces, tune CPU/memory limits live, rotate secrets without downtime, and grant fine-grained permission scopes via CLI or SDKs.
+---
+
+Runbox never forces callers to juggle custom group headers or dual auth schemes. Installing a host automatically generates one **Master `RUNBOX_TOKEN`** in `runboxd.env` that authenticates the `:8099/admin/` Web Console, powers local `runbox` CLI commands, and accesses the built-in `default` workspace space.
+
+## Partitioning one server across multiple backend services
+
+Suppose your team has one 16-core, 32 GB server backing three services—**Customer Support Bot**, **BI Reporting**, and **Code Judge**. You can partition that machine cleanly using two patterns:
+
+1. **Share a space across cooperating services**: if your Customer Support Bot and internal Ticket Summarizer trust each other, give both backends the **same** token (for instance `rb_support_...` or the Master `RUNBOX_TOKEN`). Passing distinct user `identity` strings (`ticket_101`, `agent_88`) isolates each workspace under its own Linux UID and `0700` directory inside one warm `minimal` container—saving RAM with zero cold start.
+2. **Isolate distinct or untrusted services with dedicated space tokens**:
+   - **BI Reporting** needs Chinese XeLaTeX and scientific Python with high peak memory: issue `rb_bi_...` pinned to `/data/bi`, `isolated=true`, the `full` image, 4 CPUs, 8 GiB RAM, and a 30-minute idle sleep TTL.
+   - **Code Judge** runs untrusted user submissions: issue `rb_judge_...` pinned to `/data/judge`, `isolated=true`, default `ephemeral` tier, the `toolbox` compiler image, `network_none=true`, and the gVisor `runsc` runtime.
+
+No matter how many container parameters you attach to a space, **application callers still pass only `base_url`, `token`, and `identity`**—zero extra headers:
+
+```python
+from runbox import Client
+
+# Even with identical identity="user_42", files and processes stay
+# physically separated in /data/bi and /data/judge across distinct container pools
+bi_box = Client("http://127.0.0.1:8099", token="rb_bi_...", identity="user_42")
+judge_box = Client("http://127.0.0.1:8099", token="rb_judge_...", identity="user_42")
+```
+
+### Comparing API credential types
+
+| Credential type | Who holds it | Access boundary & storage root |
+| --- | --- | --- |
+| Master `RUNBOX_TOKEN` (in `runboxd.env`) | Operators & default single-service backend | Full `/admin/*` control plane access plus data-plane access to the `default` space (`<RUNBOX_ROOT>/workspaces`) |
+| Business Space `RUNBOX_TOKEN` (`rb_<space>_...`) | Scoped backend `Client` | Restricted to `/v1/*` and `/mcp` inside its bound `workspace_dir` and space container pool; blocked from `/admin/*` |
+| Scoped Automation Token (`purpose="business"` or `"admin"`) | Read-only download gateways, Prometheus/monitoring scrapers, CI pipelines | Granted only explicit permission scopes (e.g. `files.read` only or `monitor.read` only), with optional `namespaces` and `expires_at` |
+
+## Space configuration parameters
+
+Every space quota lives on the token grant itself and applies automatically to every request authenticated with that space token:
+
+| API field (`SpaceSpec`) | CLI flag | Description |
+| --- | --- | --- |
+| `name` | `<space-name>` | Unique space identifier (1–128 letters, digits, `.`, `_`, `-`; cannot be `default` or `admin`) |
+| `workspace_dir` | `--dir` | Dedicated host directory for this space (e.g. `/data/bi`); defaults to `<RUNBOX_ROOT>/spaces/<name>` when isolated |
+| `isolated` | `--isolated` | Launch a dedicated container pool for this space rather than sharing the default host pool |
+| `isolation` | `--isolation` | Default container tier inside this space: `shared`, `dedicated`, or `ephemeral` |
+| `image` | `--image` | Sandbox image tier (`full`, `toolbox`, `minimal`) or any custom OCI image tag |
+| `cpus` | `--cpus` | Container CPU core limit (e.g. `4` or `1.5`) |
+| `memory_mb` | `--memory` | Container memory limit in MiB (e.g. `4096`; minimum `64`) |
+| `pids` | `--pids` | Maximum processes/threads inside the container (e.g. `256`; minimum `16`) |
+| `network_none` | `--network-none` | Disable container networking completely (`--network=none`) |
+| `runtime` | `--runtime` | OCI runtime engine: `runc` (hardened default) or `runsc` (gVisor kernel sandbox) |
+| `idle_ttl_seconds` | `--idle-ttl` | Reap idle isolated/dedicated containers after this duration (CLI accepts `30m`, `1800s`) |
+| `default_timeout_seconds` | `--timeout` | Default per-command execution timeout when not specified by the caller |
+| `max_upload_bytes` | `--max-upload` | Maximum single upload payload size (CLI accepts `100MiB`, `1GiB`) |
+| `retention_seconds` | `--retention` | Automatic retention window for inactive user workspaces (CLI accepts `7d`, `168h`) |
+| `expires_at` | `--ttl` | Optional RFC 3339 token expiration timestamp (CLI accepts `--ttl 720h`) |
+
+## Full space lifecycle: create, list, live-update, rotate, and revoke
+
+You can manage the complete lifecycle—creating spaces, listing active tokens, **resizing CPU/memory live without changing the token string**, **rotating secrets without moving files**, and revoking access immediately—from `/admin/`, the `runbox` CLI, or `AdminClient`:
+
+<Tabs items={["CLI", "Python", "Node.js", "Go"]} groupId="runbox-admin" persist>
+<Tab value="CLI">
+
+```bash
+# View the host Master RUNBOX_TOKEN and Admin Console URL
+sudo runbox token
+
+# 1. Create an isolated 4C4G full-image space for BI Reporting
+sudo runbox token create bi --dir /data/bi --isolated --image full --cpus 4 --memory 4096
+
+# 2. Create a network-disabled ephemeral + gVisor runsc space for Code Judge
+sudo runbox token create judge --dir /data/judge --isolated --isolation ephemeral \
+  --image toolbox --cpus 2 --memory 2048 --pids 128 --network-none --runtime runsc
+
+# 3. List all business spaces and token statuses
+sudo runbox token list
+
+# 4. Live-upgrade BI memory to 8 GiB and set a 30m idle sleep TTL (token secret stays unchanged)
+sudo runbox token update bi --memory 8192 --idle-ttl 30m
+
+# 5. Rotate the secret without downtime (existing files in /data/bi stay intact)
+sudo runbox token rotate bi
+
+# 6. Revoke a space token immediately when decommissioning a service
+sudo runbox token revoke judge
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+admin = AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. Create isolated BI and Code Judge business spaces
+bi = admin.create_space_token(
+    "bi",
+    workspace_dir="/data/bi",
+    isolated=True,
+    image="full",
+    cpus=4,
+    memory_mb=4096,
+)
+judge = admin.create_space_token(
+    "judge",
+    workspace_dir="/data/judge",
+    isolated=True,
+    isolation="ephemeral",
+    image="toolbox",
+    cpus=2,
+    memory_mb=2048,
+    pids=128,
+    network_none=True,
+    runtime="runsc",
+)
+print("BI token:", bi["token"])
+
+# 2. List all spaces and tokens
+for item in admin.list_tokens():
+    print(item["id"], item.get("name"), item.get("workspace_dir"))
+
+# 3. Live-update container quotas in place (bi["token"] string does not change)
+admin.update_space_token("bi", memory_mb=8192, idle_ttl_seconds=1800)
+
+# 4. Rotate the token secret (mints a new token while leaving /data/bi files untouched)
+rotated = admin.rotate_token("bi")
+print("New BI token:", rotated["token"])
+
+# 5. Revoke a space token
+admin.revoke_token("judge")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN!,
+})
+
+// 1. Create isolated BI and Code Judge business spaces
+const bi = await admin.createSpaceToken({
+  name: 'bi',
+  workspace_dir: '/data/bi',
+  isolated: true,
+  image: 'full',
+  cpus: 4,
+  memory_mb: 4096,
+})
+await admin.createSpaceToken({
+  name: 'judge',
+  workspace_dir: '/data/judge',
+  isolated: true,
+  isolation: 'ephemeral',
+  image: 'toolbox',
+  cpus: 2,
+  memory_mb: 2048,
+  pids: 128,
+  network_none: true,
+  runtime: 'runsc',
+})
+console.log('BI token:', bi.token)
+
+// 2. List all spaces and tokens
+const tokens = await admin.listTokens()
+console.log('Active tokens:', tokens.length)
+
+// 3. Live-update quotas without changing the token secret
+await admin.updateSpaceToken('bi', { memory_mb: 8192, idle_ttl_seconds: 1800 })
+
+// 4. Rotate the secret without moving workspace files
+const rotated = await admin.rotateToken('bi')
+console.log('New BI token:', rotated.token)
+
+// 5. Revoke a token immediately
+await admin.revokeToken('judge')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. Create isolated BI and Code Judge spaces
+	bi, err := admin.CreateSpaceToken(ctx, runbox.SpaceSpec{
+		Name:         "bi",
+		WorkspaceDir: "/data/bi",
+		Isolated:     true,
+		Image:        "full",
+		CPUs:         4,
+		MemoryMB:     4096,
+	})
+	if err != nil {
+		panic(err)
+	}
+	_, err = admin.CreateSpaceToken(ctx, runbox.SpaceSpec{
+		Name:         "judge",
+		WorkspaceDir: "/data/judge",
+		Isolated:     true,
+		Isolation:    runbox.IsolationEphemeral,
+		Image:        "toolbox",
+		CPUs:         2,
+		MemoryMB:     2048,
+		PIDs:         128,
+		NetworkNone:  true,
+		Runtime:      runbox.RuntimeRunsc,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("BI token:", bi.Token)
+
+	// 2. List all spaces and tokens
+	list, _ := admin.ListTokens(ctx)
+	fmt.Println("Total tokens:", len(list))
+
+	// 3. Live-update memory and idle sleep TTL without rotating secrets
+	mem := int64(8192)
+	idle := 1800
+	_, err = admin.UpdateSpaceToken(ctx, "bi", runbox.SpacePatch{
+		MemoryMB:       &mem,
+		IdleTTLSeconds: &idle,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 4. Rotate BI token and revoke Judge token
+	rotated, err := admin.RotateToken(ctx, "bi")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("New BI token:", rotated.Token)
+	_ = admin.RevokeToken(ctx, "judge")
+}
+```
+
+</Tab>
+</Tabs>
+
+## Scoped automation tokens and fine-grained permissions
+
+A standard space token minted via `create_space_token` automatically grants all four workspace data-plane permissions (`execute`, `files.read`, `files.write`, `workspace.delete`) for its space. When you need a **least-privilege** credential—such as a download microservice that may only read files (`files.read`) without running commands, or a monitoring agent that may only read cluster health (`monitor.read`, `nodes.read`)—use `create_token`:
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+# 1. Read-only download token scoped strictly to the "bi" namespace
+readonly_tok = admin.create_token(
+    purpose="business",
+    permissions=["files.read"],
+    namespaces=["bi"],
+    expires_at="2027-01-01T00:00:00Z",
+)
+
+# 2. Read-only ops observer token for dashboards and alerting (zero mutation rights)
+ops_observer = admin.create_token(
+    purpose="admin",
+    permissions=["monitor.read", "nodes.read", "settings.read"],
+)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+// 1. Read-only download token scoped strictly to the "bi" namespace
+const readonlyTok = await admin.createToken({
+  purpose: 'business',
+  permissions: ['files.read'],
+  namespaces: ['bi'],
+  expires_at: '2027-01-01T00:00:00Z',
+})
+
+// 2. Read-only ops observer token for dashboards and alerting
+const opsObserver = await admin.createToken({
+  purpose: 'admin',
+  permissions: ['monitor.read', 'nodes.read', 'settings.read'],
+})
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+// 1. Read-only download token scoped strictly to the "bi" namespace
+readonlyTok, err := admin.CreateToken(ctx, runbox.TokenGrant{
+	Purpose:     "business",
+	Permissions: []string{"files.read"},
+	Namespaces:  []string{"bi"},
+})
+
+// 2. Read-only ops observer token for dashboards and alerting
+opsObserver, err := admin.CreateToken(ctx, runbox.TokenGrant{
+	Purpose:     "admin",
+	Permissions: []string{"monitor.read", "nodes.read", "settings.read"},
+})
+_, _, _ = readonlyTok, opsObserver, err
+```
+
+</Tab>
+</Tabs>
+
+### Complete permission scope reference
+
+Runbox enforces 18 fine-grained permission scopes (5 `business` data-plane scopes and 13 `admin` control-plane scopes). Scopes marked **Global** govern host-wide or cluster-wide state and require an unrestricted `namespaces` list:
+
+| Scope (`permissions`) | `purpose` | Supports `namespaces` filter? | Authorized operations |
+| --- | --- | --- | --- |
+| `execute` | `business` | Yes | Run commands (`/v1/exec*`), stateful sessions (`/v1/sessions*`), background jobs (`/v1/jobs*`), PTY terminals (`/v1/terminal`), and `/mcp` tools |
+| `files.read` | `business` | Yes | Download files (`GET /v1/path`), tar archives (`GET /v1/archive`), read text (`GET /v1/text`), list directories (`GET /v1/list`), and presign `GET` transfers |
+| `files.write` | `business` | Yes | Upload files (`PUT /v1/path`, `/v1/files/batch`), write/edit text (`PUT`/`PATCH /v1/text`), apply patches (`POST /v1/patch`), and presign `PUT` transfers |
+| `workspace.delete` | `business` | Yes | Delete and reset an identity's workspace (`DELETE /v1/workspace`) |
+| `metrics.read` | `business` | No (Global) | Scrape Prometheus exposition metrics (`GET /metrics`) |
+| `tokens.read` | `admin` | Yes | List spaces and token metadata within allowed namespaces (`GET /admin/v1/tokens`) |
+| `tokens.write` | `admin` | Yes | Create, update, rotate, and revoke tokens within the caller's own scope (`/admin/v1/tokens*`) |
+| `audit.read` | `admin` | Yes | Read administrative audit trail events (`GET /admin/v1/audit`) |
+| `monitor.read` | `admin` | Yes | Read workload overview, namespace stats, paginated identities, and live tasks (`GET /admin/v1/{overview,namespaces,identities,tasks}`) |
+| `tasks.stop` | `admin` | Yes | Force-stop running sandbox tasks (`POST /admin/v1/tasks/{id}/stop`) |
+| `policies.write` | `admin` | Yes | Inspect and update default, namespace, or per-identity resource policies (`/admin/v1/.../policy`) |
+| `settings.read` | `admin` | No (Global) | Read global admission/retention settings and run cleanup previews (`GET /admin/v1/settings`, `POST .../preview`) |
+| `settings.write` | `admin` | No (Global) | Update global admission and workspace retention overrides (`PATCH /admin/v1/settings`) |
+| `nodes.read` | `admin` | No (Global) | List cluster Worker nodes, health leases, and container pool stats (`GET /admin/v1/nodes`) |
+| `nodes.write` | `admin` | No (Global) | Approve, drain, resume, remove Worker nodes, and trigger live workspace migration (`/admin/v1/nodes/{id}/*`) |
+| `join.configure` | `admin` | No (Global) | View or update cluster join enablement and approval mode (`GET` / `PATCH /admin/v1/cluster/join`) |
+| `join.reveal` | `admin` | No (Global) | Reveal the active `rbj_...` cluster Join Token secret (`POST /admin/v1/cluster/join/reveal`) |
+| `join.rotate` | `admin` | No (Global) | Rotate the cluster Join Token to invalidate previous join commands (`POST /admin/v1/cluster/join/rotate`) |
+
+## Cluster and browser transfer credentials
+
+Alongside operator-managed API tokens, Runbox automatically handles four internal or short-lived credentials for cluster membership and direct browser file transfers:
+
+| Credential | Format | Purpose | Lifecycle |
+| --- | --- | --- | --- |
+| Join Token | `rbj_...` | First-time `worker` registration during `runbox join` | Auto-generated on the Server; inspect or rotate via `runbox join-command` or `/admin/` |
+| Node Token | `rbn_...` | Authenticated `worker` heartbeats and volume lease renewal | Saved automatically in the Worker's local state database upon registration |
+| Worker Access Token | Short-lived JWT | Direct SDK-to-Worker data-plane routing in cluster mode | Minted, cached, and refreshed transparently by SDKs (up to 15 minutes) |
+| Presigned URL / Transfer Token | HMAC URL / one-use token | Direct browser-to-host single-file upload or download | Minted via `Client.presign`, locked to one HTTP method, relative path, max byte size, and TTL |

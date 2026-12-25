@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/xy200303/runbox/sdk/go"
+	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 func TestClusterSDK(t *testing.T) {
@@ -35,7 +35,7 @@ func TestClusterSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if nodes, err := admin.ListNodes(ctx); err != nil || len(nodes) != 2 {
+	if nodes, err := admin.ListNodes(ctx); err != nil || len(nodes) < 2 {
 		t.Fatal("node listing", err)
 	}
 	if cfg, err := admin.GetJoin(ctx); err != nil || !cfg.Enabled {

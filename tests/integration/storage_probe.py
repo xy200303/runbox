@@ -18,7 +18,7 @@ DB_PASSWORD = os.environ.pop("POSTGRES_PASSWORD", secrets.token_hex(24))
 
 def call(method, path, expected, token=None, headers=None, data=None, identity="same-user"):
     admin = path.startswith("/admin")
-    c = http.client.HTTPConnection("127.0.0.1", 8100 if admin else 8099, timeout=8)
+    c = http.client.HTTPConnection("127.0.0.1", 8099, timeout=8)
     try:
         h = dict(headers or {})
         if token:
@@ -127,7 +127,9 @@ def check_transfers():
     issue("DELETE", expected=400)
     issue("GET", ttl_seconds=301, expected=400)
     issue("PUT", limit=-1, expected=400)
-    issue("PUT", token=ADMIN, expected=403)
+    admin_only, _ = call("POST", "/admin/v1/tokens", 201, ADMIN,
+                         data={"purpose": "admin", "permissions": ["settings.read"]})
+    issue("PUT", token=admin_only["token"], expected=403)
     with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 8099, timeout=8)) as c:
         c.request("OPTIONS", "/v1/path?path=incoming/data",
                   headers={"Origin": BROWSER, "Access-Control-Request-Method": "PUT"})
@@ -190,7 +192,7 @@ def check_monitor():
     assert other["running"] == other["running_jobs"] == 0 and "node" not in other
     full, _ = call("GET", "/admin/v1/overview", 200, ADMIN)
     assert full["node"]["volume"]["available"]
-    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 8100, timeout=8)) as c:
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", 8099, timeout=8)) as c:
         c.request("GET", "/admin/v1/events", headers={"Authorization": "Bearer " + readonly})
         resp = c.getresponse()
         assert resp.status == 200 and resp.readline().strip() == b"event: overview"
@@ -204,19 +206,23 @@ def check_monitor():
 
 
 def check(db, cache, root):
-    opts = dict(RUNBOX_ADMIN_ENABLED="true", RUNBOX_TOKEN=BUSINESS, RUNBOX_ADMIN_TOKEN=ADMIN,
+    global BUSINESS
+    opts = dict(RUNBOX_ADMIN_ENABLED="true", RUNBOX_TOKEN=ADMIN, RUNBOX_POOL_ENABLED="false",
                 RUNBOX_ADDR="127.0.0.1:8099", RUNBOX_ROOT=root, RUNBOX_DB_DRIVER=db, RUNBOX_CACHE_DRIVER=cache)
     if db == "postgres":
         opts["RUNBOX_DB_DSN"] = "postgres://postgres:" + DB_PASSWORD + "@db:5432/runbox_" + cache + "?sslmode=disable"
     if cache == "redis":
         opts["RUNBOX_REDIS_URL"] = "redis://cache:6379/1"
-    origin = {"Origin": "https://127.0.0.1:8100"}
+    origin = {"Origin": "http://127.0.0.1:8099"}
     settings, session = "/admin/v1/settings", "/admin/v1/session"
     with server(opts):
+        biz_cred, _ = call("POST", "/admin/v1/tokens", 201, ADMIN,
+                           data={"purpose": "business", "permissions": ["execute", "files.read", "files.write", "workspace.delete"], "namespaces": ["acme"]})
+        BUSINESS = biz_cred["token"]
         call("POST", session, 403, ADMIN, {"Origin": "https://unrelated.example"})
         call("POST", session, 403, BUSINESS, origin)
         result, cookie = call("POST", session, 200, ADMIN, origin)
-        assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=Strict" in cookie
+        assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
         assert ADMIN not in cookie and ADMIN not in json.dumps(result)
         headers = dict(origin, Cookie=cookie.split(";")[0])
         call("GET", settings, 200, headers=headers)
@@ -261,11 +267,13 @@ def check(db, cache, root):
         h["X-CSRF-Token"] = login["csrf_token"]
         call("DELETE", session, 204, headers=h)
         call("GET", session, 401, headers=h)
-        login, cookie = call("POST", session, 200, ADMIN, origin)
+        admin_session_tok, _ = call("POST", "/admin/v1/tokens", 201, ADMIN,
+                                    data={"purpose": "admin", "permissions": ["settings.read", "tokens.read"]})
+        login, cookie = call("POST", session, 200, admin_session_tok["token"], origin)
         call("POST", "/admin/v1/tokens/" + login["token_id"] + "/rotate", 200, ADMIN)
         call("GET", settings, 401, headers=dict(origin, Cookie=cookie.split(";")[0]))
         if cache == "redis":
-            call("GET", session, 401, headers=headers)
+            call("GET", session, 200, headers=headers)
     if db == "postgres":
         with tempfile.TemporaryDirectory() as wrong:
             rejected(dict(opts, RUNBOX_ROOT=wrong))
@@ -279,8 +287,9 @@ def check(db, cache, root):
 
 if sys.argv[1:] == ["--stress"]:
     with tempfile.TemporaryDirectory() as root:
-        options = dict(RUNBOX_ADMIN_ENABLED="true", RUNBOX_TOKEN=BUSINESS, RUNBOX_ADMIN_TOKEN=ADMIN,
+        options = dict(RUNBOX_ADMIN_ENABLED="true", RUNBOX_TOKEN=ADMIN, RUNBOX_POOL_ENABLED="false",
                        RUNBOX_ADDR="127.0.0.1:8099", RUNBOX_ROOT=root)
+        BUSINESS = ADMIN
         with server(options):
             for _ in range(100):
                 check_transfer_race()

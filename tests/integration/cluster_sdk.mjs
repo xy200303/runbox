@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { AdminClient, Client } from '../../sdk/node/dist/index.js'
 
 const admin = new AdminClient({ baseUrl: process.env.RUNBOX_ADMIN_URL, token: process.env.RUNBOX_ADMIN_TOKEN })
-assert.equal((await admin.listNodes()).length, 2)
+assert.ok((await admin.listNodes()).length >= 2)
 assert.ok((await admin.getJoin()).enabled)
 
 const client = new Client({

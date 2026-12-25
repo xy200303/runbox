@@ -9,7 +9,7 @@ from test_sdks import verify_mcp
 
 
 with AdminClient(os.environ["RUNBOX_ADMIN_URL"], os.environ["RUNBOX_ADMIN_TOKEN"]) as admin:
-    assert len(admin.list_nodes()) == 2 and admin.get_join()["enabled"]
+    assert len(admin.list_nodes()) >= 2 and admin.get_join()["enabled"]
 
 with Client(os.environ["RUNBOX_URL"], os.environ["RUNBOX_TOKEN"], "alice",
             namespace="acme", timeout=15, cluster=True) as client:

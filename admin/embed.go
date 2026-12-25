@@ -1,4 +1,5 @@
-// Package admin exposes the Vite build to the management listener only.
+// Package admin embeds the built Web Console and serves it at /admin/ (single-port :8099)
+// or / (optional dedicated RUNBOX_ADMIN_ADDR listener).
 package admin
 
 import (
@@ -12,10 +13,17 @@ import (
 //go:embed assets
 var bundle embed.FS
 
-// Serve exposes only the entry point and the build's single-level asset directory.
-// A source-only Go checkout can still build the API without the JavaScript toolchain.
+// Serve exposes the SPA entry point and its single-level asset directory.
 func Serve(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(r.URL.Path, "/")
+	rawPath := r.URL.Path
+	if rawPath == "/admin" {
+		http.Redirect(w, r, "/admin/", http.StatusFound)
+		return
+	}
+	if strings.HasPrefix(rawPath, "/admin/") {
+		rawPath = strings.TrimPrefix(rawPath, "/admin")
+	}
+	name := strings.TrimPrefix(rawPath, "/")
 	switch {
 	case name == "":
 		name = "index.html"
@@ -28,7 +36,7 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 	data, err := bundle.ReadFile("assets/dist/" + name)
 	if err != nil {
 		if name == "index.html" {
-			http.Error(w, "Runbox Admin was not built. Run make build to include the Admin UI.", http.StatusServiceUnavailable)
+			http.Error(w, "Runbox Admin was not built. Run npm --prefix admin run build to include the Admin UI.", http.StatusServiceUnavailable)
 		} else {
 			http.NotFound(w, r)
 		}

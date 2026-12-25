@@ -1,86 +1,96 @@
 ---
 icon: Workflow
 title: How Runbox works
-description: Follow a LaTeX file from upload to PDF. Learn how Runbox routes requests, locates files, runs Linux processes, enforces limits and recovers after an outage.
+description: Grasp spaces, identities, and the unified port 8099 dual-channel design in 2 minutes, then trace a LaTeX report through 3-tier container pools, cluster routing, quotas, and live migration.
 ---
 
-Alice asks your AI assistant to turn a report into a PDF. The model can write LaTeX. It still needs a Linux environment with a compiler, a place to save the source and a way to retrieve the finished document. **Runbox provides that environment.**
+Imagine Alice asks your AI assistant to compile a financial report into a PDF. The LLM can write the LaTeX or Python code, but your backend still needs a real Linux environment with compilers installed to save source files, run commands, and fetch the finished PDF. **Runbox provides and manages that execution environment.**
 
-Your application authenticates Alice and checks what she can do. The agent chooses the steps. Runbox executes those steps in her workspace and returns exit codes, logs and files. All of this can run on one host or across several machines.
+Your application backend handles user sign-in and calls the model. Your agent decides which commands to run. Runbox executes those steps inside Alice's isolated workspace and returns exit codes, logs, and generated files—using the exact same API whether you run on a single host or a multi-machine cluster.
 
-## Start with one machine
+## Three core concepts (Runbox in 2 minutes)
 
-In standalone mode, host `runboxd` listens on a single `:8099` port. The SDK connects directly without a route lookup. Inside `runboxd`, `/v1/path`, `/v1/archive` and `/v1/transfers` (`Presign`) read and write directly on host disk, while commands, sessions, terminals and `/mcp` stream with zero buffering over a bind-mounted Unix Domain Socket (`exec.sock`) into the stateless `runbox-exec` container executor. You can [start locally](/en/guide/quickstart) and use the exact same API in a cluster.
+Everything in Runbox revolves around three simple ideas:
+
+1. **`RUNBOX_TOKEN` (Business Space)**: One token represents one business space. Multiple cooperating services can share one token to use a shared sandbox pool; issuing a dedicated `rb_<space>_...` token binds its own host `workspace_dir`, sandbox image, and CPU/memory quotas—with zero extra grouping headers required from callers.
+2. **`Identity` (Workspace Identity)**: Inside a space, every end user or project gets a persistent Linux workspace selected by `identity` (plus an optional `namespace`). Runbox assigns each identity a dedicated Linux UID (`20000–62000`) and a `0700` directory, so Alice's files are still waiting for her when she returns tomorrow.
+3. **Unified port `:8099` dual-channel**: Host `runboxd` listens on a single `:8099` port serving `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console. Internally it splits traffic into two fast lanes: file uploads, downloads, archives, and presigned URLs read and write directly on host disk without waking sleeping containers; commands, interpreter sessions, PTY terminals, and `/mcp` stream with zero published container ports into `runbox-exec` over a bind-mounted `0700` `exec.sock` on Linux or a multiplexed Docker Engine `vsock` stream on Windows and macOS.
+
+## Single-host dual channel and 3-tier container pool
+
+On a single machine, the SDK talks straight to `:8099` with no route resolution step. You can [start locally in minutes](/en/guide/quickstart) and scale out to multiple hosts later without changing application code.
 
 <Standalone lang="en" />
 
-The host container pool offers three tiers: `shared` (default warm multi-tenant container with per-identity UIDs and `0700` directories), `dedicated` (per-identity container reaped when idle and transparently restarted via Wake-on-Traffic), and `ephemeral` (one-shot `--network=none` container with optional gVisor `runsc` and a pre-warmed standby pool).
+Every host `runboxd` manages a 3-tier container pool. You can set a default tier per business space or override it per SDK call:
 
-## Scale to multiple machines
+| Isolation tier | How it runs | Sleep & file persistence | Best for |
+| --- | --- | --- | --- |
+| `shared` (default) | Warm multi-tenant container; identities isolated via separate Linux UIDs and `0700` folders | Always warm (zero cold start); files persist on host disk | Trusted/internal AI agents, document builds, high-frequency short commands |
+| `dedicated` | Private container launched on demand for a single `identity` | Reaped after `idle_ttl_seconds` of inactivity and woken automatically on the next command (Wake-on-Traffic); bare-disk file reads/writes work while the container sleeps | Interactive coding environments needing per-user process trees and private memory caps |
+| `ephemeral` | One-shot `--network=none` container with optional gVisor `runsc` and a pre-warmed standby pool | Destroyed immediately when the call finishes; mounts the identity's workspace by default, or an empty scratch root when `stateless` is set | Online code judges and untrusted user-submitted scripts |
 
-In the cluster diagram, the left side manages access and placement. The right side runs code and stores files. Ports shown are service defaults. An HTTPS proxy may expose different public ports.
+## Scale to a multi-host cluster
+
+When workspaces or concurrent containers outgrow a single machine, join additional `runboxd` hosts into a cluster. That introduces one key question: if Alice saved her files on host B yesterday, how does today's request reach host B? In the diagram below, the left side handles placement and administration while the right side runs code and stores files locally.
 
 <Architecture lang="en" />
 
-- **Application backend** uses `Client`. It knows the signed-in user and maps each user or project to a Runbox identity.
-- **Primary / Controller** records which host owns each identity. A single `primary` uses built-in SQLite and in-memory state while also running local workloads by default; multi-primary HA switches to PostgreSQL and Redis. It returns the assigned host address and a short-lived JWT to the SDK.
-- **Worker** runs the host `runboxd` daemon on `:8099`, streaming files directly to host disk and driving the local 3-tier `runbox-exec` container pool over `exec.sock`. Files, command output and terminal streams travel directly between the client and the assigned host.
-- **Admin** lets operators configure 3-tier container isolation policies, inspect pool status, manage tokens, approve nodes and trigger live workspace migration. Platforms use `AdminClient` to access the same Admin API. Compiling a report requires only business permissions.
+- **Application backend** uses `Client`, passing only the cluster Server URL, `RUNBOX_TOKEN`, and user `identity`.
+- **Server (Primary)** tracks which host owns each identity. A single-server cluster uses built-in SQLite and in-process memory out of the box (zero external database dependencies) while also running local container workloads by default; multi-server HA switches to PostgreSQL and Redis. On first access it assigns a healthy host; on later calls it returns that host's endpoint and a short-lived Worker JWT.
+- **Worker** runs `runboxd` on `:8099`, streaming files straight to its local disk volume and driving its local 3-tier `runbox-exec` container pool over `exec.sock` (or `vsock`). File bytes, streaming command output, and WebSocket terminal frames flow directly between the client and the assigned Worker without proxying through the Server.
+- **Admin** is served at `:8099/admin/` on the Server. Operators sign in with the Master `RUNBOX_TOKEN` (or call `/admin/v1/*` via `AdminClient`) to mint space tokens, tune quotas, approve Worker nodes, and trigger live P2P workspace migration.
 
-### Compare deployments
+### Single host vs. multi-host cluster
 
-| Question | Standalone | Cluster |
+| Question | Single Host (`server`) | Multi-Host Cluster (`server` + `worker`) |
 | --- | --- | --- |
-| Where does the SDK connect? | One host `:8099` service | Primary or Controller for placement, then directly to the assigned host `:8099` |
-| Where do files live? | Local host volume | Local volume on the assigned host |
-| Where is state stored? | SQLite by default, PostgreSQL optional | Built-in SQLite on a single `primary` (zero external DBs, schedulable by default), or PostgreSQL for multi-primary HA |
-| What is cached? | In-process by default, Redis optional | In-process on a single `primary`, or Redis for multi-primary HA |
-| When should I choose it? | Work fits on one host | Workspaces or container pools span multiple hosts with live migration |
+| Where does the SDK connect? | Directly to `:8099` on that host | Resolves placement at Server `:8099`, caches the JWT, and connects directly to the assigned Worker `:8099` |
+| Where do files live? | Local host volume or per-space `workspace_dir` | Local persistent volume on the assigned host |
+| Where is metadata stored? | Built-in SQLite (PostgreSQL optional) | Built-in SQLite on a single `server`; PostgreSQL for multi-server HA |
+| How are routes & limits cached? | In-process memory (Redis optional) | In-process memory on a single `server`; Redis for multi-server HA |
+| When should I choose it? | Workspaces and containers fit on one machine | Storage or CPU/memory spans multiple machines with online live migration |
 
-The `minimal`, `toolbox` and `full` images select installed tools. The `standalone`, `primary`, `controller` and `worker` roles select host responsibilities. Choose `full` for the node that compiles this document.
+The `minimal`, `toolbox`, and `full` tags select which tools are installed inside the sandbox image. The `server` and `worker` roles select what a host daemon does in a deployment. Compiling Alice's Chinese XeLaTeX report below uses the `full` image.
 
-## Follow Alice's report
+## Follow Alice's report from upload to PDF
 
 <ExecutionFlow lang="en" />
 
-Upload, execute and download are separate requests. Each has its own permission and resource checks.
+Uploading source files, running the compiler, and downloading the PDF are three independent requests, each subject to its own permission and admission checks.
 
-### 1. Identify the workspace
+### 1. Select the workspace
 
-After verifying Alice's session, the backend selects the namespace `acme` and identity `alice`. A single-tenant application can omit the namespace.
+After verifying Alice's login session, your backend sets `namespace="acme"` and `identity="alice"`. Single-tenant apps can omit `namespace`.
 
-| Caller | Namespace | Identity | Result |
+| Calling service | `namespace` | `identity` | Workspace reached |
 | --- | --- | --- | --- |
-| Report service with business token A | acme | alice | Writes `report.tex` |
-| Download service with business token B | acme | alice | Reads the same file if authorized |
-| A different company | beta | alice | Separate directory |
-| Single-identity application | Omitted | alice | Another separate directory |
+| Report service (Token A, authorized for `acme`) | `acme` | `alice` | Writes `report.tex` inside `acme/alice` |
+| Download service (Token B, read-only for `acme`) | `acme` | `alice` | Reads `out/report.pdf` from that exact same folder |
+| Another tenant's service | `beta` | `alice` | Separate directory |
+| Unscoped single-tenant app | Omitted | `alice` | Another separate directory |
 
-**The token determines permissions. The identity determines the workspace.** Derive the identity from the authenticated application session. Accepting an arbitrary identity from a browser could let it select another user's workspace through a privileged backend. Include a project ID in the identity if projects need separate directories.
+**The token controls permissions and space boundaries; the identity selects which workspace inside that space to open.** Always derive `identity` from your backend's authenticated user session rather than trusting raw browser input. Because Runbox computes the directory name via a deterministic SHA-256 digest of `(namespace, identity)`, rotating tokens never moves or orphans files. See [Workspace identity](/en/guide/identity).
 
-Runbox computes a stable directory name from the identity and optional namespace. Rotating credentials leaves it unchanged. Persistent records track assignments and Linux user mappings. See [identity and workspaces](/en/guide/identity).
+### 2. Resolve and connect to the assigned Worker
 
-### 2. Find the right machine
+Suppose your cluster has two execution hosts. On Alice's first call, the Server picks a healthy, approved host matching the required capabilities—say host B—records the assignment, and returns B's URL plus a short-lived JWT (up to 15 minutes) to the backend SDK.
 
-Suppose there are two execution hosts. On Alice's first request, the Primary (or Controller) picks a healthy, approved host with the required capabilities, say host B. It records the assignment and returns B's address and a short-lived JWT to the backend SDK.
-
-The SDK caches the route. Upload, compilation and download go directly to B on `:8099`. When the route needs refreshing, the SDK renews it; for one-shot `ephemeral` execution (`one_shot` route), the SDK invalidates the single-use route automatically after the call. Adding host C lets the cluster place new identities there while Alice's files remain on B.
+The SDK caches this route in memory so uploads, compilation, and downloads travel directly to host B on `:8099`. Before expiry, the SDK refreshes the token transparently; for stateless `ephemeral` calls (`one_shot` routes), the SDK discards the single-use route right after the call. Adding host C later lets new identities land on C while Alice's existing files stay on B.
 
 <CallFlow kind="cluster" lang="en" />
 
-Steps 1 and 2 only happen when the client needs a route. Step 8 runs periodically, independently of downloads. In each heartbeat the Worker reports its status, receives policy updates and renews the lease that allows it to continue serving the volume.
+Steps 1 and 2 happen only on initial lookup or token renewal. Step 8 is the Worker's independent periodic heartbeat reporting container pool load, pulling policy updates, and renewing its volume lease.
 
-### 3. Send the source to the Worker
+### 3. Stream source files to the Worker
 
-Your application can stream an incoming file through the SDK. If a browser can reach B over HTTPS, a large attachment can also use a [presigned URL](/en/guide/transfers).
+Small files and source code can stream straight through the SDK. When a browser uploads a large dataset or media asset and can reach host B over HTTPS, use a [presigned URL](/en/guide/transfers) instead.
 
-For example, the backend checks Alice's permission and asks B for a one-use upload URL for one specific file. The browser sends the 500 MiB attachment directly to B. The backend and Controller handle none of those bytes. The Worker JWT stays on the backend.
+For a 500 MiB upload, your backend authorizes Alice and asks host B for a single-use `PUT` URL locked to that exact relative path and byte limit. The browser uploads all 500 MiB directly to host B's bare-disk channel—keeping large payloads off your backend servers while keeping both `RUNBOX_TOKEN` and the Worker JWT strictly private on the backend.
 
-The Worker checks the relative path and performs file operations under the workspace's Linux user. The application needs only `report.tex`. The host directory, hash and UID are internal details.
+### 4. Execute the compiler and inspect `exit_code`
 
-### 4. Run the compiler and check the result
-
-The Worker checks execution permissions and resource settings. If admitted, the process runs as Alice's Linux user with access to the uploaded source. Here `sandbox` is the [initialized Client](/en/guide/clients).
+Host B verifies execution scope and concurrency budgets, then spawns the compiler inside the container under Alice's Linux UID and workspace root. Using an [initialized `Client`](/en/guide/clients):
 
 ```python
 result = sandbox.exec(
@@ -92,61 +102,63 @@ result = sandbox.exec(
 if result["exit_code"] == 0:
     sandbox.download_path("out/report.pdf", "report.pdf")
 else:
-    print(result.get("stderr", ""), result.get("stdout", ""))
+    print(result["stdout"])
 ```
 
-A successful HTTP response means Runbox returned a result. Check `exit_code` to determine whether compilation succeeded. A missing brace can cause the compiler to exit with an error. The agent can read `out/report.log`, fix the source and try again. For cross-references or multiple passes use the [latexmk example](/en/guide/latex).
+An HTTP `200` response means Runbox executed the command and returned its result; check `result["exit_code"] == 0` to see whether the compiler itself succeeded. If a missing brace causes XeLaTeX to exit non-zero, your agent can inspect `stdout` or `out/report.log`, patch `report.tex`, and re-run. For multi-pass tables of contents and bibliographies, see the [LaTeX build guide](/en/guide/latex).
 
-### 5. Retrieve the PDF
+### 5. Download the PDF and optimize artifact discovery
 
-The first argument of `download_path` is the sandbox path. The second is a local destination. Your backend can also stream the response to the browser. Alice can fetch the PDF again until it is overwritten, deleted or removed by a retention policy.
+`download_path("out/report.pdf", "report.pdf")` streams the finished PDF straight from host disk, or you can pipe `open_path` / `iter_path` directly into an outgoing HTTP response. The PDF remains in Alice's workspace until overwritten, deleted, or reaped by retention settings.
 
-Runbox lists artifacts in `out/` after a command. Other directories can also be downloaded by path. If you only need the exit code, `skip_outputs=True` skips discovery. With 10,000 files in `out/`, the median time of a short command fell from 104.61 ms to 2.79 ms. [Test conditions and data](/en/validation)
+By default, Runbox scans `out/` after each command to populate `result["files"]`. When you only care about `exit_code` and `stdout`, pass `skip_outputs=True` to skip `out/` scanning. On a warm single-host container with 10,000 files in `out/` (uncontended sequential runs), enabling `skip_outputs=True` cut median short-command latency from `104.61 ms` down to `2.79 ms`. See [Validation & benchmarks](/en/validation) for test methodology and charts.
 
-## Long-running work and interaction
+## Long-running work and interactive protocols
 
-| Goal | Method | Behavior |
+Alongside synchronous commands, Runbox exposes streaming execution, detached jobs, stateful interpreter sessions, PTY terminals, and MCP over the exact same workspace and quota model:
+
+| Goal | Recommended method | Behavior & lifecycle notes |
 | --- | --- | --- |
-| Wait for a result | Regular command | Returns exit code and output. A disconnect may cancel execution |
-| Show progress | Streaming command | Returns incremental output while connected |
-| Continue after the page closes | Background job | Save the job ID and read logs by offset. A service restart loses the process and job state |
-| Run related Python snippets | Interpreter session | Preserves variables and executes calls in order. Close when finished |
-| Interact with a shell | WebSocket terminal | Bidirectional input and output. Closing the connection closes the terminal |
+| Wait for a command that finishes in seconds | Regular command (`exec` / `Run`) | Returns exit code, output, and `out/` file list in one response; client disconnect cancels the process |
+| Stream live build or training progress | Streaming command (`exec_stream` / `Stream`) | Streams incremental NDJSON output chunks until the final `exit` event |
+| Keep running after the user closes their browser | Background job (`start_job` + `job_output`) | Persist `job_id` in your DB and poll logs incrementally by byte `offset`; daemon restart clears in-memory job state |
+| Run multi-step code sharing in-memory variables | Stateful session (`create_session`) | Supports `python`, `node`, and `shell`; preserves variables across sequential `exec_session` calls until closed |
+| Embed a live interactive shell in a web UI | WebSocket terminal (`terminal` / `OpenTerminal`) | Allocates a PTY for bidirectional keystrokes, resize events, and terminal output |
+| Let an MCP-capable LLM discover & call sandbox tools | Official MCP (`/mcp`) | Built-in Streamable HTTP MCP endpoint exposing exec, file, and patch tools—see [Agent integration](/en/guide/agent) |
 
-MCP lets agents discover and invoke tools. WebSocket is used for terminals. HTTP supports ordinary requests and file streams. All share the same workspace, identity and resource rules. [Agent examples](/en/guide/agent)
+## Concurrency admission vs. container resource limits
 
-## What happens when many users work at once?
+Different `identity` values run under separate Linux UIDs and `0700` directories. A single `identity` can also upload, download, and run multiple commands in parallel (coordinate concurrent writes to the same filename in your caller, or isolate parallel builds into `build/101/` and `build/102/`).
 
-Different identities have separate Linux UIDs and directories. One identity can upload, download and execute commands concurrently. Coordinate edits to the same file in the caller. Use separate paths such as `build/101/` and `build/102/` for parallel builds.
+In production, **gateway admission** and **container kernel limits** solve two distinct problems:
 
-**Request counts and resource usage measure different things.** Even one compiler process can use substantial memory. [Admin](/en/guide/operations) lets you set global, namespace and identity policies. A concurrency setting of zero means unlimited parallelism. A queue of zero means no waiting. With a positive concurrency limit and no available slot or queue space, admission returns `409 busy`.
+- **Concurrency admission**: bounds how many requests enter simultaneously. Defaults (`max_concurrency=0`, `max_queue=0`) allow unrestricted parallelism without queuing. Once you set a host or per-identity concurrency cap in [Admin](/en/guide/operations), excess traffic that cannot fit in the queue immediately receives HTTP `409` (`code: "busy"`) instead of overloading the host.
+- **Container cgroup & runtime limits**: bounds how much hardware an admitted process can consume. A single compiler or data script can allocate gigabytes of RAM or fork hundreds of processes. Per-space limits and hierarchical policies (default / `namespace` / `identity`) cap CPU cores, memory, PIDs, and network egress/ingress; pair `ephemeral` `--network=none` containers with gVisor (`runsc`) when executing untrusted code. See [Deployment & hardening](/en/guide/deploy).
 
-Container limits bound aggregate memory, CPU and process count. Use `shared` warm containers or `dedicated` per-identity containers for semi-trusted workloads; switch per policy or SDK call to `ephemeral` one-shot `--network=none` containers with gVisor (`runsc`) for untrusted code. Per-identity kernel controls inside a shared container additionally require cgroup v2 delegation and eBPF. [Deployment guide](/en/guide/deploy)
+## Disconnects, restarts, live migration, and host outages
 
-## Disconnects, restarts, live migration and outages
-
-| Event | What survives? | What should the application do? |
+| Event | What happens to files & running work? | Recommended application / operator action |
 | --- | --- | --- |
-| Browser closes | Files remain and accepted background jobs may continue | Query the job ID. Check results before retrying a lost command |
-| Service restarts with the same volume | Files and UID mappings remain. Live sessions, terminals and jobs end | Reconnect, check files and recreate sessions |
-| Planned host maintenance | Active containers drain and workspace archives stream directly to the target host with atomic route cutover | Click **Migrate** in Admin or run `sudo runbox relocate` |
-| Worker B loses power unexpectedly | Data stays on B's volume. Alice is never silently assigned an empty directory | Recover B or fence the old writer before relocating the volume offline |
-| Volume is lost | The Primary's assignment record cannot recreate the PDF | Restore a backup, including the volume marker, UID mapping and files |
+| Browser closes or HTTP client disconnects | Files remain intact; synchronous `exec` cancels while accepted background jobs keep running | Poll by `job_id`, or inspect workspace files before retrying an interrupted mutation |
+| `runboxd` restarts on the same volume | All workspace files and Linux UID mappings survive; live sessions, PTY terminals, and in-memory jobs end | Reconnect normally and recreate interpreter sessions as needed |
+| Planned host maintenance or rebalancing | Source host drains active calls, streams compressed workspaces P2P to the target host, and atomically flips routing | Click **Migrate** in `/admin/` or run `sudo runbox relocate --from <source-node>` |
+| Worker B loses power unexpectedly | Files stay safe on B's disk; the Server never silently routes existing users to an empty folder on another node | Bring B back online, or fence B's writer lease before restoring its volume onto a replacement host |
+| Underlying disk volume is lost | The Server's placement DB cannot reconstruct lost user files | Restore workspace directories, the volume marker, and UID mappings together from backup |
 
-Back up each host's workspace data volume as well as the Primary's SQLite (`state/runbox.db`) or PostgreSQL database. See [cluster routing, live migration and recovery](/en/guide/cluster) and [troubleshooting](/en/guide/troubleshooting).
+Always back up each host's workspace volume (`<RUNBOX_ROOT>/workspaces` plus custom space directories) alongside the Server's SQLite (`<RUNBOX_ROOT>/state/runbox.db`) or PostgreSQL database. See [Cluster routing & live migration](/en/guide/cluster) and [Troubleshooting](/en/guide/troubleshooting).
 
-## Read the source
+## Repository architecture map
 
-The Go service embeds the React Admin UI. The Fumapress documentation site builds independently.
+Follow a request through the codebase using this layout guide. `runboxd` is written in Go with the React Admin Console embedded into the binary.
 
 | Responsibility | Repository path |
 | --- | --- |
-| Host daemon, operations CLI and stateless executor | `cmd/runboxd`, `cmd/runbox`, `cmd/runbox-exec`, `internal/config` |
-| 3-tier container pool, auto image pull and UDS proxy | `internal/pool`, `internal/execauth` |
-| HTTP, dual-channel gateway, WebSocket and MCP | `internal/server` |
-| Grants, identities, embedded Primary and live migration | `internal/auth`, `internal/identity`, `internal/node`, `internal/scheduler` |
-| Settings, resource limits, gVisor adaptation and execution | `internal/settings`, `internal/resource`, `internal/runner`, `internal/executor`, `internal/session` |
-| Files, GORM persistence and cache | `internal/workspace`, `internal/fileops`, `internal/store`, `internal/infrastructure` |
-| UI, clients, images and `.deb`/`.rpm` packaging | `admin`, `sdk`, `deploy` |
+| Three thin binary entrypoints (host daemon, operations CLI, in-container executor) | `cmd/runboxd`, `cmd/runbox`, `cmd/runbox-exec` |
+| Host daemon bootstrap and unified `:8099` HTTP / MCP / Admin router | `internal/daemon/bootstrap`, `internal/daemon/router`, `internal/daemon/middleware` |
+| Domain modules (spaces & auth, resource policies, 3-tier pool, bare-disk transfers, cluster) | `internal/daemon/module/{auth,policy,pool,transfer,cluster}` |
+| Stateless in-container executor (zero DB/Admin dependencies, `exec.sock` / `vsock`) | `internal/executor/{bootstrap,router,controller,service,proc}` |
+| Charm TUI setup wizard and 3-OS host service managers | `internal/cli`, `internal/cli/platform/{linux,darwin,windows}` |
+| Shared config, Docker Engine client, admission budgets, and `0700` workspace file pool | `internal/shared/{config,protocol,caller,admission,docker,workspace,httpx}` |
+| Embedded React Admin UI, official SDKs, Dockerfiles, and cross-OS package builders | `admin`, `sdk/{python,node,go}`, `deploy/{docker,linux,darwin,windows}`, `scripts/pkgbuild` |
 
-[Source code](https://github.com/xy200303/runbox) · [Architecture notes](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)
+[Browse GitHub repository](https://github.com/xy200303/runbox) · [Read repository architecture notes](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)

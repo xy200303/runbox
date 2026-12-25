@@ -70,7 +70,7 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: deploy/Dockerfile.${{ matrix.target }}
+          file: deploy/docker/Dockerfile.${{ matrix.target }}
           build-args: VERSION=${{ steps.tags.outputs.version }}
           platforms: linux/amd64,linux/arm64
           push: true

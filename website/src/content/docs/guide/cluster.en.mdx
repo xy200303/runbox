@@ -1,38 +1,337 @@
 ---
 icon: Network
-title: Direct Worker routing
-description: Run a built-in SQLite Primary or HA Controllers across multiple hosts with one-command cluster init, direct SDK routing, bare-disk transfers and live migration.
+title: Multi-Host Cluster & Live Migration
+description: Scale from one machine to N hosts without losing local-disk speed using SQLite or HA PostgreSQL + Redis control planes, direct SDK routing, and online P2P workspace migration.
 ---
 
-## Data flow
+## Scaling Across Hosts Without Losing Local-Disk Speed
 
 <CallFlow kind="cluster" lang="en" />
 
-Each identity belongs to one execution host (either the Primary itself or a Worker). On first use, the SDK sends a business token, identity, optional namespace and isolation tier to `POST /v1/routes/resolve` on the Primary (or Controller). Files, presigned transfers, commands, jobs, sessions, terminals and MCP then go directly to `:8099` on that host. Standard route tokens last up to 15 minutes; `ephemeral` calls receive single-use `one_shot` routes that the SDK invalidates immediately after completion.
+Distributed sandboxes commonly lose performance in one of two ways: mounting workspaces over shared network filesystems (NFS / EFS) where metadata-heavy `git`, `npm`, and compiler operations stall, or proxying every file stream and terminal session through a central API gateway.
 
-The first two arrows run only on a cache miss or refresh. On the assigned host, file and presign requests stream directly on host disk without waking sleeping containers, while execution requests stream over `exec.sock` into the sandbox container. For browsers use a [one-use signed link](/en/guide/transfers) and keep the full route on your backend.
+Runbox preserves bare-metal NVMe speed across N machines with **Identity Affinity + Direct Host Routing**:
+
+1. **On-Demand Route Resolution**: Each stateful workspace (keyed by business space and `identity`) lives on one execution host's local disk. Only on a cache miss or expiry does the SDK send `RUNBOX_TOKEN` (Master or space-bound token) to `POST /v1/routes/resolve` on the cluster Server, receiving the assigned host's `endpoint` and a short-lived signed JWT (`access_token`).
+2. **Zero-Hop Data Plane**: Subsequent file uploads, downloads, tar archives, [browser presigned transfers](/en/guide/transfers), commands, background jobs, stateful sessions, WebSocket terminals, and MCP streams connect **directly** from your backend to `:8099` on that assigned host.
+3. **Bare-Disk I/O vs. Container Execution**: On the assigned host, file and presign requests execute directly against host disk without waking sleeping containers, while code executions stream over local `exec.sock` (or `vsock`) into the container pool.
+
+## Two Cluster Topologies: Built-In SQLite vs. Multi-Server HA
+
+Both `server` and `worker` roles run from the same `runboxd` binary, letting you start simple and scale without re-architecting your application code:
+
+| Topology | Control Plane Stack | Containers on Server? | Ideal Fleet Size & Characteristics |
+| --- | --- | --- | --- |
+| **Single-Server SQLite Cluster** | 1 `server` (built-in SQLite + in-memory cache) | Enabled by default; pause anytime via `runbox schedule off` | Ideal for 2–15 hosts; zero external databases required and one-command in-place promotion from standalone |
+| **Multi-Server HA Cluster** | 2+ stateless `server` nodes + PostgreSQL + Redis behind an HTTPS load balancer | Disabled (`RUNBOX_POOL_ENABLED=false` and `RUNBOX_SCHEDULABLE=false`) | Built for high-availability production fleets; any Server instance can restart or fail without interrupting routing |
+
+**Stateless HA Server Configuration (`/etc/runbox/runboxd.env`)**:
+
+When deploying two or more stateless `server` instances behind a shared HTTPS load balancer (for example `https://ctrl.example.com`), point every `server` at the same Master `RUNBOX_TOKEN`, PostgreSQL database, and Redis instance:
+
+```ini
+RUNBOX_ROLE=server
+RUNBOX_ADDR=:8099
+RUNBOX_ADMIN_ADDR=127.0.0.1:8100
+RUNBOX_TOKEN=your_shared_master_token_hex
+RUNBOX_CONTROLLER_URL=https://ctrl.example.com
+RUNBOX_ADVERTISE_URL=https://ctrl.example.com
+
+# Shared cluster placement store and lease cache
+RUNBOX_DB_DRIVER=postgres
+RUNBOX_DB_DSN=postgres://runbox:secret@pg-primary.internal:5432/runbox?sslmode=require
+RUNBOX_CACHE_DRIVER=redis
+RUNBOX_REDIS_URL=rediss://:secret@redis.internal:6379/0
+
+# Pure control-plane instances do not run local sandbox containers
+RUNBOX_POOL_ENABLED=false
+RUNBOX_SCHEDULABLE=false
+```
+
+## Step-by-Step Cluster Setup & Node Lifecycle
+
+### Step 1: Promote an Existing Standalone Machine Losslessly
+
+Promote any running single-host installation into a cluster Server in-place by supplying its externally reachable HTTPS origin (append `--allow-http` only inside isolated non-TLS private VPCs):
+
+```bash
+sudo runbox cluster init \
+  --advertise https://server1.example.com:8099 \
+  --restart
+```
+
+All existing space tokens and local workspaces remain bound to `server1`'s local `.runbox-volume` automatically—zero files move and active users experience no disruption.
+
+### Step 2: Print the Join Command & Join Workers
+
+On `server1`, run `join-command` (or open the **Cluster Nodes** tab at `:8099/admin/`) to print ready-to-paste Worker commands carrying the `rbj_...` join token:
+
+```bash
+sudo runbox join-command --advertise https://worker2.example.com:8099
+```
+
+On `worker2`, join the cluster using an `--advertise` URL that your backend servers (and browsers, if using presigned transfers) can reach directly:
+
+```bash
+# Case A: Runbox is already installed on worker2
+sudo runbox join https://server1.example.com:8099 \
+  --token 'rbj_your_join_token' \
+  --advertise https://worker2.example.com:8099 \
+  --restart
+
+# Case B: Brand-new Linux / macOS host (installs Docker + Runbox, pulls image, and joins in one step)
+curl -fL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh
+sudo sh install.sh -y --with-docker \
+  --role worker \
+  --controller https://server1.example.com:8099 \
+  --join-token 'rbj_your_join_token' \
+  --advertise https://worker2.example.com:8099
+```
+
+### Step 3: Approve Nodes & Toggle Master Local Scheduling
+
+Run `sudo runbox status` on the Server to inspect node heartbeats and workspace counts. If manual node approval is enabled, approve pending workers in `:8099/admin/` (**Approve**) or via `AdminClient.approve_node`.
+
+When your fleet grows and you want the Server host dedicated purely to routing and management without accepting new workspace placements locally, toggle local scheduling live:
+
+```bash
+sudo runbox schedule off   # Stop placing new workspaces on the Server host
+sudo runbox schedule on    # Re-enable local container placement on the Server host
+```
+
+## Connecting SDKs to a Cluster
+
+Switching an application from standalone mode to a multi-host cluster requires zero changes to your file or command calls—simply point `base_url` at the cluster Server and enable `cluster` (`allow_http_cluster` is also available for private HTTP VPC clusters):
+
+<Tabs items={["Python", "Node.js", "Go"]}>
+<Tab value="Python">
 
 ```python
 import os
 from runbox import Client
 
-with Client("https://control.example.com", os.environ["RUNBOX_TOKEN"],
-            "alice", namespace="acme", cluster=True) as sandbox:
-    with open("report.tex", "rb") as source:
-        sandbox.upload_stream("project/report.tex", source)
-    print(sandbox.exec("wc -c project/report.tex")["stdout"])
+with Client(
+    "https://server1.example.com:8099",
+    os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+    cluster=True,
+    # Pass allow_http_cluster=True only for internal non-TLS http:// clusters
+) as sandbox:
+    # 1. Stateful workspace: resolves once on Server, then streams directly to alice's assigned Worker
+    sandbox.write_text("project/report.tex", "Hello Cluster\n")
+    res = sandbox.exec("wc -c project/report.tex")
+    print(res["stdout"])
+
+    # 2. Stateless one-shot task: receives a single-use one_shot route to the least-loaded Worker
+    stateless_box = sandbox.with_isolation("ephemeral", stateless=True)
+    eval_res = stateless_box.exec("python3 -c 'print(6 * 7)'")
+    print(eval_res["stdout"])
 ```
 
-Use `Cluster: true` in Go or `cluster: true` in Node.js. After a lost command or upload response, confirm the outcome before retrying.
+</Tab>
+<Tab value="Node.js">
 
-## Add a Worker
+```js
+import { Client } from 'runbox-sdk'
 
-1. **Promote an existing single host or initialize a fresh Primary**: promote any existing standalone installation in-place with `sudo runbox cluster init --advertise https://primary.example.com:8099 --restart` (all existing local workspaces are automatically bound to the Primary host without data migration), or pick Primary mode in `sudo runbox setup`. It runs on built-in SQLite and in-memory state with local execution enabled by default (`sudo runbox schedule off|on` toggles local scheduling live). Switch to PostgreSQL and Redis when deploying two or more stateless Primary instances for high availability.
-2. Run `sudo runbox join-command` on the Primary (or open the Cluster Nodes page in [Admin](/en/guide/operations)) to print a ready-to-paste Worker join command.
-3. On each additional host, run `sudo runbox join` interactively (or pass `--token rbj_... --advertise https://worker2.example.com:8099 --restart`). Once approved and healthy, the host receives placements directly.
+const sandbox = new Client({
+  baseUrl: 'https://server1.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+  cluster: true,
+  // Set allowHttpCluster: true only for internal non-TLS http:// clusters
+})
 
-## Live migration and offline volume recovery
+// 1. Stateful workspace calls go directly to the assigned Worker
+await sandbox.writeText('project/report.tex', 'Hello Cluster\n')
+const res = await sandbox.exec('wc -c project/report.tex')
+console.log(res.stdout)
 
-Before planned maintenance, trigger live migration from Admin (**Migrate**) or run `sudo runbox relocate --from <source_node_id> --to <target_node_id>`. The source host drains active containers for those workspaces, streams compressed workspace archives directly to the destination host, and switches routing atomically.
+// 2. Stateless ephemeral call uses a single-use one_shot route spread across healthy Workers
+const statelessBox = sandbox.withIsolation('ephemeral', { stateless: true })
+const evalRes = await statelessBox.exec('python3 -c "print(6 * 7)"')
+console.log(evalRes.stdout)
+```
 
-If a host failed unexpectedly, use offline volume recovery: confirm the old host has lost write access, move or restore the entire volume offline (preserving `.runbox-volume`, `state/` and UIDs), wait at least five seconds past lease expiry, issue a single-use `RUNBOX_RESTORE_TOKEN` in Admin, and remove the variable after registration.
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "https://server1.example.com:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+		Cluster:  true,
+		// Set AllowHTTPCluster: true only for internal non-TLS http:// clusters
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Stateful workspace upload & execution routed directly to alice's Worker
+	if _, err := sandbox.UploadBytes(ctx, "project/report.tex", []byte("Hello Cluster\n")); err != nil {
+		log.Fatal(err)
+	}
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "wc -c project/report.tex",
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(res.Stdout)
+
+	// 2. Stateless ephemeral call consumes a single-use one_shot route without caching
+	evalRes, err := sandbox.WithStatelessEphemeral().Run(ctx, runbox.ExecRequest{
+		Command: "python3 -c 'print(6 * 7)'",
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(evalRes.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
+
+Under the hood, every official SDK handles three routing behaviors automatically:
+
+- **In-Memory Route Caching**: Stateful workspace routes (`shared` and `dedicated`) stay valid for up to 15 minutes and are cached per `(namespace, identity, isolation)` key, adding zero control-plane hops during active sessions.
+- **Stale Route Eviction & Read-Only Retry on `401` / `503`**: When a route token expires, a host drains, or a workspace finishes live migration, the old Worker responds with `401` or `503`. The SDK immediately evicts the cached entry: idempotent `GET` requests transparently re-resolve the new route and retry once, while non-idempotent writes and commands evict the cache and return the error so your caller can inspect job or file state before retrying.
+- **Single-Use `one_shot` Routes for `ephemeral` Workloads**: Calls using `ephemeral` or `stateless` isolation ask the Server to pick the least-loaded healthy host right now and receive `one_shot: true`. The SDK consumes that route for a single request and discards it immediately, balancing bursty evaluations evenly across every Worker.
+
+## Online P2P Live Workspace Migration
+
+Before kernel upgrades, disk replacement, or planned host decommissioning, live-migrate workspaces off the host without losing files. Each migration executes three coordinated stages:
+
+1. **Workspace-Scoped Drain**: The source host pauses new admissions for the migrating workspace and waits for active commands or containers on that workspace to finish cleanly.
+2. **Direct Peer-to-Peer Archive Stream**: The source host streams a compressed workspace archive directly to the destination host over the network without staging temporary files on the Server.
+3. **Atomic Placement Switch**: Once the destination host flushes and verifies the directory tree on disk, the Server atomically updates the placement record and invalidates old leases so SDKs immediately talk to the new host.
+
+You can migrate every workspace off a draining node, restrict migration to a single `namespace` (business space), or move one heavy tenant by its 64-character SHA-256 `identity_hash`:
+
+<Tabs items={["CLI", "Python", "Node.js", "Go"]}>
+<Tab value="CLI">
+
+```bash
+# 1. Inspect node IDs (for example node_worker_a1b2 -> node_worker_c3d4)
+sudo runbox status
+
+# 2. Migrate all workspaces off a node (omit --to to let the Server pick a healthy destination automatically)
+sudo runbox relocate --from node_worker_a1b2 --to node_worker_c3d4
+
+# 3. Migrate only a specific business space (bi-reports) or a single 64-char identity hash
+sudo runbox relocate --from node_worker_a1b2 --to node_worker_c3d4 --namespace bi-reports
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+with AdminClient("https://server1.example.com:8099", os.environ["RUNBOX_TOKEN"]) as admin:
+    # 1. Drain the source host first so new identities are placed elsewhere
+    admin.drain_node("node_worker_a1b2")
+
+    # 2. Stream workspaces peer-to-peer to the destination node (optionally pass namespace or identity_hash)
+    result = admin.migrate_workspaces(
+        "node_worker_a1b2",
+        target_node_id="node_worker_c3d4",
+    )
+    print(f"moved={result['moved']} workspaces ({result['bytes']} bytes) -> {result['target_node_id']}")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'https://server1.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+// 1. Drain the source Worker to stop new workspace placements
+await admin.drainNode('node_worker_a1b2')
+
+// 2. Live-migrate workspaces to the target Worker (optionally filter by namespace or identity_hash)
+const result = await admin.migrateWorkspaces('node_worker_a1b2', {
+  target_node_id: 'node_worker_c3d4',
+})
+console.log(`moved=${result.moved} workspaces (${result.bytes} bytes) -> ${result.target_node_id}`)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "https://server1.example.com:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Drain the host before maintenance
+	if err := admin.DrainNode(ctx, "node_worker_a1b2"); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Trigger P2P streaming migration (optionally set Namespace or IdentityHash)
+	res, err := admin.MigrateWorkspaces(ctx, "node_worker_a1b2", runbox.WorkspaceMigration{
+		TargetNodeID: "node_worker_c3d4",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("moved=%d workspaces (%d bytes) -> %s\n", res.Moved, res.Bytes, res.TargetNodeID)
+}
+```
+
+</Tab>
+</Tabs>
+
+## Unplanned Worker Outage Safety & Recovery
+
+If a Worker loses power or network connectivity unexpectedly, **Runbox never silently re-routes an existing stateful identity to a blank directory on another machine**.
+
+The reason is data integrity: if `alice` has already cloned a repository or written SQLite/Parquet state on `worker2`, silently pointing her next write at an empty folder on `worker3` during a transient network blip would corrupt her workflow and create split-brain state as soon as `worker2` reconnects. Instead, Runbox enforces clear failure boundaries:
+
+- **New Identities & Stateless Tasks Keep Running**: Brand-new identities and all `ephemeral` / `stateless` workloads automatically route around the offline host onto healthy Workers.
+- **Transient Power or Network Outage**: Existing workspaces pinned to the offline Worker return explicit `503` unavailability until the machine recovers. Once rebooted or reconnected, `runboxd` reads its local `.runbox-volume` UUID, renews its heartbeat lease with the Server, and resumes serving its workspaces automatically.
+- **Permanent Hardware Loss**:
+  1. **Fence the Failed Host**: Guarantee the dead machine is powered off or detached from storage/network so it cannot come back online as a stale writer, and remove the dead node record if replacing its identity.
+  2. **Restore Volume Backup & Rejoin**: Install the same Runbox version on a replacement host, stop `runboxd`, extract your latest `tar --numeric-owner` backup preserving `.runbox-volume`, `state/`, `workspaces/`, and `spaces/` (see [Host Storage Layout, Backup & Restore](/en/guide/deploy)), and run `runbox join` to bring the volume back online.

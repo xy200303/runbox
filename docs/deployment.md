@@ -1,17 +1,23 @@
 # Deployment
 
-Upgrades from v0.4.x to v0.5.0 keep the existing database and workspace directory layout. Use a new database and volume when migrating from v0.3 or earlier. Follow the [cutover checklist](migration.md) for an existing installation or the [cluster guide](cluster-v0.4.0.zh-CN.md) for multiple hosts.
+Upgrades from v0.4.x or v0.5.x to v0.6.0 keep the existing database and workspace directory layout. Follow the [cutover checklist](migration.md) for an existing installation.
 
-## Host system packages (`apt` / `dnf` / `yum`)
+## Native 3-OS installation (`Linux` / `macOS` / `Windows`)
 
-Recommended production deployments install the `runbox` Linux package directly on each host with Docker Engine running. The package installs `/usr/bin/runbox` (host CLI), `/usr/bin/runboxd` (host daemon), `/lib/systemd/system/runboxd.service` and `/etc/runbox/runboxd.env` (`0600`).
+Recommended production deployments install Runbox natively on each host with Docker Engine (or Docker Desktop) running:
 
 ```bash
-# Interactive setup wizard (Global / GitHub)
+# Linux (.deb / .rpm) & macOS (Intel / Apple Silicon) — Global GitHub
 curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 
-# Mainland China mirror (Gitee CDN + Aliyun Docker + Hub mirror fallback)
+# Linux & macOS — Mainland China mirror (Gitee)
 curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+```powershell
+# Windows (x64 / ARM64, PowerShell)
+irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
+```
 
 # Reconfigure listen ports or enable China Docker Hub mirrors anytime
 sudo runbox mode standalone --port 18099 --admin-port 18100 --restart
@@ -30,11 +36,11 @@ sudo runbox join https://node1.example.com:8099 \
 
 Manage the daemon without touching `systemctl` or raw env files: `sudo runbox start|stop|restart|status|logs -f`, `sudo runbox setup`, `sudo runbox mode`, `sudo runbox schedule on|off`, and `sudo runbox token --raw`.
 
-Build `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages directly from source on any platform (`CGO_ENABLED=0`) with:
+Build all 8 packages across Linux (`.deb`, `.rpm`), macOS (`.tar.gz`), and Windows (`.zip`) directly from source (`CGO_ENABLED=0`):
 
 ```bash
 make package
-# Outputs dist/packages/runbox_0.5.1_amd64.deb, runbox-0.5.1-1.x86_64.rpm, and dist/gitee-packages/
+# Outputs dist/packages/* and dist/gitee-packages/
 ```
 
 Use `sudo runbox doctor` to inspect Docker connectivity, gVisor (`runsc`) availability and image status, `sudo runbox pull minimal --save` to switch the default pool image variant, and `sudo runbox relocate --from <node_id>` to live-migrate workspaces to another host.
@@ -68,24 +74,22 @@ All v0.5.0 variants share the same API and include both `/usr/local/bin/runbox-e
 
 ### Build from source
 
-Run one of these commands from the repository root with BuildKit enabled.
-Each Dockerfile builds the runner and its toolchain from source in one
-invocation. Compose uses `deploy/Dockerfile.full` by default.
+Run one of these commands from the repository root with BuildKit enabled:
 
 ```bash
-docker build -f deploy/Dockerfile.minimal -t runbox:minimal .
-docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
-docker build -f deploy/Dockerfile.full -t runbox:latest .
+docker build -f deploy/docker/Dockerfile.minimal -t runbox:minimal .
+docker build -f deploy/docker/Dockerfile.toolbox -t runbox:toolbox .
+docker build -f deploy/docker/Dockerfile.full -t runbox:latest .
 ```
 
 The corresponding Make targets are `docker-minimal`, `docker-toolbox` and
-`docker-full`. `make docker` still builds `full`. Make tags the images with
+`docker-full`. `make docker` builds `full`. Make tags the images with
 the version and `latest`, appending `-minimal` or `-toolbox` as appropriate.
 
-All variants use [the common package installer](../deploy/install/minimal.sh).
-The two development images also run [the toolbox installer](../deploy/install/toolbox.sh).
+All variants use [the common package installer](../deploy/docker/install/minimal.sh).
+The two development images also run [the toolbox installer](../deploy/docker/install/toolbox.sh).
 BuildKit mounts these files only during installation. The
-[full Dockerfile](../deploy/Dockerfile.full) adds office, data and TeX packages.
+[full Dockerfile](../deploy/docker/Dockerfile.full) adds office, data and TeX packages.
 Each variant copies the runner binary last so a code change can reuse the
 package layers.
 
@@ -94,9 +98,9 @@ The [manual release workflow](../CONTRIBUTING.md#releases) publishes these multi
 ```text
 xy200303/runbox:latest
 xy200303/runbox:latest-minimal
-xy200303/runbox:v0.5.0
-xy200303/runbox:v0.5.0-minimal
-xy200303/runbox:v0.5.0-toolbox
+xy200303/runbox:v0.6.0
+xy200303/runbox:v0.6.0-minimal
+xy200303/runbox:v0.6.0-toolbox
 ```
 
 Pin a version tag or digest in production.
@@ -125,10 +129,10 @@ files. To change the image default instead, rebuild with
 
 ### Restricted networks
 
-Use these mirrors for Go and runtime packages. Admin and BPF stages also need their own registries.
+Use these mirrors for Go, npm, pip, and apt packages during image builds:
 
 ```bash
-docker build -f deploy/Dockerfile.full \
+docker build -f deploy/docker/Dockerfile.full \
   --build-arg GOPROXY=https://goproxy.cn,direct \
   --build-arg APT_MIRROR=mirrors.aliyun.com \
   --build-arg PIP_INDEX=https://pypi.tuna.tsinghua.edu.cn/simple \
@@ -148,14 +152,17 @@ For Docker Hub rate limits, configure a registry mirror in
 {"registry-mirrors": ["https://registry.cn-hangzhou.aliyuncs.com"]}
 ```
 
-## Docker
+## Single-container Docker mode (CI / testing)
+
+For disposable CI environments without the host container pool (`RUNBOX_POOL_ENABLED=false`), `runboxd` can also run inside a single container:
 
 ```bash
 export RUNBOX_TOKEN="$(openssl rand -hex 32)"
 docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   -e RUNBOX_TOKEN \
-  -v runbox-workspace-v04:/workspace \
+  -e RUNBOX_POOL_ENABLED=false \
+  -v runbox-workspace:/workspace \
   --read-only \
   --tmpfs /tmp:rw,exec,nosuid,size=1g \
   --cap-drop ALL \
@@ -166,33 +173,7 @@ docker run -d --name runbox \
   runbox:latest
 ```
 
-The bind address `127.0.0.1` is deliberate: expose the runner through a
-gateway, not the public internet.
-
-## Docker Compose
-
-```bash
-cp .env.example .env
-# set RUNBOX_TOKEN
-docker compose up -d --build
-docker compose ps
-curl -fsS http://127.0.0.1:8099/health
-curl -fsS http://127.0.0.1:8099/ready
-```
-
-The image runs tini as PID 1 and the compose file grants `KILL`. Keep both:
-without `KILL`, a timeout returns but the command keeps running as the
-identity's UID; without a reaping init, killed descendants accumulate as
-zombies.
-
-The repository's `docker-compose.yml` includes the read-only root, tmpfs,
-capability drop, resource limits and health check.
-
-### Management API and embedded Admin
-
-Use `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` for a separate admin listener on `127.0.0.1:8100`. Supply a distinct `RUNBOX_ADMIN_TOKEN` at first startup or retrieve the generated value once within ten minutes with `docker exec runbox runboxd admin token show`. Protect this output. Existing installations use persisted token records.
-
-Serve the Admin UI on its own HTTPS origin, preserve Host and Origin, and disable buffering on `/admin/v1/events`. Set `RUNBOX_ADMIN_UI_ENABLED=false` for API-only management. The [Admin guide](admin-v0.4.0.zh-CN.md) covers permissions and rollback. Compose publishes the business port on all host interfaces by default. Limit its exposure to trusted clients.
+The single `:8099` port serves `/v1/*`, `/mcp`, and `/admin/` authenticated with the same Master `RUNBOX_TOKEN`. Set `RUNBOX_ADMIN_UI_ENABLED=false` for API-only management or `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` for a separate management port.
 
 ## TLS and reverse proxy
 
@@ -303,13 +284,13 @@ spec:
 
 ## Egress and disk limits
 
-The default deployment uses the container's network policy and CPU, memory and process limits. To enable per-identity resource control, provide a dedicated delegated cgroup v2 subtree. Network policies also require an enabled BPF object. Review the [prerequisites and capability checks](resource-policies-v0.4.0.zh-CN.md) first.
+Container-level CPU, memory, PID, and `--network=none` limits are configured per business space (`runbox token create <space> --cpus ... --memory ... --network-none`) or per ephemeral request (`X-Runbox-Isolation: ephemeral`).
 
-Keep `/workspace` on a dedicated volume. Monitor both bytes and inodes. `RUNBOX_MIN_FREE_BYTES` and `RUNBOX_MIN_FREE_INODES` pause new allocations when space is low. Existing commands may still write. Use storage-level limits for a hard ceiling. Runbox does not count source files on admission.
+Keep `/workspace` (or `/var/lib/runbox`) on a dedicated volume. Monitor both bytes and inodes. `RUNBOX_MIN_FREE_BYTES` and `RUNBOX_MIN_FREE_INODES` pause new allocations when space is low.
 
 ## Sizing
 
-Compose starts with 2 CPUs, 2 GiB and 256 processes. Measure peak usage with realistic conversions and builds. Include caches and outputs in volume sizing. Parallelism belongs to callers by default. Set positive concurrency limits and an optional queue through the gateway when needed.
+Measure peak usage with realistic conversions and builds. Include caches and outputs in volume sizing. Parallelism belongs to callers by default. Set positive concurrency limits and an optional queue through the gateway when needed.
 
 ## Monitoring
 
@@ -333,7 +314,7 @@ Runbox creates `workspaces/` as `0711`, each per-identity workspace directory (`
 
 ## Backup
 
-Preserve the entire volume including `.runbox-volume`, `state/` and workspace ownership. Stop writes before taking a consistent snapshot. SQLite uses WAL, so copying only the database file while running can omit changes. Back up PostgreSQL consistently with the volume when configured. Protect signing material, configuration and backups as secrets. Restore a Worker only after fencing its previous process. Follow the [recovery procedure](cluster-v0.4.0.zh-CN.md).
+Preserve the entire volume including `.runbox-volume`, `state/` and workspace ownership. Stop writes before taking a consistent snapshot. SQLite uses WAL, so copying only the database file while running can omit changes. Back up PostgreSQL consistently with the volume when configured. Protect signing material, configuration and backups as secrets. Restore a Worker only after fencing its previous process.
 
 ## Troubleshooting
 

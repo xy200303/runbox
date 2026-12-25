@@ -1,40 +1,337 @@
 ---
 icon: Network
-title: 集群与 Worker 直连
-description: 通过内置 SQLite 主节点或高可用 Controller 调度多台宿主机，支持一键原地升级、SDK 直连、裸盘文件传输与在线流式热迁移。
+title: 多机集群、SDK 直连与热迁移
+description: 从单机零迁移升级到多机集群，掌握内置 SQLite 单主架构与 PostgreSQL + Redis 多主高可用架构、SDK 直连缓存与点对点在线热迁移。
 ---
 
-## 数据如何流动
+## 为什么多机扩展仍能保持本地磁盘速度
 
 <CallFlow kind="cluster" lang="zh" />
 
-每个身份归属一台计算宿主机（主节点本机或 Worker）。SDK 首次请求时携带业务 Token、身份、可选命名空间及隔离形态调用 Primary（或 Controller）的 `POST /v1/routes/resolve`，随后将文件读写、预签名直传、命令、后台任务、会话、终端和 MCP 直接发往归属宿主机的 `:8099` 端口。常规路由 Token 最长有效 15 分钟；`ephemeral` 一次性隔离返回 `one_shot` 单次路由，调用完成后自动失效。
+许多分布式沙箱在扩到多台机器后变慢，根源通常有两个：一是把用户工作区强行挂在共享网络文件系统（NFS / EFS）上，导致 `git`、`npm` 或编译期间的大量小文件读写退化；二是让中央网关代为转发所有文件流与终端流量，带宽与延迟翻倍。
 
-前两步只在没有可用路由或续期时发生。归属宿主机收到请求后校验 JWT 和租约，文件与预签名请求直接在宿主机本地磁盘流式完成（不唤醒休眠容器），执行请求通过本机 `exec.sock` 转发给沙箱容器。网页只需要传文件时使用[预签名链接](/guide/transfers)，完整路由留在后端。
+Runbox 采用**身份存储亲和 + SDK 节点直连**架构，让 N 台宿主机的集群依然保持单机本地 NVMe 磁盘的速度：
+
+1. **按需解析路由**：每个持久化工作区（由业务空间与 `identity` 唯一确定）固定归属在一台计算宿主机的本地卷上。SDK 仅在首次访问或路由过期时，携带 `RUNBOX_TOKEN`（主密钥或业务空间专属密钥）请求主节点的 `POST /v1/routes/resolve`，拿到归属宿主机的外部地址 `endpoint` 与短期签名 JWT（`access_token`）。
+2. **数据面零中转直连**：此后，文件读写、目录归档、[浏览器预签名直传](/guide/transfers)、命令执行、后台异步作业、有状态会话、WebSocket 终端与 MCP 请求，全部直接发往归属宿主机的 `:8099` 端口。
+3. **裸盘与容器各司其职**：归属宿主机校验短期 JWT 与租约后，文件请求直接落本地磁盘（不唤醒休眠容器），执行请求通过本机 `exec.sock` 或 `vsock` 送入容器池。
+
+## 两种集群拓扑：零依赖单主与多主高可用
+
+Runbox 的控制面（`server`）与计算面（`worker`）共用同一个 `runboxd` 二进制文件，你可以按机器规模随时演进架构：
+
+| 集群形态 | 控制面组件 | 主节点是否跑容器 | 适用规模与特点 |
+| --- | --- | --- | --- |
+| **零依赖单主集群（SQLite）** | 1 台 `server`（内置 SQLite + 内存缓存） | 默认开启，可随时执行 `runbox schedule off` 切为纯控制面 | 适合 2 至 15 台宿主机；无需部署任何外部数据库，单条命令即可从单机原地升级 |
+| **多主高可用集群（HA）** | 2 台以上无状态 `server` + PostgreSQL + Redis + HTTPS 负载均衡 | 关闭（`RUNBOX_POOL_ENABLED=false` 且 `RUNBOX_SCHEDULABLE=false`） | 适合大规模生产底座；任意一台 `server` 重启或故障均不影响路由解析与管理台 |
+
+**无状态高可用 Server 节点配置模板（`/etc/runbox/runboxd.env`）**：
+
+当你需要部署两台或更多无状态 `server` 实例挂在同一个 HTTPS 负载均衡域名（如 `https://ctrl.example.com`）后面时，让各台 `server` 共享同一套主 `RUNBOX_TOKEN`、PostgreSQL 与 Redis 即可：
+
+```ini
+RUNBOX_ROLE=server
+RUNBOX_ADDR=:8099
+RUNBOX_ADMIN_ADDR=127.0.0.1:8100
+RUNBOX_TOKEN=your_shared_master_token_hex
+RUNBOX_CONTROLLER_URL=https://ctrl.example.com
+RUNBOX_ADVERTISE_URL=https://ctrl.example.com
+
+# 多主共享状态存储与分布式租约缓存
+RUNBOX_DB_DRIVER=postgres
+RUNBOX_DB_DSN=postgres://runbox:secret@pg-primary.internal:5432/runbox?sslmode=require
+RUNBOX_CACHE_DRIVER=redis
+RUNBOX_REDIS_URL=rediss://:secret@redis.internal:6379/0
+
+# 纯控制面节点不启动本机 Docker 容器池，也不接收工作区分配
+RUNBOX_POOL_ENABLED=false
+RUNBOX_SCHEDULABLE=false
+```
+
+## 三步搭建或原地扩容集群
+
+### 第一步：将现有单机无损升级为主节点
+
+如果你已经有一台正在线上运行的单机 Runbox，直接执行 `cluster init` 并指定主节点对外可达的 HTTPS 地址（内网纯 HTTP 环境可追加 `--allow-http`）：
+
+```bash
+sudo runbox cluster init \
+  --advertise https://server1.example.com:8099 \
+  --restart
+```
+
+原有的业务空间密钥与存量工作区目录会自动绑定到主节点本机卷上，不搬迁任何文件，已有用户无感知。
+
+### 第二步：生成入群命令并接入 Worker 计算节点
+
+在主节点上运行 `join-command`（或打开 `:8099/admin/` 的 **集群节点** 页面），输出包含 `rbj_...` 准入凭证的完整安装或加入命令：
+
+```bash
+sudo runbox join-command --advertise https://worker2.example.com:8099
+```
+
+登录新的计算宿主机 `worker2` 执行加入操作（注意 `--advertise` 必须是你的业务后端和浏览器能够直接访问到的该 Worker 地址）：
+
+```bash
+# 情况 A：worker2 已经安装过 Runbox
+sudo runbox join https://server1.example.com:8099 \
+  --token 'rbj_your_join_token' \
+  --advertise https://worker2.example.com:8099 \
+  --restart
+
+# 情况 B：worker2 是全新 Linux / macOS 空机，一条命令完成安装、拉取镜像并入群
+curl -fL https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh
+sudo sh install.sh -y --mirror cn --china-mirror --with-docker \
+  --role worker \
+  --controller https://server1.example.com:8099 \
+  --join-token 'rbj_your_join_token' \
+  --advertise https://worker2.example.com:8099
+```
+
+### 第三步：节点审批与主节点调度开关
+
+在主节点执行 `sudo runbox status` 查看全部节点的心跳与工作区分布。若管理台开启了人工审批模式，在 `:8099/admin/` 节点页点击 **Approve**（或调用 `AdminClient.approve_node`）后，新 Worker 即刻开始承接新工作区。
+
+随着集群规模扩大，若希望主节点专心承担路由控制面而不再把新用户分配到主节点本机，可随时在线关闭主节点本机调度（存量已绑定主节点的工作区仍可正常访问或热迁移走）：
+
+```bash
+sudo runbox schedule off   # 暂停向主节点本机分配新工作区
+sudo runbox schedule on    # 恢复主节点本机参与容器调度
+```
+
+## 多语言 SDK 集群直连与路由缓存机制
+
+业务后端从单机切换到集群时，无需修改任何文件读写或命令执行代码，只需把 `base_url` 指向主节点并开启 `cluster` 开关（内网非 TLS 集群额外开启 `allow_http_cluster`）：
+
+<Tabs items={["Python", "Node.js", "Go"]}>
+<Tab value="Python">
 
 ```python
 import os
 from runbox import Client
 
-with Client("https://control.example.com", os.environ["RUNBOX_TOKEN"],
-            "alice", namespace="acme", cluster=True) as sandbox:
-    with open("report.tex", "rb") as source:
-        sandbox.upload_stream("project/report.tex", source)
-    print(sandbox.exec("wc -c project/report.tex")["stdout"])
+with Client(
+    "https://server1.example.com:8099",
+    os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+    cluster=True,
+    # 若在纯内网使用 http:// 组建集群，请显式开启 allow_http_cluster=True
+) as sandbox:
+    # 1. 持久化工作区：首次自动向 Server 解析路由，后续直接发往 alice 归属的 Worker
+    sandbox.write_text("project/report.tex", "Hello Cluster\n")
+    res = sandbox.exec("wc -c project/report.tex")
+    print(res["stdout"])
+
+    # 2. 无状态一次性评测：自动获取单次 one_shot 路由，打散到当前最空闲的 Worker
+    stateless_box = sandbox.with_isolation("ephemeral", stateless=True)
+    eval_res = stateless_box.exec("python3 -c 'print(6 * 7)'")
+    print(eval_res["stdout"])
 ```
 
-Go 配置 `Cluster: true`，Node.js 配置 `cluster: true`。写入或命令丢失响应时，先查询执行结果再决定是否重试。
+</Tab>
+<Tab value="Node.js">
 
-## 加入节点
+```js
+import { Client } from 'runbox-sdk'
 
-1. **从单机原地升级或全新初始化主节点**：已有单机实例只需运行 `sudo runbox cluster init --advertise https://primary.example.com:8099 --restart`，历史所有工作区会自动绑定到本机节点且不丢任何文件；全新机器也可在一键安装向导（或 `sudo runbox setup`）中直接选择主节点模式。主节点默认使用内置 SQLite 与内存缓存并参与本机调度，可随时通过 `sudo runbox schedule off|on` 开关本机容器调度；需要多主无状态高可用时再切换 PostgreSQL 和 Redis。
-2. 在主节点执行 `sudo runbox join-command`（或打开 [Admin](/guide/operations) 的集群节点页）获取带 Join Token 的入群命令。
-3. 在新计算宿主机执行 `sudo runbox join`（支持交互式提示填写，或传入 `--token rbj_... --advertise https://worker2.example.com:8099 --restart`）。批准后节点即可接收新工作区。
+const sandbox = new Client({
+  baseUrl: 'https://server1.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+  cluster: true,
+  // 纯内网 http:// 集群请开启 allowHttpCluster: true
+})
 
-## 在线热迁移与离线恢复
+// 1. 持久化工作区直连读写与执行
+await sandbox.writeText('project/report.tex', 'Hello Cluster\n')
+const res = await sandbox.exec('wc -c project/report.tex')
+console.log(res.stdout)
 
-节点维护前可在 Admin 节点页点击“热迁移”，或运行 `sudo runbox relocate --from <source_node_id> --to <target_node_id>`。源宿主机排空目标工作区在途容器后，直接将目录压缩流式传给目标宿主机并原子切换路由。
+// 2. 无状态一次性任务：每次调用获取单次 one_shot 路由，均匀调度至空闲 Worker
+const statelessBox = sandbox.withIsolation('ephemeral', { stateless: true })
+const evalRes = await statelessBox.exec('python3 -c "print(6 * 7)"')
+console.log(evalRes.stdout)
+```
 
-如果源节点已断电离线，则走整卷恢复流程：先确认源节点失去写权限，离线恢复整卷（保留标记、SQLite 和 UID）。等待租约到期至少 5 秒，在节点页核对原卷标识和目标地址，签发一次性恢复凭据。目标节点用 `RUNBOX_RESTORE_TOKEN` 启动并在首次心跳后移除该变量，核对策略同步后恢复调度。
+</Tab>
+<Tab value="Go">
 
-[完整部署和恢复步骤](https://github.com/xy200303/runbox/blob/main/docs/cluster-v0.4.0.zh-CN.md)
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "https://server1.example.com:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+		Cluster:  true,
+		// 纯内网 http:// 集群请开启 AllowHTTPCluster: true
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. 持久化工作区直连上传与命令执行
+	if _, err := sandbox.UploadBytes(ctx, "project/report.tex", []byte("Hello Cluster\n")); err != nil {
+		log.Fatal(err)
+	}
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "wc -c project/report.tex",
+		Timeout: 30 * time.Second,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(res.Stdout)
+
+	// 2. 无状态一次性任务：单次 one_shot 路由，执行完毕即销毁且不写入本地路由缓存
+	evalRes, err := sandbox.WithStatelessEphemeral().Run(ctx, runbox.ExecRequest{
+		Command: "python3 -c 'print(6 * 7)'",
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(evalRes.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
+
+SDK 内部实现了三项针对多机生产环境的路由保障机制：
+
+- **内存路由自动缓存**：常规工作区（`shared` 与 `dedicated`）的路由凭证最长有效 15 分钟，SDK 按 `(namespace, identity, isolation)` 键在内存中复用并提前续期，稳态请求对主节点零开销。
+- **`401` / `503` 失效驱逐与只读安全重试**：当工作区刚刚完成热迁移、路由令牌到期或目标节点进入排空状态时，Worker 会返回 `401` 或 `503`。SDK 会立即清除该条过期缓存：对于幂等的只读 `GET` 请求（如读取文件、列目录、查询状态），SDK 会自动重新向主节点解析新地址并无感重试一次；对于非幂等的写入或命令执行，SDK 清除旧缓存后将错误抛回调用方，方便业务先查询任务或文件落盘状态再决定是否重发。
+- **`ephemeral` 单次 `one_shot` 路由**：当请求声明 `ephemeral` 或 `stateless` 一次性隔离时，主节点根据各台 Worker 的实时并发余量挑选最空闲主机，并在路由响应中标记 `one_shot: true`。SDK 用完即弃、绝不缓存，使高并发评测流量天然均匀铺满整个集群。
+
+## 工作区在线点对点热迁移
+
+计划对某台计算节点升级内核、更换磁盘或缩容下线前，可通过在线点对点（P2P）热迁移将该节点上的工作区平滑搬离。整个过程分三步自动完成：
+
+1. **排空目标工作区在途任务**：源宿主机暂停被迁移工作区的新请求准入，等待正在运行的命令或容器执行完毕并安全刷盘。
+2. **宿主机间点对点压缩流直传**：源宿主机将工作区目录树直接以压缩归档流推送给目标宿主机，不经过主节点落盘中转。
+3. **原子切换路由归属**：目标宿主机校验落盘完成后，主节点在事务中将工作区归属原子切换至目标节点卷，并使旧节点租约失效；SDK 下一次请求自动路由至新机器。
+
+你可以迁移整台源节点的全部工作区，或者只按 `--namespace` 迁移某个业务空间，也可以按 64 位 SHA-256 `identity_hash` 迁移单个大租户：
+
+<Tabs items={["CLI", "Python", "Node.js", "Go"]}>
+<Tab value="CLI">
+
+```bash
+# 1. 查看集群节点 ID（例如源节点 node_worker_a1b2，目标节点 node_worker_c3d4）
+sudo runbox status
+
+# 2. 迁移源节点上的全部工作区（省略 --to 时，主节点会自动挑选空间充足的健康节点）
+sudo runbox relocate --from node_worker_a1b2 --to node_worker_c3d4
+
+# 3. 仅迁移指定业务空间（bi-reports）或单个身份哈希
+sudo runbox relocate --from node_worker_a1b2 --to node_worker_c3d4 --namespace bi-reports
+```
+
+</Tab>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+with AdminClient("https://server1.example.com:8099", os.environ["RUNBOX_TOKEN"]) as admin:
+    # 1. 先将源节点设为排空状态，不再接收新创建的用户工作区
+    admin.drain_node("node_worker_a1b2")
+
+    # 2. 触发在线点对点流式热迁移（可按需传入 namespace 或 identity_hash 缩小范围）
+    result = admin.migrate_workspaces(
+        "node_worker_a1b2",
+        target_node_id="node_worker_c3d4",
+    )
+    print(f"moved={result['moved']} workspaces ({result['bytes']} bytes) -> {result['target_node_id']}")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'https://server1.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+// 1. 排空源节点，阻止新身份继续落在该机器上
+await admin.drainNode('node_worker_a1b2')
+
+// 2. 在线流式热迁移工作区到目标节点（可选附带 namespace 或 identity_hash）
+const result = await admin.migrateWorkspaces('node_worker_a1b2', {
+  target_node_id: 'node_worker_c3d4',
+})
+console.log(`moved=${result.moved} workspaces (${result.bytes} bytes) -> ${result.target_node_id}`)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "https://server1.example.com:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. 排空待维护节点
+	if err := admin.DrainNode(ctx, "node_worker_a1b2"); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. 点对点流式热迁移工作区（可按需设置 Namespace 或 IdentityHash）
+	res, err := admin.MigrateWorkspaces(ctx, "node_worker_a1b2", runbox.WorkspaceMigration{
+		TargetNodeID: "node_worker_c3d4",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("moved=%d workspaces (%d bytes) -> %s\n", res.Moved, res.Bytes, res.TargetNodeID)
+}
+```
+
+</Tab>
+</Tabs>
+
+## 节点意外故障与数据安全边界
+
+当某台 Worker 宿主机因断电、内核崩溃或网络闪断意外失联时，**Runbox 绝不会把已绑定在该节点上的老用户静默路由到另一台机器的空白目录上**。
+
+原因很直观：如果用户 `alice` 已经在 `worker2` 的工作区里生成了代码仓库、SQLite 文件或编译中间产物，网络抖动期间一旦把她的后续写入切到 `worker3` 的空目录，用户代码会立刻找不到文件或写出残缺产物；等 `worker2` 恢复上线后还会产生双写脑裂。因此，集群严格遵循以下故障隔离与恢复原则：
+
+- **新业务与无状态流量不受影响**：故障期间，全新首次访问的 `identity` 以及所有 `ephemeral` / `stateless` 一次性任务会自动避开失联节点，正常调度到其余健康 Worker。
+- **短暂断电或网络中断恢复**：存量归属该节点的工作区请求会明确收到 `503` 暂不可用响应。直接修复网络或重启原宿主机即可；`runboxd` 启动后会校验本地 `.runbox-volume` 卷 UUID，自动与主节点续上心跳并立即恢复存量工作区读写。
+- **主板或硬盘永久损坏恢复**：
+  1. **物理隔离旧机器（Fencing）**：确保故障旧机彻底下电或吊销其网络/磁盘写权限，防止旧机意外复活造成双写，并在管理台移除失效旧节点记录。
+  2. **按卷备份还原并重新入群**：在替换的新宿主机上安装同版本 Runbox，停止服务后使用 `tar --numeric-owner` 还原最近一次备份的 `.runbox-volume`、`state/`、`workspaces/` 与 `spaces/` 目录（操作步骤见[数据目录结构与备份恢复](/guide/deploy)），随后执行 `runbox join` 重新接入集群。

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Reference macOS LaunchDaemon template (managed automatically by `runbox start|restart`). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.xyun.runboxd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/runboxd</string>
+    <string>--env-file</string>
+    <string>/etc/runbox/runboxd.env</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Library/Logs/Runbox/runboxd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Library/Logs/Runbox/runboxd.log</string>
+</dict>
+</plist>

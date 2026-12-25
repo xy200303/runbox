@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const {
@@ -13,7 +14,7 @@ const {
 } = process.env
 if (!base?.startsWith('https://127.0.0.1:') || !admin || !credential)
   throw new Error('Use tests/integration/test_admin.py')
-const out = 'output/v040-linux/admin-screens'
+const out = join(tmpdir(), 'runbox-admin-screens')
 await mkdir(out, { recursive: true })
 const browser = await chromium.launch({
   headless: true,
@@ -29,7 +30,6 @@ try {
   const page = await ctx.newPage()
   const errors = []
   let leaked = false
-  // Keep clipboard writes inside the isolated test page.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', {
       value: {
@@ -87,7 +87,8 @@ try {
   await heading('运行概览')
   console.log(role, 'login, SSE and session restoration passed')
   if (role === 'controller') {
-    await nav('租户与身份')
+    await nav('运行负载')
+    await click('工作区与身份')
     await page.getByRole('combobox').selectOption('acme')
     await page.getByRole('columnheader', { name: '节点', exact: true }).first().waitFor()
     await page.locator('table').first().locator('tbody tr').nth(2).waitFor()
@@ -118,7 +119,7 @@ try {
     )
     await click('关闭', dlg)
     console.log('controller namespace policy, identity inheritance and restoration passed')
-    await nav('后台任务')
+    await click('后台任务')
     await heading('后台任务')
     await page.getByText('other', { exact: true }).waitFor()
     const scoped = page.getByRole('row').filter({ hasText: 'acme' })
@@ -127,13 +128,14 @@ try {
     await page.getByText('已取消', { exact: true }).first().waitFor()
     await screen('tasks')
     console.log('controller tenant view, Worker ownership and remote task stop passed')
-    await nav('节点')
+    await nav('集群节点')
     await page.getByText('待审批', { exact: true }).waitFor()
     await screen('nodes')
     await click('批准')
     await click('批准节点', dlg)
     await page.getByText('已就绪', { exact: true }).nth(1).waitFor()
     await click('添加 Worker')
+    await dlg.getByLabel('启动方式').selectOption('docker')
     await dlg.locator('input[type=url]').fill('https://worker-03.example.com')
     await screen('add')
     await click('生成加入命令')
@@ -152,10 +154,11 @@ try {
     await click('关闭', dlg)
     assert.equal(await page.locator('pre.command').count(), 0)
     await click('添加 Worker')
+    await dlg.getByLabel('启动方式').selectOption('docker')
     await dlg.getByRole('checkbox').uncheck()
     await click('生成加入命令')
     const injected = await page.locator('pre.command').textContent()
-    assert.ok(!injected.includes(credential) && injected.includes('-e RUNBOX_JOIN_TOKEN '))
+    assert.ok(!injected.includes(credential) && injected.includes('-e RUNBOX_JOIN_TOKEN'))
     await click('关闭', dlg)
     await click('添加 Worker')
     const endpoint = process.env.RUNBOX_TEST_ENDPOINT
@@ -186,7 +189,6 @@ try {
     await click('批准节点', dlg)
     await page.getByText('已就绪', { exact: true }).nth(2).waitFor()
     console.log('generated native command joined third Worker, tracked and approved')
-    // A separate tab must discard a rendered credential when the controller broadcasts rotation.
     const second = await ctx.newPage()
     second.setDefaultTimeout(15000)
     await second.goto(base + '/#nodes')
@@ -206,15 +208,16 @@ try {
     await second.close()
     console.log('controller approval, join commands, copy and cross-tab rotation passed')
   } else {
-    await nav('租户与身份')
+    await nav('运行负载')
+    await click('工作区与身份')
     await page.getByRole('combobox').selectOption('acme')
     await page.locator('table').first().waitFor()
-    await nav('后台任务')
+    await click('后台任务')
     await heading('后台任务')
     await click('停止')
     await click('停止任务', dlg)
     await page.getByText('已取消', { exact: true }).waitFor()
-    await nav('资源配置')
+    await click('全局容量与清理')
     await page.locator('#max_queue').fill('13')
     await click('保存更改')
     await page.getByText('配置已生效。').waitFor()
@@ -223,20 +226,21 @@ try {
     await page.waitForFunction(() => document.querySelector('#max_queue')?.value === '')
     console.log('standalone namespace, task stop, settings and rollback passed')
   }
-  await nav('访问令牌')
-  await click('创建 Token')
-  await click('创建', dlg)
+  await nav('业务空间与密钥')
+  await click('新建业务空间密钥')
+  await dlg.locator('input[required]').fill('bi-test')
+  await click('创建并生成 RUNBOX_TOKEN', dlg)
   await page.locator('.secret-output').waitFor()
   await click('已保存')
   await page.locator('.secret-output').waitFor({ state: 'detached' })
   await page.getByRole('button', { name: '撤销', exact: true }).first().click()
-  await click('撤销 Token', dlg)
+  await click('撤销空间密钥', dlg)
   await page.getByText('已撤销', { exact: true }).first().waitFor()
-  await nav('审计日志')
+  await click('审计记录')
   await page.getByText('token.revoke', { exact: true }).first().waitFor()
   await page.getByTitle('深色模式').click()
   await page.getByTitle('Switch to English').click()
-  await heading('Audit log')
+  await heading('Audit Log')
   await screen('audit-dark')
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('[data-slot=sidebar-trigger]').click()
@@ -253,15 +257,17 @@ try {
   await click('Sign out')
   await heading('Sign in to Runbox Admin')
   assert.ok(!(await ctx.cookies()).some((c) => c.name === '__Host-runbox'))
-  console.log(role, 'token create/revoke, audit, dark mode, English, mobile and sign-out passed')
+  console.log(
+    role,
+    'space token create/revoke, audit, dark mode, English, mobile and sign-out passed'
+  )
   await page.setViewportSize({ width: 1280, height: 850 })
   await page.locator('#credential').fill(process.env.RUNBOX_TEST_READONLY)
   await click('Sign in')
   await heading('Resource settings')
   assert.ok(await page.locator('#max_queue').isDisabled())
   assert.equal(await page.getByRole('button', { name: 'Save changes' }).count(), 0)
-  assert.equal(await page.getByRole('link', { name: 'Tokens', exact: true }).count(), 0)
-  assert.equal(await page.getByRole('link', { name: 'Audit log', exact: true }).count(), 0)
+  assert.equal(await page.getByRole('link', { name: 'Spaces & Tokens', exact: true }).count(), 0)
   await click('Sign out')
   await heading('Sign in to Runbox Admin')
   console.log(role, 'read-only login after account switch and permission-based navigation passed')
@@ -272,7 +278,8 @@ try {
     await page.getByText('Live', { exact: true }).waitFor()
     await page.getByText('acme', { exact: true }).first().waitFor()
     assert.equal(await page.getByRole('link', { name: 'Nodes', exact: true }).count(), 0)
-    await nav('Workspaces')
+    await nav('Workloads')
+    await click('Workspaces')
     assert.equal(await page.getByRole('button', { name: 'Default policy' }).count(), 0)
     await page.getByRole('combobox').selectOption('acme')
     await click('Namespace policy')
@@ -280,7 +287,7 @@ try {
     assert.ok(await dlg.locator('#policy-max_upload_bytes').isDisabled())
     assert.equal(await dlg.getByRole('button', { name: 'Save policy' }).count(), 0)
     await click('Close', dlg)
-    await nav('Jobs')
+    await click('Background Jobs')
     await heading('Jobs')
     await page.getByRole('columnheader', { name: 'Worker', exact: true }).waitFor()
     await page.locator('tbody tr').nth(3).waitFor()

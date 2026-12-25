@@ -1,0 +1,90 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/xy200303/runbox/internal/shared/caller"
+	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func (s *Service) CreateSession(ctx context.Context, id sandbox.Identity, opts sandbox.SessionOptions) (sandbox.Session, error) {
+	var empty sandbox.Session
+	switch opts.Runtime {
+	case "shell", "python", "node":
+	default:
+		return empty, sandbox.BadRequest("expected runtime shell, python or node")
+	}
+	lifetime, err := commandTimeout(opts.LifetimeSeconds)
+	if err != nil {
+		return empty, sandbox.BadRequest("invalid lifetime_seconds")
+	}
+	idle, err := commandTimeout(opts.IdleTimeoutSeconds)
+	if err != nil {
+		return empty, sandbox.BadRequest("invalid idle_timeout_seconds")
+	}
+	if lifetime == 0 {
+		lifetime = s.opts.MaxTimeout
+	}
+	if idle == 0 {
+		idle = time.Minute
+	}
+	run, err := s.reserve(ctx, id, opts.Runtime, lifetime)
+	if err != nil {
+		return empty, err
+	}
+	if n := run.budget.SessionLifetimeSeconds; n > 0 {
+		run.spec.Timeout = min(run.spec.Timeout, time.Duration(n)*time.Second)
+	}
+	if n := run.budget.SessionIdleSeconds; n > 0 {
+		idle = min(idle, time.Duration(n)*time.Second)
+	}
+	return s.sessions.Start(ctx, s.work.ctx, run.key, opts.Runtime, run.spec, min(idle, run.spec.Timeout), run.release)
+}
+
+func (s *Service) Sessions(ctx context.Context, id sandbox.Identity) ([]sandbox.Session, error) {
+	c, err := caller.ResolveContext(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.sessions.List(c.Key()), nil
+}
+
+func (s *Service) Session(ctx context.Context, id sandbox.Identity, sessionID string) (sandbox.Session, error) {
+	c, err := caller.ResolveContext(ctx, id)
+	if err != nil {
+		return sandbox.Session{}, err
+	}
+	return s.sessions.Get(c.Key(), sessionID)
+}
+
+func (s *Service) CloseSession(ctx context.Context, id sandbox.Identity, sessionID string) (sandbox.Session, error) {
+	c, err := caller.ResolveContext(ctx, id)
+	if err != nil {
+		return sandbox.Session{}, err
+	}
+	return s.sessions.Close(ctx, c.Key(), sessionID)
+}
+
+func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionID string, req sandbox.SessionCode) (sandbox.Result, error) {
+	var empty sandbox.Result
+	c, err := caller.ResolveContext(ctx, id)
+	if err != nil {
+		return empty, err
+	}
+	if strings.TrimSpace(req.Code) == "" || strings.ContainsRune(req.Code, 0) {
+		return empty, sandbox.BadRequest("expected nonempty session code without NUL")
+	}
+	if int64(len(req.Code)) > s.opts.MaxCommandBytes {
+		return empty, sandbox.TooLarge("session code exceeds the command limit")
+	}
+	timeout, err := commandTimeout(req.TimeoutSeconds)
+	if err != nil {
+		return empty, err
+	}
+	if timeout == 0 {
+		timeout = s.opts.DefaultTimeout
+	}
+	return s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, min(timeout, s.opts.MaxTimeout))
+}

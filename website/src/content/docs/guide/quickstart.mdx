@@ -1,112 +1,88 @@
 ---
 icon: Rocket
 title: 快速开始
-description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go 执行命令并下载产物。
+description: 在 Linux、macOS 或 Windows 上一键安装 Runbox，检查服务状态，并用 Python、Node.js、Go 或 cURL 跑通代码执行与文件下载。
 ---
 
-准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。以下命令在同一个终端中执行，以便后续请求读取密钥。
+你的 AI Agent 或后端应用需要一个安全的 Linux 环境来写代码、跑命令、生成 PDF 或图表，下次同一个用户回来文件还在。Runbox 就是装在你自己服务器上的这个沙箱服务。
 
-## 1. 安装宿主机服务或启动单容器
+准备一台装有 Docker（Docker Engine、Docker Desktop、OrbStack 或 Colima）的机器即可开始。安装完成后，单端口 `:8099` 同时提供沙箱 API 与网页管理台。
 
-在 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上先执行单行安装命令（国内服务器直接走 Gitee 高速源，全程显示下载进度条，进入双语交互向导后会自动检测端口占用并可一键安装 Docker 与镜像加速源）：
+## 1. 一键安装宿主机服务
+
+安装脚本会自动识别操作系统与 CPU 架构（`amd64` / `arm64`），完成校验与系统服务注册，并打开交互式配置向导。
+
+<Tabs items={["Linux / macOS", "Windows PowerShell"]} groupId="runbox-os" persist>
+<Tab value="Linux / macOS">
 
 ```bash
+# 国内高速源（Gitee 分片镜像，支持 .deb / .rpm 与 macOS .tar.gz）
 curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+
+# 海外源（GitHub Release）
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 ```
 
-海外主机可改用 GitHub 源：`curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh`。若默认 `8099` 端口被占用，可在向导中直接输入新端口号（或传 `--port 18099`）。向导完成后，读取本机自动生成的业务密钥并查看状态：
+</Tab>
+<Tab value="Windows PowerShell">
+
+```powershell
+# 国内高速源（Gitee 分片镜像，支持 Windows x64 / ARM64 .zip）
+irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
+
+# 海外源（GitHub Release）
+irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
+```
+
+</Tab>
+</Tabs>
+
+在自动化脚本或云服务器初始化（cloud-init）中，传入无人值守参数即可跳过交互直接启动服务：
+
+```bash
+# Linux / macOS 无人值守安装（Linux 新机可额外加 --with-docker 自动装好 Docker Engine）
+sudo sh install.sh -y --port 8099 --image full
+```
+
+```powershell
+# Windows PowerShell 无人值守安装
+.\install.ps1 -NonInteractive -Port 8099 -Image full
+```
+
+如果机器上已经装过旧版 Runbox，重跑同一条安装命令会自动执行无损平滑升级，保留 `runboxd.env` 配置文件、所有业务密钥、监听端口与已有用户工作目录，并自动复用本机 Docker 已配置的镜像加速源。
+
+## 2. 检查服务状态与获取主密钥
+
+装机完成后，系统会自动生成一把主 `RUNBOX_TOKEN`。保持当前终端打开，导出主密钥并检查宿主机守护进程与容器池状态：
+
+<Tabs items={["Linux / macOS", "Windows PowerShell"]} groupId="runbox-os" persist>
+<Tab value="Linux / macOS">
 
 ```bash
 export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 sudo runbox status
+curl -fsS http://127.0.0.1:8099/ready
 ```
 
-如果在本地开发机直接体验单容器模式，请运行以下命令：
+</Tab>
+<Tab value="Windows PowerShell">
 
-```bash
-export RUNBOX_TOKEN="$(openssl rand -hex 32)"
-
-docker run -d --name runbox \
-  --read-only \
-  --tmpfs /tmp:rw,exec,nosuid,size=512m \
-  --cap-drop ALL \
-  --cap-add CHOWN --cap-add FOWNER --cap-add SETUID \
-  --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add KILL \
-  --security-opt no-new-privileges:true \
-  -p 127.0.0.1:8099:8099 \
-  --cpus 2 --memory 2g --pids-limit 256 \
-  -e RUNBOX_TOKEN \
-  -v runbox-050-data:/workspace \
-  xy200303/runbox:v0.5.1
+```powershell
+$env:RUNBOX_TOKEN = (runbox token --raw)
+runbox status
+irm http://127.0.0.1:8099/ready
 ```
 
-```bash
-curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"0.5.1","uptime_seconds":2}
-```
+</Tab>
+</Tabs>
 
-上面默认使用固定版本的 full 镜像。宿主机模式下可随时运行 `sudo runbox pull minimal --save` 切换工具集，国内环境可执行 `sudo runbox mirror --reload` 配置镜像加速源。完整工具清单见[部署与加固](/guide/deploy)。
+当 `/ready` 返回 `{"status":"ready"}` 时，沙箱已就绪。你也可以在浏览器打开 `http://127.0.0.1:8099/admin/`，粘贴刚才的 `RUNBOX_TOKEN` 登录网页管理台，实时查看容器池、磁盘余量与活跃任务。
 
-| 版本标签 | 滚动标签 | 适合 |
-| --- | --- | --- |
-| `v0.5.1-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
-| `v0.5.1-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
-| `v0.5.1` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
+## 3. 跑通完整流程：写代码、执行命令、下载产物
 
-## 2. 执行命令
+下面以终端用户 `alice` 的身份完成一次典型调用：在她的工作区写入一段数据分析脚本 `report.py`，在 Linux 容器内运行脚本生成 `out/summary.csv`，读取标准输出，再把生成的 CSV 文件下载回本地。
 
-为请求指定身份 `alice`。后续使用同一身份，就能继续访问这个工作区。
-
-```bash
-curl -fsS http://localhost:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_TOKEN" \
-  -H "X-Runbox-Identity: alice" \
-  -H "Content-Type: application/json" \
-  -d '{"command":"echo hello from runbox"}'
-```
-
-```json
-{"exit_code":0,"stdout":"hello from runbox\n","files":[],"duration_ms":3}
-```
-
-需要租户 + 用户两层结构时，换成 `X-Runbox-Namespace` 与 `X-Runbox-Identity` 这一对，规则见[身份模型](/guide/identity)。
-
-## 3. 产出文件并按路径取回
-
-```bash
-curl -fsS http://localhost:8099/v1/exec \
-  -H "Authorization: Bearer $RUNBOX_TOKEN" \
-  -H "X-Runbox-Identity: alice" \
-  -H "Content-Type: application/json" \
-  -d '{"command":"mkdir -p out && echo hello > out/report.txt"}'
-```
-
-响应里的 `files` 会带上工作区相对路径 `out/report.txt`，直接按路径下载：
-
-```bash
-curl -fsS "http://localhost:8099/v1/path?path=out/report.txt" \
-  -H "Authorization: Bearer $RUNBOX_TOKEN" \
-  -H "X-Runbox-Identity: alice"
-```
-
-目录或一批文件打成一个 tar：
-
-```bash
-curl -fsS "http://localhost:8099/v1/archive?path=out" \
-  -H "Authorization: Bearer $RUNBOX_TOKEN" \
-  -H "X-Runbox-Identity: alice" \
-  -o artifacts.tar
-```
-
-没有 `file_id` 这一层。上传返回路径，产物按路径取，中间文件同样按路径取。
-
-## 4. 用 SDK
-
-在同一个终端中安装你需要的 SDK。示例从环境变量读取上一步生成的密钥。使用 Node.js 时请选择 ES 模块，Go 示例应放在已初始化的 Go 模块中。
-
-以下代码在 `alice` 的工作区里执行命令。变量 `sandbox` 是连到 8099 端口的 `Client` 实例。要查看设置或管理权限，请看 [Client 与 AdminClient](/guide/clients)。
-
-<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
 <Tab value="Python">
 
 ```bash
@@ -122,9 +98,26 @@ sandbox = Client(
     token=os.environ["RUNBOX_TOKEN"],
     identity="alice",
 )
-sandbox.write_text("hello.py", "print(6 * 7)")
-result = sandbox.exec("python3 hello.py")
-print(result["stdout"])
+
+# 1. 写入 Python 脚本到 alice 的持久工作区
+sandbox.write_text(
+    "report.py",
+    "import os\n"
+    "os.makedirs('out', exist_ok=True)\n"
+    "rows = [('plan', 'users'), ('pro', 128), ('team', 42)]\n"
+    "with open('out/summary.csv', 'w', encoding='utf-8') as f:\n"
+    "    f.write('\\n'.join(f'{k},{v}' for k, v in rows) + '\\n')\n"
+    "print('total_users =', 128 + 42)\n",
+)
+
+# 2. 在沙箱容器内运行脚本并检查退出码
+result = sandbox.exec("python3 report.py")
+if result["exit_code"] != 0:
+    raise RuntimeError(result["stdout"])
+print(result["stdout"])  # total_users = 170
+
+# 3. 将生成的产物下载到本地磁盘
+sandbox.download_path("out/summary.csv", "summary.csv")
 ```
 
 </Tab>
@@ -143,63 +136,137 @@ const sandbox = new Client({
   identity: 'alice',
 })
 
-const result = await sandbox.exec('python3 -c "print(6 * 7)"')
-console.log(result.stdout)
+// 1. 写入脚本到 alice 的持久工作区
+await sandbox.writeText(
+  'report.py',
+  [
+    'import os',
+    "os.makedirs('out', exist_ok=True)",
+    "with open('out/summary.csv', 'w', encoding='utf-8') as f:",
+    "    f.write('plan,users\\npro,128\\nteam,42\\n')",
+    "print('total_users =', 128 + 42)",
+  ].join('\n'),
+)
+
+// 2. 运行命令并读取标准输出
+const result = await sandbox.exec('python3 report.py')
+if (result.exit_code !== 0) {
+  throw new Error(result.stdout)
+}
+console.log(result.stdout) // total_users = 170
+
+// 3. 下载生成的文件到本地
+await sandbox.downloadPath('out/summary.csv', 'summary.csv')
 ```
 
 </Tab>
 <Tab value="Go">
 
 ```bash
-go get github.com/xy200303/runbox/sdk/go
+go get github.com/xy200303/runbox/sdk/go@latest
 ```
 
 ```go
 package main
 
 import (
-    "context"
-    "fmt"
-    "os"
-    runbox "github.com/xy200303/runbox/sdk/go"
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 func main() {
-    sandbox, err := runbox.NewClient(runbox.ClientOptions{
-        BaseURL: "http://127.0.0.1:8099",
-        Token: os.Getenv("RUNBOX_TOKEN"),
-        Identity: runbox.NewIdentity("alice"),
-    })
-    if err != nil { panic(err) }
-    result, err := sandbox.Run(context.Background(),
-        runbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
-    if err != nil { panic(err) }
-    fmt.Println(result.Stdout)
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. 写入脚本到 alice 的持久工作区
+	script := "import os\n" +
+		"os.makedirs('out', exist_ok=True)\n" +
+		"open('out/summary.csv', 'w').write('plan,users\\npro,128\\nteam,42\\n')\n" +
+		"print('total_users =', 128 + 42)\n"
+	if err := sandbox.WriteText(ctx, "report.py", script); err != nil {
+		panic(err)
+	}
+
+	// 2. 运行命令并检查退出码
+	result, err := sandbox.Run(ctx, runbox.ExecRequest{Command: "python3 report.py"})
+	if err != nil {
+		panic(err)
+	}
+	if result.ExitCode != 0 {
+		panic(result.Stdout)
+	}
+	fmt.Print(result.Stdout) // total_users = 170
+
+	// 3. 下载产物到本地文件
+	if _, err := sandbox.DownloadToFile(ctx, runbox.Identity{}, "out/summary.csv", "summary.csv"); err != nil {
+		panic(err)
+	}
 }
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. 写入脚本到 alice 的持久工作区
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=report.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'import os\nos.makedirs("out", exist_ok=True)\nopen("out/summary.csv", "w").write("plan,users\\npro,128\\nteam,42\\n")\nprint("total_users =", 128 + 42)\n'
+
+# 2. 在沙箱内运行脚本，返回 exit_code、stdout 与 out/ 产物列表
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 report.py"}'
+
+# 3. 直接从宿主机高速通道下载生成的文件
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/summary.csv" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o summary.csv
 ```
 
 </Tab>
 </Tabs>
 
-## 5. 从源码构建
+后续请求只要携带同一把 `RUNBOX_TOKEN` 和 `identity="alice"`，就能继续读写 `report.py` 与 `out/summary.csv`。需要一次性把整个目录打包取回时，调用 `download_archive(["out"], "out.tar")`（或 `GET /v1/archive?path=out`）即可。
 
-使用 Docker Compose 从源码构建，Go 编译在构建容器中完成。UID 隔离需要 Linux。
+## 4. 按场景选对镜像与隔离档位
 
-```bash
-git clone https://github.com/xy200303/runbox.git
-cd runbox
-cp .env.example .env
-# 用 openssl rand -hex 32 生成密钥，把结果填入 .env 的 RUNBOX_TOKEN
-docker compose up -d --build
-```
+Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save` 即可切换宿主机默认镜像，也可以为不同业务空间单独指定镜像：
 
-构建后，先通过 `GET /v1/capabilities` 确认服务端能力；也可以在仓库根目录执行 `make package` 直接生成 `.deb` 与 `.rpm` 宿主机安装包。
+| 镜像档位 | 版本标签 | 预装环境与适用场景 |
+| --- | --- | --- |
+| `minimal` | `v0.6.0-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
+| `toolbox` | `v0.6.0-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
+| `full` | `v0.6.0` | 完整预装中文 XeLaTeX、LibreOffice、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
+
+同时，宿主机容器池支持三种容器隔离形态，无需改动业务代码即可按空间策略或按单次调用切换：
+
+| 隔离档位 | 容器生命周期 | 适用场景 |
+| --- | --- | --- |
+| `shared`（默认） | 常驻热容器，多用户按独立 Linux UID 与 `0700` 目录隔离 | 内部 Agent、报表生成、高频短命令，零冷启动开销 |
+| `dedicated` | 每个 `identity` 独占一个容器，空闲超时自动休眠回收，下次执行自动唤醒 | 需要持久后台进程或单用户内存隔离的交互式开发环境 |
+| `ephemeral` | 单次执行独占断网容器（`--network=none`），支持预热池与 gVisor `runsc`，用完即毁 | 在线评测（OJ）、运行外部用户提交的不可信代码 |
 
 ## 下一步
 
-- [Runbox 的工作原理](/guide/architecture) · 从编译一份 PDF 看懂单机、集群和工作区。
-- [Agent 接入](/guide/agent) · 流式执行、后台任务、终端、补丁与 MCP。
-- [编译中文 LaTeX](/guide/latex) · 从写入源文件到下载 PDF。
-- [身份模型](/guide/identity) · 两种身份写法、规范化、UID 分配与隔离边界。
-- [HTTP 接口](/guide/api) · 执行、上传、下载、会话与权限。
-- [部署与加固](/guide/deploy) · 数据卷、能力集和网络策略。
+- [Runbox 的工作原理](/guide/architecture)：2 分钟看懂业务空间、用户身份、单端口双通道与多机集群选路。
+- [多语言 SDK（Client 与 AdminClient）](/guide/clients)：连接池复用、错误处理与 Python / Node.js / Go 方法全量对照表。
+- [业务空间与 RUNBOX_TOKEN](/guide/tokens)：在一台服务器上用不同密钥隔离多个后端业务的目录、容器与配额。
+- [文件读写与归档](/guide/files)：流式上传大文件、区间断点下载、结构化行编辑与 Tar 打包。
+- [Agent 接入指南](/guide/agent)：流式日志、有状态解释器会话、后台任务、WebSocket 终端与官方 MCP。
+- [沙箱 HTTP API 参考](/guide/api)、[管理端 Admin API 参考](/guide/admin-api) 与 [CLI 与配置参考](/guide/cli-config)：查阅完整接口字段、命令参数与环境变量。

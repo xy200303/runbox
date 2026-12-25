@@ -1,0 +1,439 @@
+---
+icon: Blocks
+title: "SDKs: Client & AdminClient"
+description: Install and configure the official Python, Node.js/TypeScript, and Go SDKs—covering connection pooling, per-user handles, isolation overrides, cluster routing, typed errors, and the full method matrix.
+---
+
+Runbox ships official SDKs for Python, Node.js (native ESM with full TypeScript types), and pure Go. All three include HTTP connection pooling, zero-buffering file streams, automatic cluster route caching, WebSocket PTY terminals, and official MCP client sessions.
+
+## Installation and runtime requirements
+
+| Language | Runtime requirement | Install command | Notes |
+| --- | --- | --- | --- |
+| Python | Python 3.9+ | `python -m pip install runbox-sdk` | Install `python -m pip install "runbox-sdk[mcp]"` to use the `/mcp` client helper |
+| Node.js / TypeScript | Node.js 18+ | `npm install runbox-sdk` | Native ESM package with bundled `.d.ts` types, WebSocket terminal, and MCP client |
+| Go | Go 1.26+ | `go get github.com/xy200303/runbox/sdk/go@latest` | Pure Go (`CGO_ENABLED=0`), concurrency-safe across goroutines |
+
+## `Client` vs. `AdminClient`
+
+Both clients connect to unified port `:8099` by default, cleanly separating data-plane execution from control-plane administration:
+
+| Client class | Who uses it | Target endpoints | Credential | Sends workspace identity? |
+| --- | --- | --- | --- | --- |
+| `Client` (data plane) | Product backends & AI agents | `/v1/*`, `/mcp`, `/health`, `/ready`, `/metrics` | Business space `rb_<space>_...` token or Master `RUNBOX_TOKEN` | Yes (`X-Runbox-Identity`) |
+| `AdminClient` (control plane) | Ops scripts & internal platforms | `/admin/v1/*` | Host Master `RUNBOX_TOKEN` or scoped `admin` token | Never |
+
+Below, an ops script provisions a dedicated `bi` space token with `AdminClient`, and the application backend connects to that space with `Client`:
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient, Client
+
+# 1. Platform / ops side (optional): mint an isolated 4C4G space token
+with AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"]) as admin:
+    bi_space = admin.create_space_token(
+        "bi",
+        workspace_dir="/data/bi",
+        isolated=True,
+        image="full",
+        cpus=4,
+        memory_mb=4096,
+    )
+
+# 2. Application side: pass only base_url + token + identity
+with Client(
+    base_url="http://127.0.0.1:8099",
+    token=bi_space["token"],
+    identity="alice",
+) as sandbox:
+    result = sandbox.exec("python3 -c 'print(6 * 7)'")
+    print(result["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+import { AdminClient, Client } from 'runbox-sdk'
+
+// 1. Platform / ops side (optional): mint an isolated space token
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN!,
+})
+const biSpace = await admin.createSpaceToken({
+  name: 'bi',
+  workspace_dir: '/data/bi',
+  isolated: true,
+  image: 'full',
+  cpus: 4,
+  memory_mb: 4096,
+})
+
+// 2. Application side: pass only baseUrl + token + identity
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: biSpace.token,
+  identity: 'alice',
+})
+const result = await sandbox.exec("python3 -c 'print(6 * 7)'")
+console.log(result.stdout)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+
+	// 1. Platform / ops side (optional): mint an isolated space token
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		panic(err)
+	}
+	biSpace, err := admin.CreateSpaceToken(ctx, runbox.SpaceSpec{
+		Name:         "bi",
+		WorkspaceDir: "/data/bi",
+		Isolated:     true,
+		Image:        "full",
+		CPUs:         4,
+		MemoryMB:     4096,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 2. Application side: pass only BaseURL + Token + Identity
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    biSpace.Token,
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		panic(err)
+	}
+	result, err := sandbox.Run(ctx, runbox.ExecRequest{Command: "python3 -c 'print(6 * 7)'"})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Print(result.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
+
+## Connection pooling and per-user identity handles
+
+In a backend serving hundreds or thousands of users, **do not instantiate a brand-new `Client` per incoming HTTP request**. Create one long-lived `Client` per business space at process startup so all requests share the underlying TCP connection pool and cluster route cache, then select the logged-in user's `identity` (and optional `namespace`) per call:
+
+- **Python**: construct `Client(base_url, token=...)` without a default `identity` and pass `identity=Identity("user_42")` or `Identity("user_42", namespace="acme")` on each call.
+- **Node.js**: construct one shared `Client` and pass `{ identity: { identity: 'user_42', namespace: 'acme' } }` per operation.
+- **Go**: call `poolClient.WithIdentity(runbox.NewIdentity("user_42"))` (or `runbox.ScopedIdentity("acme", "user_42")`), which returns a zero-allocation shallow copy sharing the same `*http.Client` and route cache.
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+from runbox import Client, Identity
+
+# Initialize once at process startup to share urllib3 connection pools
+sandbox_pool = Client("http://127.0.0.1:8099", token=SPACE_TOKEN)
+
+def run_for_user(tenant_id: str, user_id: str, code: str) -> str:
+    who = Identity(user_id, namespace=tenant_id)
+    sandbox_pool.write_text("main.py", code, identity=who)
+    res = sandbox_pool.exec("python3 main.py", identity=who)
+    return res["stdout"]
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+import { Client } from 'runbox-sdk'
+
+// Initialize once at process startup
+const sandboxPool = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+export async function runForUser(tenantId: string, userId: string, code: string) {
+  const who = { identity: userId, namespace: tenantId }
+  await sandboxPool.writeText('main.py', code, who)
+  const res = await sandboxPool.exec('python3 main.py', { identity: who })
+  return res.stdout
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+// poolClient is created once at startup and shared safely across goroutines
+func runForUser(ctx context.Context, poolClient *runbox.Client, tenantID, userID, code string) (string, error) {
+	userBox := poolClient.WithIdentity(runbox.ScopedIdentity(tenantID, userID))
+	if err := userBox.WriteText(ctx, "main.py", code); err != nil {
+		return "", err
+	}
+	res, err := userBox.Run(ctx, runbox.ExecRequest{Command: "python3 main.py"})
+	if err != nil {
+		return "", err
+	}
+	return res.Stdout, nil
+}
+```
+
+</Tab>
+</Tabs>
+
+## Switching isolation tiers and cluster mode
+
+You can derive lightweight views targeting specific container tiers without creating extra HTTP pools, and enable automatic multi-host cluster routing with a single flag:
+
+- **Container isolation views**: switch seamlessly between `shared` (warm resident container), `dedicated` (per-identity Wake-on-Traffic container), `ephemeral` (one-shot `--network=none` container mounted to the user's persistent workspace), and `stateless ephemeral` (one-shot blank `--network=none` container from the warm standby pool).
+- **Cluster mode**: point `base_url` at the cluster Server and set `cluster=True` / `cluster: true` / `Cluster: true`. Production clusters require HTTPS endpoints by default; set `allow_http_cluster` (`allowHttpCluster` / `AllowHTTPCluster`) only on private test networks.
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+from runbox import Client, Isolation
+
+# Connect to a multi-host cluster (caches short-lived JWT routes to assigned Workers)
+cluster_box = Client(
+    base_url="https://runbox.example.com:8099",
+    token=SPACE_TOKEN,
+    identity="alice",
+    cluster=True,
+)
+
+# Shallow views sharing the same connection pool and route cache
+dedicated_box = cluster_box.with_isolation(Isolation.DEDICATED)
+ephemeral_box = cluster_box.with_isolation(Isolation.EPHEMERAL)
+stateless_box = cluster_box.with_isolation(Isolation.EPHEMERAL, stateless=True)
+
+print(stateless_box.exec("python3 -c 'print(1 + 1)'")["stdout"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+import { Client, Isolation } from 'runbox-sdk'
+
+const clusterBox = new Client({
+  baseUrl: 'https://runbox.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+  cluster: true,
+})
+
+// Shallow views sharing the same route cache
+const dedicatedBox = clusterBox.withIsolation(Isolation.Dedicated)
+const ephemeralBox = clusterBox.withIsolation(Isolation.Ephemeral)
+const statelessBox = clusterBox.withIsolation(Isolation.Ephemeral, { stateless: true })
+
+console.log((await statelessBox.exec("python3 -c 'print(1 + 1)'")).stdout)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+clusterBox, err := runbox.NewClient(runbox.ClientOptions{
+	BaseURL:  "https://runbox.example.com:8099",
+	Token:    os.Getenv("RUNBOX_TOKEN"),
+	Identity: runbox.NewIdentity("alice"),
+	Cluster:  true,
+})
+if err != nil {
+	panic(err)
+}
+
+// Shallow handles sharing the same HTTP pool and route cache
+dedicatedBox := clusterBox.WithIsolation(runbox.IsolationDedicated)
+ephemeralBox := clusterBox.WithIsolation(runbox.IsolationEphemeral)
+statelessBox := clusterBox.WithStatelessEphemeral()
+
+_, _ = dedicatedBox, ephemeralBox
+res, err := statelessBox.Run(ctx, runbox.ExecRequest{Command: "python3 -c 'print(1 + 1)'"})
+```
+
+</Tab>
+</Tabs>
+
+## Typed error handling
+
+Distinguishing command exit codes from API errors keeps agent loops clean and predictable:
+
+1. **Non-zero command exit inside the sandbox**: if a user's script throws an exception or fails tests, Runbox returns HTTP `200` with `exit_code != 0` and full `stdout`—no SDK exception is raised, so your agent can inspect the output and self-correct.
+2. **Transport, auth, or quota rejections**: invalid credentials (`401 unauthorized`), missing scopes (`403 forbidden`), missing files (`404 not_found`), full admission queues (`409 busy`), oversized uploads (`413 too_large`), or unreachable cluster workers (`503 partial_result`) raise `RunboxError` (`*runbox.Error` in Go). On partial `upload_batch` failures, the error also includes `completed` and `failed_index` (`failedIndex` / `FailedIndex`) so callers can resume cleanly.
+
+<Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+from runbox import RunboxError
+
+try:
+    res = sandbox.exec("pytest -q")
+    if res["exit_code"] != 0:
+        print("Tests failed:\n", res["stdout"])
+except RunboxError as err:
+    print(f"HTTP {err.status} [{err.code}]: {err.message}")
+    if err.failed_index is not None:
+        print("Batch failed at index:", err.failed_index, "saved:", len(err.completed))
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```ts
+import { RunboxError } from 'runbox-sdk'
+
+try {
+  const res = await sandbox.exec('pytest -q')
+  if (res.exit_code !== 0) {
+    console.log('Tests failed:\n', res.stdout)
+  }
+} catch (err) {
+  if (err instanceof RunboxError) {
+    console.error(`HTTP ${err.status} [${err.code}]: ${err.message}`)
+    if (err.failedIndex !== undefined) {
+      console.error('Batch failed at index:', err.failedIndex, 'saved:', err.completed.length)
+    }
+  }
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+import "errors"
+
+res, err := sandbox.Run(ctx, runbox.ExecRequest{Command: "pytest -q"})
+if err != nil {
+	var rbErr *runbox.Error
+	if errors.As(err, &rbErr) {
+		fmt.Printf("HTTP %d [%s]: %s\n", rbErr.Status, rbErr.Code, rbErr.Message)
+		if rbErr.FailedIndex != nil {
+			fmt.Printf("Batch failed at index=%d saved=%d\n", *rbErr.FailedIndex, len(rbErr.Completed))
+		}
+	}
+	return err
+}
+if res.ExitCode != 0 {
+	fmt.Println("Tests failed:\n", res.Stdout)
+}
+```
+
+</Tab>
+</Tabs>
+
+## Complete cross-language SDK method matrix
+
+The tables below map every public `Client` and `AdminClient` operation across Python, Node.js, Go, and the underlying HTTP / WebSocket protocol.
+
+### 1. Health, capabilities, routing & handle derivation (`Client`)
+
+| Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP Endpoint |
+| --- | --- | --- | --- | --- |
+| Select workspace identity | Pass `identity=Identity(...)` per call | Pass `{ identity }` per call | `WithIdentity(identity)` | Header `X-Runbox-Identity` |
+| Select container isolation tier | `with_isolation(tier, stateless=False)` | `withIsolation(tier, { stateless })` | `WithIsolation(tier)` / `WithStatelessEphemeral()` | Header `X-Runbox-Isolation` |
+| Daemon liveness check | `health()` | `health()` | `Health(ctx)` | `GET /health` |
+| Single readiness check | `ready()` | `ready()` | `IsReady(ctx)` | `GET /ready` |
+| Poll until ready | `wait_ready(timeout, interval)` | `waitReady(timeoutMs, intervalMs)` | `WaitReady(ctx, interval)` | `GET /ready` |
+| Inspect role, limits & features | `capabilities()` | `capabilities()` | `Capabilities(ctx)` | `GET /v1/capabilities` |
+| Scrape Prometheus metrics | `metrics()` | `metrics()` | `Metrics(ctx)` | `GET /metrics` |
+| Resolve cluster Worker route | `resolve(identity)` | `resolve(identity)` | `Resolve(ctx)` | `POST /v1/routes/resolve` |
+
+### 2. Command execution, streaming, stateful sessions & detached jobs (`Client`)
+
+| Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP Endpoint |
+| --- | --- | --- | --- | --- |
+| Run command (with attachments & `skip_outputs`) | `exec(cmd, timeout, files, skip_outputs=...)` | `exec(cmd, { timeoutSeconds, files, skipOutputs })` | `Run(ctx, ExecRequest{...})` / `Exec(ctx, id, cmd, timeout)` | `POST /v1/exec` |
+| Stream NDJSON command events | `exec_stream(cmd, timeout, skip_outputs=...)` | `execStream(cmd, { timeoutSeconds, signal })` | `Stream(ctx, Command{...}, receiveFn)` | `POST /v1/exec/stream` |
+| Create stateful session (`python` / `node` / `shell`) | `create_session(runtime, idle_timeout_seconds=..., lifetime_seconds=...)` | `createSession(runtime, { idleTimeoutSeconds, lifetimeSeconds })` | `CreateSession(ctx, SessionOptions{...})` | `POST /v1/sessions` |
+| List active sessions | `sessions()` | `sessions()` | `Sessions(ctx)` | `GET /v1/sessions` |
+| Get session details | `session(session_id)` | `session(id)` | `Session(ctx, id)` | `GET /v1/sessions/{id}` |
+| Execute code in session | `exec_session(session_id, code, timeout)` | `execSession(id, code, { timeoutSeconds })` | `ExecSession(ctx, id, SessionCode{...})` | `POST /v1/sessions/{id}/exec` |
+| Close session | `close_session(session_id)` | `closeSession(id)` | `CloseSession(ctx, id)` | `DELETE /v1/sessions/{id}` |
+| Start detached background job | `start_job(cmd, timeout)` | `startJob(cmd, { timeoutSeconds })` | `StartJob(ctx, Command{...})` | `POST /v1/jobs` |
+| List background jobs | `jobs()` | `jobs()` | `Jobs(ctx)` | `GET /v1/jobs` |
+| Inspect job status | `job(job_id)` | `job(id)` | `Job(ctx, id)` | `GET /v1/jobs/{id}` |
+| Poll incremental job output by byte offset | `job_output(job_id, offset, limit, wait_ms)` | `jobOutput(id, { offset, limit, wait_ms })` | `JobOutput(ctx, id, offset, limit, waitMS)` | `GET /v1/jobs/{id}/output` |
+| Stop running background job | `stop_job(job_id)` | `stopJob(id)` | `StopJob(ctx, id)` | `DELETE /v1/jobs/{id}` |
+
+### 3. Structured text reads, line edits & Git patches (`Client`)
+
+| Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP Endpoint |
+| --- | --- | --- | --- | --- |
+| Read UTF-8 text by line range or byte offset | `read_text(path, start_line=..., end_line=..., offset=..., max_bytes=...)` | `readText(path, { start_line, end_line, offset, max_bytes })` | `ReadText(ctx, path, TextRange{...})` | `GET /v1/text` |
+| Write UTF-8 text file | `write_text(path, content)` | `writeText(path, content)` | `WriteText(ctx, path, text)` | `PUT /v1/text` |
+| Apply exact search-and-replace edits | `edit_text(path, edits)` | `editText(path, edits)` | `EditText(ctx, path, edits)` | `PATCH /v1/text` |
+| Apply or dry-run (`check`) unified Git patch | `apply_patch(diff, check=False)` | `applyPatch(diff, check)` | `ApplyPatch(ctx, PatchRequest{...})` | `POST /v1/patch` |
+
+### 4. Bare-disk file I/O, Tar archives, presigned URLs & workspace reset (`Client`)
+
+| Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP Endpoint |
+| --- | --- | --- | --- | --- |
+| Upload in-memory bytes | `upload(path, data)` | `upload(path, data)` | `UploadBytes(ctx, path, data)` | `PUT /v1/path` |
+| Upload local file from disk | `upload_file(path, local_path)` | `uploadStream(path, createReadStream(p))` | `UploadFile(ctx, remotePath, localPath)` | `PUT /v1/path` |
+| Stream upload from reader / readable stream | `upload_stream(path, stream, size)` | `uploadStream(path, stream)` | `Upload(ctx, path, reader, size)` / `SaveFile(...)` | `PUT /v1/path` |
+| Batch multipart upload | `upload_batch(files)` | `uploadBatch(files)` | `UploadBatch(ctx, files)` | `POST /v1/files/batch` |
+| Open file stream (supports HTTP `Range`) | `open_path(path, range_header=...)` / `iter_path(path)` | `openPath(path, { range })` / `openPathStream(path, { range })` | `OpenPath(ctx, id, path)` / `OpenPathWithOptions(...)` | `GET /v1/path` |
+| Download single file to disk or writer | `download_path(path, dest)` / `download_path_to(path, writer)` | `downloadPath(path, dest)` / `downloadPathTo(path, writable)` | `DownloadToFile(ctx, id, path, dest)` / `DownloadPathTo(...)` / `ReadPath(...)` | `GET /v1/path` |
+| Stream or save multi-path Tar archive | `open_archive(paths)` / `iter_archive(paths)` / `download_archive(paths, dest)` | `openArchive(paths)` / `downloadArchive(paths, dest)` / `downloadArchiveTo(...)` | `OpenArchive(ctx, id, paths)` / `DownloadArchive(ctx, id, paths, w)` | `GET /v1/archive` |
+| List workspace directory entries | `list(path="")` | `list(path)` | `List(ctx, id, path)` | `GET /v1/list` |
+| Mint single-use bearer transfer credential | `create_transfer(method, path, max_bytes=...)` | `createTransfer({ method, path, max_bytes })` | `CreateTransfer(ctx, TransferRequest{...})` | `POST /v1/transfers` |
+| Mint single-use presigned browser URL | `presign(method, path, max_bytes=...)` | `presign({ method, path, max_bytes })` | `Presign(ctx, TransferRequest{...})` | `POST /v1/transfers` |
+| Delete and reset entire workspace | `delete_workspace()` | `deleteWorkspace()` | `DeleteWorkspace(ctx, id)` | `DELETE /v1/workspace` |
+
+### 5. WebSocket PTY terminal & official MCP client (`Client`)
+
+| Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | Protocol & Endpoint |
+| --- | --- | --- | --- | --- |
+| Open interactive PTY terminal | `with client.terminal(command, rows, cols) as term:` | `await client.openTerminal({ command, rows, cols })` | `OpenTerminal(ctx, Event{Command, Rows, Cols})` | WebSocket `GET /v1/terminal` |
+| Connect official MCP client session | `async with client.mcp() as session:` | `await client.connectMCP()` | `ConnectMCP(ctx)` | Streamable HTTP `POST /mcp` |
+
+### 6. Business spaces, scoped tokens, policies, monitoring & live migration (`AdminClient`)
+
+| Operation | Python (`AdminClient`) | Node.js (`AdminClient`) | Go (`*runbox.AdminClient`) | HTTP Endpoint |
+| --- | --- | --- | --- | --- |
+| Fetch Admin OpenAPI 3.1 document | `openapi()` | `openAPI()` | `OpenAPI(ctx)` | `GET /admin/v1/openapi.json` |
+| Create isolated business space token | `create_space_token(name, ...)` | `createSpaceToken(spec)` | `CreateSpaceToken(ctx, SpaceSpec{...})` | `POST /admin/v1/tokens` |
+| Live-update space directory & container quotas | `update_space_token(id_or_name, **patch)` | `updateSpaceToken(idOrName, patch)` | `UpdateSpaceToken(ctx, idOrName, SpacePatch{...})` | `PATCH /admin/v1/tokens/{id}` |
+| Create fine-grained scoped automation token | `create_token(purpose, permissions, ...)` | `createToken(grant)` | `CreateToken(ctx, TokenGrant{...})` | `POST /admin/v1/tokens` |
+| List all spaces & tokens | `list_tokens()` | `listTokens()` | `ListTokens(ctx)` | `GET /admin/v1/tokens` |
+| Rotate token secret without downtime | `rotate_token(id_or_name)` | `rotateToken(idOrName)` | `RotateToken(ctx, idOrName)` | `POST /admin/v1/tokens/{id}/rotate` |
+| Revoke token immediately | `revoke_token(id_or_name)` | `revokeToken(idOrName)` | `RevokeToken(ctx, idOrName)` | `DELETE /admin/v1/tokens/{id}` |
+| List administrative audit events | `list_audit()` | `listAudit()` | `ListAudit(ctx)` | `GET /admin/v1/audit` |
+| Read / update global admission & retention | `get_settings()` / `update_settings(**patch)` | `getSettings()` / `updateSettings(patch)` | `GetSettings(ctx)` / `UpdateSettings(ctx, patch)` | `GET` / `PATCH /admin/v1/settings` |
+| Preview retention cleanup impact | `preview_cleanup(retention_seconds)` | `previewCleanup(retentionSeconds)` | `PreviewCleanup(ctx, retentionSeconds)` | `POST /admin/v1/settings/preview` |
+| Read / update default, namespace, or identity policy | `get_policy(...)` / `update_policy(patch, ...)` | `getPolicy(target)` / `updatePolicy(target, patch)` | `GetPolicy(ctx, target)` / `UpdatePolicy(ctx, target, patch)` | `GET` / `PATCH /admin/v1/policies/default` etc. |
+| Inspect global or namespace workload & pool stats | `overview(namespace)` | `overview(namespace)` | `Overview(ctx, namespace)` | `GET /admin/v1/overview` |
+| List namespaces, paginated identities, or live tasks | `list_namespaces()` / `list_identities(...)` / `list_tasks(...)` | `listNamespaces()` / `listIdentities(...)` / `listTasks(...)` | `ListNamespaces(ctx)` / `ListIdentities(...)` / `ListTasks(...)` | `GET /admin/v1/{namespaces,identities,tasks}` |
+| Force-stop a running task | `stop_task(task_id)` | `stopTask(id)` | `StopTask(ctx, id)` | `POST /admin/v1/tasks/{id}/stop` |
+| Get / update / reveal / rotate cluster Join Token | `get_join()` / `update_join(...)` / `reveal_join()` / `rotate_join()` | `getJoin()` / `updateJoin(...)` / `revealJoin()` / `rotateJoin()` | `GetJoin(ctx)` / `UpdateJoin(...)` / `RevealJoin(ctx)` / `RotateJoin(ctx)` | `/admin/v1/cluster/join*` |
+| List, approve, drain, resume, or remove Worker nodes | `list_nodes()` / `approve_node(id)` / `drain_node(id)` / `resume_node(id)` / `remove_node(id)` | `listNodes()` / `approveNode(id)` / `drainNode(id)` / `resumeNode(id)` / `removeNode(id)` | `ListNodes(ctx)` / `ApproveNode(...)` / `DrainNode(...)` / `ResumeNode(...)` / `RemoveNode(...)` | `/admin/v1/nodes*` |
+| Trigger P2P live workspace migration | `migrate_workspaces(src, target_node_id=...)` | `migrateWorkspaces(src, { target_node_id })` | `MigrateWorkspaces(ctx, src, WorkspaceMigration{...})` | `POST /admin/v1/nodes/{id}/migrate` |

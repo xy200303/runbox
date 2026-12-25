@@ -31,32 +31,45 @@ const result = await sandbox.exec('python3 main.py')
 console.log(result.stdout) // 42`,
   },
   {
-    label: 'Go', lang: 'go', install: 'go get github.com/xy200303/runbox/sdk/go',
+    label: 'Go', lang: 'go', install: 'go get github.com/xy200303/runbox/sdk/go@latest',
     code: `package main
 
 import (
     "context"
     "fmt"
     "os"
-    runbox "github.com/xy200303/runbox/sdk/go"
+    "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 func main() {
     sandbox, err := runbox.NewClient(runbox.ClientOptions{
-        BaseURL: "http://127.0.0.1:8099",
-        Token: os.Getenv("RUNBOX_TOKEN"),
+        BaseURL:  "http://127.0.0.1:8099",
+        Token:    os.Getenv("RUNBOX_TOKEN"),
         Identity: runbox.NewIdentity("alice"),
     })
     if err != nil { panic(err) }
     ctx := context.Background()
-    err = sandbox.WriteText(ctx, "main.py", "print(6 * 7)")
-    if err != nil { panic(err) }
-    r, err := sandbox.Run(ctx, runbox.ExecRequest{
-        Command: "python3 main.py",
-    })
+    if err := sandbox.WriteText(ctx, "main.py", "print(6 * 7)"); err != nil {
+        panic(err)
+    }
+    r, err := sandbox.Run(ctx, runbox.ExecRequest{Command: "python3 main.py"})
     if err != nil { panic(err) }
     fmt.Print(r.Stdout) // 42
 }`,
+  },
+  {
+    label: 'cURL', lang: 'bash', install: 'export RUNBOX_TOKEN="$(sudo runbox token --raw)"',
+    code: `curl -fsS "http://127.0.0.1:8099/v1/text?path=main.py" \\
+  -X PUT -H "Authorization: Bearer $RUNBOX_TOKEN" \\
+  -H "X-Runbox-Identity: alice" \\
+  -H "Content-Type: text/plain; charset=utf-8" \\
+  --data-binary 'print(6 * 7)'
+
+curl -fsS http://127.0.0.1:8099/v1/exec \\
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \\
+  -H "X-Runbox-Identity: alice" \\
+  -H "Content-Type: application/json" \\
+  -d '{"command":"python3 main.py"}'`,
   },
 ]
 

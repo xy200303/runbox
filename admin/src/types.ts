@@ -1,6 +1,7 @@
 export interface Session {
   token_id: string
-  role: 'standalone' | 'primary' | 'controller'
+  role: 'server' | 'standalone' | 'primary'
+  cluster?: boolean
   version: string
   permissions: string[]
   namespaces?: string[] | null
@@ -151,7 +152,6 @@ export interface Worker extends Load {
   last_heartbeat?: string
   gateway?: GatewayStats
   lease_until?: string
-  restore_until?: string
   assignments: number
   volume?: Volume
   container?: Usage
@@ -175,7 +175,22 @@ export interface Cluster {
 }
 export interface Token {
   id: string
-  purpose: 'admin' | 'business'
+  is_master?: boolean
+  name?: string
+  workspace_dir?: string
+  isolated?: boolean
+  isolation?: 'shared' | 'dedicated' | 'ephemeral'
+  image?: string
+  cpus?: number
+  memory_mb?: number
+  pids?: number
+  network_none?: boolean
+  runtime?: 'runc' | 'runsc'
+  idle_ttl_seconds?: number
+  default_timeout_seconds?: number
+  max_upload_bytes?: number
+  retention_seconds?: number
+  purpose?: 'master' | 'admin' | 'business'
   permissions: string[]
   namespaces?: string[]
   created_at: string

@@ -1,0 +1,980 @@
+---
+icon: Files
+title: Files, Code Editing & Archives
+description: Compare Runbox's bare-disk binary streaming channel with its UTF-8 code editing APIs, with complete multi-language examples for streaming uploads, batch transfers, HTTP Range reads, tar archives, safe pagination, exact edits, and Git patches.
+---
+
+Runbox gives you two complementary ways to work with workspace files. Picking the right one up front comes down to a single question: are you moving raw binary/large files, or reading and editing UTF-8 source code?
+
+## Two Ways to Work with Files
+
+| Channel | Core Endpoints | Under the Hood | Best For |
+| --- | --- | --- | --- |
+| **Binary & Large-File Fast Channel** | `PUT/GET/DELETE /v1/path`, `POST /v1/files/batch`, `GET /v1/archive` | Streams directly to and from the host disk on `:8099` without in-memory buffering and **without waking sleeping `dedicated` containers** | Datasets, source archives, images, audio/video, downloading generated PDFs, partial `Range` previews, and `.tar` directory downloads |
+| **UTF-8 Code & Text Editing APIs** | `GET/PUT/PATCH /v1/text`, `POST /v1/patch`, `GET /v1/list` | Paginates by 1-based line numbers or UTF-8 rune-safe byte offsets, applies exact local edits, and runs multi-file Git patches | AI coding agents inspecting source trees, editing targeted functions, and applying multi-file refactors |
+
+All examples below assume `RUNBOX_TOKEN` is set in your environment and operate on the workspace of identity `alice`. See [SDK Initialization](/en/guide/clients) for client setup options, or [Browser Direct Transfers](/en/guide/transfers) when end-user browsers should upload or download directly against the host without routing bytes through your backend.
+
+## Workspace Paths and the out/ Convention
+
+Every file operation takes a workspace-relative UTF-8 path using forward slashes, such as `project/main.py`, `data/orders-2026.csv`, or `out/report.pdf`. Missing parent directories are created automatically.
+
+To prevent path traversal, Runbox rejects absolute paths (`/etc/passwd`), Windows drive letters (`C:...`), backslashes (`\`), empty segments, `.`, `..`, and control characters with HTTP `400`.
+
+`out/` is the conventional artifact directory. By default, `POST /v1/exec` scans `out/` after your command exits and lists discovered artifacts (`name`, `path`, `size`) in `result.files`. You can still download any file outside `out/` whenever you know its relative path. Once `out/` accumulates many artifacts, pass `skip_outputs=True` (`skipOutputs: true` / `SkipOutputs: true`) on commands that do not need artifact discovery to skip scanning `out/`.
+
+File endpoints and shell commands share the exact same Linux UID for a given identity. Concurrent writes to the same path overwrite in arrival order; isolate parallel tasks under distinct subdirectories such as `out/job-1/` and `out/job-2/`.
+
+## Single-File and Upstream Stream Uploads
+
+`PUT /v1/path?path=...` accepts raw `application/octet-stream` bytes. Creating a new file returns `201`, overwriting an existing file returns `200`, and both return `path`, `name`, and `size`.
+
+In a web backend, pass the incoming HTTP request stream directly to `upload_stream` / `uploadStream` / `Upload`. The SDK forwards chunks straight to Runbox without writing temporary files to local disk.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from io import BytesIO
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Upload in-memory bytes or a local file on disk
+sandbox.upload("project/main.py", b"print(6 * 7)\n")
+# sandbox.upload_file("data/orders.csv", "./orders.csv")
+
+# 2. Stream an incoming HTTP upload (e.g., FastAPI UploadFile.file) without temp files
+upstream_stream = BytesIO(b"id,amount\n1,99.5\n2,120.0\n")
+uploaded = sandbox.upload_stream("data/orders.csv", upstream_stream)
+print(uploaded["path"], uploaded["size"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Readable } from 'node:stream'
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Upload a string or Uint8Array directly
+await sandbox.upload('project/main.py', 'print(6 * 7)\n')
+
+// 2. Forward a Node Readable, Web ReadableStream, or Express req with zero temp files
+const upstreamStream = Readable.from(['id,amount\n', '1,99.5\n2,120.0\n'])
+const uploaded = await sandbox.uploadStream('data/orders.csv', upstreamStream)
+console.log(uploaded.path, uploaded.size)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Upload bytes (or a local file via sandbox.UploadFile(ctx, "data/orders.csv", "./orders.csv"))
+	if _, err := sandbox.UploadBytes(ctx, "project/main.py", []byte("print(6 * 7)\n")); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Stream any io.Reader (such as http.Request.Body); pass -1 when size is unknown
+	upstream := strings.NewReader("id,amount\n1,99.5\n2,120.0\n")
+	uploaded, err := sandbox.Upload(ctx, "data/orders.csv", upstream, int64(upstream.Len()))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(uploaded.Path, uploaded.Size)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# Stream bytes from stdin into project/main.py
+printf 'print(6 * 7)\n' | curl -fsS -X PUT \
+  "http://127.0.0.1:8099/v1/path?path=project/main.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary @-
+
+# Stream a local file from disk without buffering it in memory
+printf 'id,amount\n1,99.5\n2,120.0\n' > orders.csv
+curl -fsS -X PUT \
+  "http://127.0.0.1:8099/v1/path?path=data/orders.csv" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/octet-stream" \
+  --upload-file ./orders.csv
+```
+
+</Tab>
+</Tabs>
+
+## Batch Uploading Multiple Files
+
+When scaffolding a multi-file project, `POST /v1/files/batch` streams several files in a single `multipart/form-data` request. A JSON `manifest` form field declares the ordered target paths first, followed by one `files` part per entry. If a part fails midway, `RunboxError` exposes `completed` and `failed_index` (`failedIndex` / `FailedIndex`) so callers know which files already landed.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from io import BytesIO
+from runbox import Client, FileUpload
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+files = sandbox.upload_batch([
+    FileUpload("src/math_util.py", data=b"def calc(a, b):\n    return a * b\n"),
+    FileUpload("src/app.py", stream=BytesIO(b"from math_util import calc\nprint(calc(6, 7))\n")),
+    # Or stream from disk: FileUpload("data/orders.csv", local_path="./orders.csv")
+])
+for item in files:
+    print(item["path"], item["size"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const files = await sandbox.uploadBatch([
+  { path: 'src/math_util.py', data: 'def calc(a, b):\n    return a * b\n' },
+  { path: 'src/app.py', data: 'from math_util import calc\nprint(calc(6, 7))\n' },
+  // Or pass localPath: './orders.csv' or stream: createReadStream('./orders.csv')
+])
+for (const item of files) {
+  console.log(item.path, item.size)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	files, err := sandbox.UploadBatch(ctx, []runbox.FileUpload{
+		{Path: "src/math_util.py", Reader: strings.NewReader("def calc(a, b):\n    return a * b\n")},
+		{Path: "src/app.py", Reader: strings.NewReader("from math_util import calc\nprint(calc(6, 7))\n")},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, f := range files {
+		fmt.Println(f.Path, f.Size)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+printf 'def calc(a, b):\n    return a * b\n' > math_util.py
+printf 'from math_util import calc\nprint(calc(6, 7))\n' > app.py
+
+# The manifest field must precede all files parts and match their exact order
+curl -fsS http://127.0.0.1:8099/v1/files/batch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -F 'manifest=[{"path":"src/math_util.py"},{"path":"src/app.py"}]' \
+  -F "files=@./math_util.py" \
+  -F "files=@./app.py"
+```
+
+</Tab>
+</Tabs>
+
+## File Downloads, Range Reads & HTTP Response Forwarding
+
+`GET /v1/path?path=...` streams raw bytes directly from the host disk and sets a UTF-8 `Content-Disposition` filename. Passing an HTTP `Range` header such as `bytes=0-1023` returns `206 Partial Content` with just that byte window — ideal for inspecting magic headers, sampling huge log files, or serving seekable media streams.
+
+To proxy workspace files from your own API endpoint without buffering them, pipe `iter_path`, `openPathStream`, or `OpenPathWithOptions` straight into your web framework's response writer.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from io import BytesIO
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# Generate an output artifact (synchronous exec merges stdout and stderr into stdout)
+res = sandbox.exec("mkdir -p out && python3 src/app.py > out/answer.txt")
+if res["exit_code"] != 0:
+    raise RuntimeError(res["stdout"])
+
+# 1. Download a complete file to local disk
+sandbox.download_path("out/answer.txt", "answer.txt")
+
+# 2. Partial HTTP Range read (first 1024 bytes) into a file-like buffer
+head = BytesIO()
+sandbox.download_path_to("out/answer.txt", head, range_header="bytes=0-1023")
+print("First 1KB:", head.getvalue().decode("utf-8"))
+
+# 3. Stream directly into a FastAPI response without touching disk:
+# return StreamingResponse(
+#     sandbox.iter_path("out/answer.txt", range_header=request.headers.get("range")),
+#     media_type="text/plain; charset=utf-8",
+# )
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { pipeline } from 'node:stream/promises'
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+const res = await sandbox.exec('mkdir -p out && python3 src/app.py > out/answer.txt')
+if (res.exit_code !== 0) throw new Error(res.stdout)
+
+// 1. Download a complete file to local disk
+await sandbox.downloadPath('out/answer.txt', './answer.txt')
+
+// 2. Partial HTTP Range read (first 1024 bytes) with response metadata
+const { stream, size, contentType, name } = await sandbox.openPathStream('out/answer.txt', {
+  range: 'bytes=0-1023',
+})
+const chunks = []
+for await (const chunk of stream) chunks.push(chunk)
+console.log({ name, size, contentType, preview: Buffer.concat(chunks).toString('utf8') })
+
+// 3. Forward directly into a Node http.ServerResponse / Express res:
+// const part = await sandbox.openPathStream('out/answer.txt', { range: req.headers.range })
+// res.writeHead(req.headers.range ? 206 : 200, { 'Content-Type': part.contentType ?? 'application/octet-stream' })
+// await pipeline(part.stream, res)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	res, err := sandbox.Run(ctx, runbox.ExecRequest{
+		Command: "mkdir -p out && python3 src/app.py > out/answer.txt",
+	})
+	if err != nil || res.ExitCode != 0 {
+		log.Fatalf("exec failed: err=%v out=%s", err, res.Stdout)
+	}
+
+	// 1. Download complete file to local disk
+	if _, err := sandbox.DownloadToFile(ctx, id, "out/answer.txt", "./answer.txt"); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Partial HTTP Range read (first 1024 bytes)
+	rc, meta, err := sandbox.OpenPathWithOptions(ctx, id, "out/answer.txt", runbox.PathOptions{
+		Range: "bytes=0-1023",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	preview, _ := io.ReadAll(rc)
+	rc.Close()
+	fmt.Printf("name=%s size=%d preview=%s", meta.Name, meta.Size, string(preview))
+
+	// 3. Stream directly into an http.ResponseWriter:
+	_ = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, info, err := sandbox.OpenPathWithOptions(r.Context(), id, "out/answer.txt", runbox.PathOptions{
+			Range: r.Header.Get("Range"),
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer body.Close()
+		if info.ContentType != "" {
+			w.Header().Set("Content-Type", info.ContentType)
+		}
+		if r.Header.Get("Range") != "" {
+			w.WriteHeader(http.StatusPartialContent)
+		}
+		_, _ = io.Copy(w, body)
+	})
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Download the full file to answer.txt
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o answer.txt
+
+# 2. Partial HTTP Range read of the first 1024 bytes (HTTP 206 Partial Content)
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Range: bytes=0-1023"
+```
+
+</Tab>
+</Tabs>
+
+## Directory Listing & Tar Archive Streaming
+
+`GET /v1/list` inspects a workspace directory (omit `path` to list the workspace root) and returns `name`, `path`, `size`, `is_dir`, and `modified` for each entry.
+
+To download a whole directory or bundle multiple paths at once, call `GET /v1/archive?path=...&path=...`. Runbox streams an uncompressed POSIX `.tar` archive directly from the host filesystem without writing temporary archive files inside the workspace.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# List entries in src/ (pass "" to list the workspace root)
+for entry in sandbox.list("src"):
+    print(entry["path"], "DIR" if entry["is_dir"] else entry["size"])
+
+# Stream multiple directories/files into a single .tar file (or use sandbox.iter_archive)
+sandbox.download_archive(["src", "out"], "workspace-bundle.tar")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// List entries in src/
+const entries = await sandbox.list('src')
+for (const entry of entries) {
+  console.log(entry.path, entry.is_dir ? 'DIR' : entry.size)
+}
+
+// Stream src/ and out/ as a single .tar file (or use sandbox.openArchive for forwarding)
+await sandbox.downloadArchive(['src', 'out'], './workspace-bundle.tar')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	id := runbox.NewIdentity("alice")
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	entries, err := sandbox.List(ctx, id, "src")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, e := range entries {
+		fmt.Println(e.Path, e.IsDir, e.Size)
+	}
+
+	tarFile, err := os.Create("./workspace-bundle.tar")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer tarFile.Close()
+
+	if _, err := sandbox.DownloadArchive(ctx, id, []string{"src", "out"}, tarFile); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# List entries under src/ (omit ?path=... to list the workspace root)
+curl -fsS "http://127.0.0.1:8099/v1/list?path=src" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# Stream src/ and out/ together as a single POSIX .tar archive
+curl -fsS "http://127.0.0.1:8099/v1/archive?path=src&path=out" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o workspace-bundle.tar
+```
+
+</Tab>
+</Tabs>
+
+## Reading Lines & Multi-Byte Safe UTF-8 Pagination
+
+Coding agents rarely need an entire 2,000-line file when inspecting one function. `GET /v1/text` accepts inclusive 1-based `start_line` and `end_line` parameters and reports `total_lines`.
+
+When reading long UTF-8 files that contain CJK characters, accented letters, or emojis, never compute byte offsets by counting string characters in the caller — multi-byte characters span 2 to 4 bytes and manual character slicing will corrupt or duplicate text. Instead, follow `next_byte` returned by `GET /v1/text`: Runbox aligns every page boundary to a complete UTF-8 rune and omits `next_byte` once EOF is reached.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Read inclusive 1-based lines 1..2
+snippet = sandbox.read_text("src/app.py", start_line=1, end_line=2)
+print(f"Total {snippet['total_lines']} lines:\n{snippet['content']}")
+
+# 2. Paginate large UTF-8 text safely via next_byte without splitting multi-byte runes
+parts, offset = [], 0
+while True:
+    page = sandbox.read_text("src/app.py", offset=offset, max_bytes=4096)
+    parts.append(page["content"])
+    if "next_byte" not in page:
+        break
+    offset = page["next_byte"]
+full_text = "".join(parts)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Read inclusive 1-based lines 1..2
+const snippet = await sandbox.readText('src/app.py', { start_line: 1, end_line: 2 })
+console.log(`Total ${snippet.total_lines} lines:\n${snippet.content}`)
+
+// 2. Follow next_byte to paginate safely on UTF-8 rune boundaries
+const parts = []
+for (let offset = 0; ; ) {
+  const page = await sandbox.readText('src/app.py', { offset, max_bytes: 4096 })
+  parts.push(page.content)
+  if (page.next_byte === undefined) break
+  offset = page.next_byte
+}
+const fullText = parts.join('')
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Read inclusive 1-based lines 1..2
+	snippet, err := sandbox.ReadText(ctx, "src/app.py", runbox.TextRange{
+		StartLine: 1,
+		EndLine:   2,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Total %d lines:\n%s", snippet.TotalLines, snippet.Content)
+
+	// 2. Paginate safely across UTF-8 rune boundaries using NextByte
+	var full strings.Builder
+	for offset := 0; ; {
+		page, err := sandbox.ReadText(ctx, "src/app.py", runbox.TextRange{
+			Offset:   offset,
+			MaxBytes: 4096,
+		})
+		if err != nil {
+			log.Fatal(err)
+		}
+		full.WriteString(page.Content)
+		if page.NextByte == 0 {
+			break
+		}
+		offset = page.NextByte
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Read inclusive 1-based lines 1..2
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&start_line=1&end_line=2" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 2. Paginate by byte offset; pass next_byte from the response as the next offset
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&offset=0&max_bytes=4096" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>
+
+> If a file exceeds the structured text size ceiling, Runbox returns `413` and advises using `GET /v1/path` with `Range`. Concurrent modifications between page reads are not snapshot-isolated.
+
+## Writing UTF-8 Files, Exact Edits & Multi-File Git Patches
+
+Runbox provides three structured UTF-8 mutation APIs tailored for AI agents:
+
+- **Full UTF-8 Write** (`PUT /v1/text`): Creates or overwrites one UTF-8 file (an empty string truncates the file).
+- **Targeted In-File Edits** (`PATCH /v1/text`): Applies `1` to `64` disjoint exact replacements (`old_text` → `new_text`) in a single file atomically. When `old_text` occurs more than once, pass 1-based `start_line` to disambiguate the match starting at or after that line.
+- **Multi-File Git Unified Diff** (`POST /v1/patch`): Validates or applies a Git `unified diff` across multiple files. Run a dry-run first with `check=true` (`applied: false` on valid diff, `409 patch_failed` on conflict) before applying (`applied: true`).
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Create or overwrite a UTF-8 file
+sandbox.write_text("src/calc.py", "FACTOR = 6\n\ndef run():\n    FACTOR = 7\n    return 6 * FACTOR\n")
+
+# 2. Exact replacement: disambiguate repeated patterns with 1-based start_line
+sandbox.edit_text("src/calc.py", [
+    {"old_text": "FACTOR = 7", "new_text": "FACTOR = 8", "start_line": 4},
+])
+
+# 3. Validate a Git unified diff (check=True) before applying it
+diff = """--- a/src/calc.py
++++ b/src/calc.py
+@@ -1,5 +1,5 @@
+-FACTOR = 6
++FACTOR = 10
+ 
+ def run():
+     FACTOR = 8
+-    return 6 * FACTOR
++    return FACTOR * 5
+"""
+sandbox.apply_patch(diff, check=True)
+result = sandbox.apply_patch(diff)
+print("Patch applied:", result["applied"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Create or overwrite a UTF-8 file
+await sandbox.writeText(
+  'src/calc.py',
+  'FACTOR = 6\n\ndef run():\n    FACTOR = 7\n    return 6 * FACTOR\n',
+)
+
+// 2. Apply 1..64 disjoint exact edits, using start_line to disambiguate matches
+await sandbox.editText('src/calc.py', [
+  { old_text: 'FACTOR = 7', new_text: 'FACTOR = 8', start_line: 4 },
+])
+
+// 3. Dry-run a multi-file Git unified diff (check=true), then apply
+const diff = `--- a/src/calc.py
++++ b/src/calc.py
+@@ -1,5 +1,5 @@
+-FACTOR = 6
++FACTOR = 10
+ 
+ def run():
+     FACTOR = 8
+-    return 6 * FACTOR
++    return FACTOR * 5
+`
+await sandbox.applyPatch(diff, true)
+const result = await sandbox.applyPatch(diff)
+console.log('Patch applied:', result.applied)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Create or overwrite a UTF-8 file
+	content := "FACTOR = 6\n\ndef run():\n    FACTOR = 7\n    return 6 * FACTOR\n"
+	if err := sandbox.WriteText(ctx, "src/calc.py", content); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Exact replacement disambiguated via StartLine
+	err = sandbox.EditText(ctx, "src/calc.py", []runbox.Edit{
+		{OldText: "FACTOR = 7", NewText: "FACTOR = 8", StartLine: 4},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 3. Dry-run a Git unified diff with Check: true, then apply
+	diff := "--- a/src/calc.py\n+++ b/src/calc.py\n@@ -1,5 +1,5 @@\n-FACTOR = 6\n+FACTOR = 10\n \n def run():\n     FACTOR = 8\n-    return 6 * FACTOR\n+    return FACTOR * 5\n"
+	if _, err := sandbox.ApplyPatch(ctx, runbox.PatchRequest{Diff: diff, Check: true}); err != nil {
+		log.Fatal(err)
+	}
+	patched, err := sandbox.ApplyPatch(ctx, runbox.PatchRequest{Diff: diff})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("Patch applied:", patched.Applied)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Write a full UTF-8 file (Content-Type must be text/plain)
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=src/calc.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'FACTOR = 6\n\ndef run():\n    FACTOR = 7\n    return 6 * FACTOR\n'
+
+# 2. Apply 1..64 exact replacements (optional start_line disambiguates duplicates)
+curl -fsS -X PATCH "http://127.0.0.1:8099/v1/text?path=src/calc.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"edits":[{"old_text":"FACTOR = 7","new_text":"FACTOR = 8","start_line":4}]}'
+
+# 3. Validate (check: true) and apply a Git unified diff
+DIFF=$'--- a/src/calc.py\n+++ b/src/calc.py\n@@ -1,5 +1,5 @@\n-FACTOR = 6\n+FACTOR = 10\n \n def run():\n     FACTOR = 8\n-    return 6 * FACTOR\n+    return FACTOR * 5\n'
+jq -n --arg diff "$DIFF" '{diff: $diff, check: true}' | curl -fsS http://127.0.0.1:8099/v1/patch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d @-
+
+jq -n --arg diff "$DIFF" '{diff: $diff, check: false}' | curl -fsS http://127.0.0.1:8099/v1/patch \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d @-
+```
+
+</Tab>
+</Tabs>
+
+## Deleting a Single Path vs. Wiping the Workspace
+
+Choose between targeted removal and full workspace reset based on scope and token permissions:
+
+- **Delete a single file or directory** (`DELETE /v1/path?path=...`): Requires `files.write`. Recursively deletes the target relative path on the host disk without waking sleeping containers, returning `deleted: true`.
+- **Wipe the entire workspace** (`DELETE /v1/workspace`): Requires `workspace.delete`. Removes every file and folder in the identity's workspace while keeping the identity registration and its assigned Linux UID intact for future calls.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+import urllib.parse
+import urllib.request
+from runbox import Client, Identity
+
+base_url = "http://127.0.0.1:8099"
+token = os.environ["RUNBOX_TOKEN"]
+sandbox = Client(base_url=base_url, token=token, identity="alice")
+
+# 1. Delete one file or directory via DELETE /v1/path?path=... (does not wake sleeping containers)
+url = f"{base_url}/v1/path?" + urllib.parse.urlencode({"path": "out/answer.txt"})
+headers = {"Authorization": f"Bearer {token}", **Identity("alice").headers()}
+req = urllib.request.Request(url, headers=headers, method="DELETE")
+with urllib.request.urlopen(req) as resp:
+    print(resp.read().decode("utf-8"))  # {"deleted":true}
+
+# 2. Wipe all files in the workspace (requires workspace.delete permission)
+sandbox.delete_workspace()
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client, identityHeaders } from 'runbox-sdk'
+
+const baseUrl = 'http://127.0.0.1:8099'
+const token = process.env.RUNBOX_TOKEN
+const sandbox = new Client({ baseUrl, token, identity: 'alice' })
+
+// 1. Delete one file or directory via DELETE /v1/path?path=...
+const delRes = await fetch(`${baseUrl}/v1/path?` + new URLSearchParams({ path: 'out/answer.txt' }), {
+  method: 'DELETE',
+  headers: {
+    Authorization: `Bearer ${token}`,
+    ...identityHeaders({ identity: 'alice' }),
+  },
+})
+if (!delRes.ok) throw new Error(`Delete failed: ${delRes.status}`)
+console.log(await delRes.json()) // { deleted: true }
+
+// 2. Wipe all files in the workspace (requires workspace.delete permission)
+await sandbox.deleteWorkspace()
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	baseURL := "http://127.0.0.1:8099"
+	token := os.Getenv("RUNBOX_TOKEN")
+	id := runbox.NewIdentity("alice")
+
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  baseURL,
+		Token:    token,
+		Identity: id,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Delete a single file or directory (DELETE /v1/path?path=...)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodDelete,
+		baseURL+"/v1/path?path="+url.QueryEscape("out/answer.txt"),
+		nil,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Runbox-Identity", id.ID)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		log.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	fmt.Println(resp.StatusCode, string(body))
+
+	// 2. Wipe the entire workspace (requires workspace.delete permission)
+	if err := sandbox.DeleteWorkspace(ctx, id); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Delete a single file or recursively remove a subdirectory (requires files.write)
+curl -fsS -X DELETE "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+
+# 2. Wipe all files in the workspace while preserving identity & UID (requires workspace.delete)
+curl -fsS -X DELETE http://127.0.0.1:8099/v1/workspace \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice"
+```
+
+</Tab>
+</Tabs>

@@ -1,59 +1,49 @@
-# Runbox v0.5.0 architecture
+# Runbox architecture
 
-Runbox separates host management from in-container execution through three pure-Go (`CGO_ENABLED=0`) components:
+Runbox separates host management from in-container execution through three pure-Go (`CGO_ENABLED=0`) binaries backed by strict AST-verified package boundaries (`internal/arch_test.go`):
 
-- `runbox` (`cmd/runbox`): the `.deb`/`apt` and `.rpm`/`yum` package and host operations CLI (`status`, `doctor`, `pull`, `join`, `relocate`, `token`, `version`).
-- `runboxd` (`cmd/runboxd`): the host `systemd` daemon listening on a single business port (`:8099`) and optional management port (`127.0.0.1:8100`). It serves fast file transfers directly on host disk and orchestrates a local 3-tier Docker container pool over bind-mounted Unix Domain Sockets (`exec.sock`).
-- `runbox-exec` (`cmd/runbox-exec`): the stateless executor inside sandbox containers. It embeds no SQLite, GORM or Admin UI, and listens exclusively on `/run/runbox-sock/exec.sock` (`0700 root:root` parent directory, `0600` socket).
+- `runbox` (`cmd/runbox` -> `internal/cli`): the Charm TUI setup wizard and 3-OS host operations CLI (`setup`, `upgrade`, `start`, `stop`, `restart`, `status`, `doctor`, `pull`, `token`, `cluster`, `join`, `relocate`).
+- `runboxd` (`cmd/runboxd` -> `internal/daemon`): the host daemon (`systemd` on Linux, `launchd` on macOS, Windows Service on Windows) listening on a single port (`:8099`) for `/v1/*`, `/mcp`, and `/admin/`. It serves bare-disk fast file transfers directly on the host and dispatches execution traffic to zero-port sandbox containers over `exec.sock` (Linux bind-mount UDS) or Docker hijacked `vsock` streams (`--dial` on macOS and Windows).
+- `runbox-exec` (`cmd/runbox-exec` -> `internal/executor`): the stateless executor inside sandbox containers. It embeds zero SQLite, GORM, Docker, or Admin UI dependencies, publishes zero TCP ports, and trusts identity/UID headers received over its root-owned `0700` `exec.sock`.
 
-## Request paths and dual-channel split
+## Request paths and business space isolation
 
 ```text
-Application backend (Go, Python or Node SDK)
-   ├── 1. POST /v1/routes/resolve ──────────► Primary / Controller (SQLite or Postgres+Redis)
-   └── 2. Direct HTTPS / WS / MCP (:8099) ──► Assigned Host runboxd (zero proxy through Primary)
-                                                 ├── Fast File Channel (/v1/transfers, /v1/path,
-                                                 │   /v1/files/batch, /v1/archive, DELETE /v1/workspace)
-                                                 │     └──► Host NVMe disk under tenant UID (os.OpenRoot)
-                                                 └── Execution Channel (/v1/exec*, /v1/sessions*,
-                                                     /v1/jobs*, /v1/text, /v1/patch, /v1/list,
-                                                     /v1/terminal, /mcp)
-                                                       └──► Local AF_UNIX exec.sock (FlushInterval -1)
-                                                              ├── shared    (warm multi-tenant, 0700 dirs)
-                                                              ├── dedicated (per-identity, idle reap + Wake-on-Traffic)
-                                                              └── ephemeral (one-shot, --network=none, optional runsc + warm pool)
-
-Browser (Presign upload / download) ────────► Assigned Host runboxd :8099 (/v1/path?signature=...)
+Application backend (Go, Python, or Node SDK)
+  Authorization: Bearer <Master RUNBOX_TOKEN or rb_<space>_...>
+  X-Runbox-Identity: <user_id>
+      │
+      ├── [Optional Cluster] POST /v1/routes/resolve ──► Server (SQLite or Postgres + Redis)
+      └── Direct HTTP / WS / MCP (:8099) ──────────────► Assigned Host runboxd
+            ├── Fast File Channel (/v1/transfers, /v1/path, /v1/files/batch,
+            │   /v1/archive, DELETE /v1/workspace)
+            │     └──► Host bare disk (os.OpenRoot under assigned UID + Space WorkspaceDir)
+            ├── Admin Plane (/admin/, /admin/v1/* — Master RUNBOX_TOKEN only)
+            └── Execution Channel (/v1/exec*, /v1/sessions*, /v1/jobs*,
+                /v1/text, /v1/patch, /v1/list, /v1/terminal, /mcp)
+                  └──► Local exec.sock / hijacked vsock (FlushInterval -1)
+                         ├── shared    (warm default or isolated per-space container)
+                         ├── dedicated (per-identity container, idle reap + Wake-on-Traffic)
+                         └── ephemeral (one-shot, --network=none, optional runsc + warm pool)
 ```
 
-1. The application supplies a business token, an identity and optionally a namespace (plus an optional `isolation` tier or `stateless` flag). Standalone clients connect directly to local `runboxd :8099`; cluster clients call `POST /v1/routes/resolve` on the Primary or Controller and cache the assigned host's single `:8099` endpoint and short-lived Ed25519 JWT (`one_shot` stateless routes bypass caching).
-2. No dynamic host TCP port range is exposed. Every host uses `:8099` for all workspaces, eliminating Docker `iptables`/`docker-proxy` overhead and allowing `--network=none` containers to communicate over their private bind-mounted `exec.sock`.
-3. **Host Fast File Channel**: uploads, downloads, tar archives and browser `Presign` links execute directly on host disk (`/var/lib/runbox/workspaces/<hash>`) under the workspace's assigned Linux UID via `internal/fileops` (`os.OpenRoot`). File transfers never wake a sleeping `dedicated` container and remain downloadable after an `ephemeral` container self-destructs.
-4. **Container Execution Channel**: commands, NDJSON streams, sessions, background jobs, text/patch edits, directory listings, WebSocket PTYs and `/mcp` stream with zero buffering over `/run/runbox/pods/<cid>/exec.sock` into `runbox-exec`. If a `dedicated` container was reaped after `idle_ttl`, `runboxd` holds the incoming request, restarts the container and connects `exec.sock` transparently (Wake-on-Traffic).
-5. **Zero-dependency Primary & P2P live migration**: `--role=primary` runs the cluster control plane on built-in SQLite + memory cache and embeds an in-process `LocalNode` (`schedulable=true` by default). Switching to PostgreSQL + Redis allows multiple stateless Primary instances (`SealedSeed` persists the Ed25519 cluster seed encrypted in DB). `POST /admin/v1/nodes/:id/migrate` drains active containers on the source host, streams compressed workspace tars directly to the destination host, and switches the `Assignment` row atomically.
+1. **Single-port `:8099` & zero-token sprawl**: one Master `RUNBOX_TOKEN` authenticates both `/admin/` and default-space `/v1/*` + `/mcp`. Creating a space token (`runbox token create bi --dir /data/bi --isolated`) issues an `rb_bi_...` token bound directly to its own `SpaceSpec` (host `WorkspaceDir`, container isolation, image variant, CPU/memory/PID quotas, network policy, and idle TTL). SDK callers never need extra `Group` or `Namespace` headers.
+2. **Zero-port container execution**: `runbox-exec` listens exclusively on `/run/runbox-sock/exec.sock`. Because `exec.sock` is owned by `root` (`0700` parent directory, `0600` socket), `runboxd` passes `X-Runbox-Exec-{Subject,Namespace,UID,Permissions}` directly without redundant local JWT signing.
+3. **Domain + MVC + Contract boundaries**: `internal/daemon/module/{auth,policy,pool,transfer,cluster}` isolates each domain into `contract`, `dto`, `model` (GORM only), `service` (pure business logic), `controller` (Gin only), and `worker`. Cross-domain dependencies inside `daemon/module/` go exclusively through `<domain>/contract`.
 
 ## Source map
 
-| Directory | Owns |
+| Path | Responsibility |
 | --- | --- |
-| `cmd/runboxd` | Host daemon startup, role selection (`standalone`, `primary`, `controller`, `worker`) and local admin CLI |
-| `cmd/runbox` | Host operations CLI (`status`, `doctor`, `pull`, `join`, `relocate`, `token`, `version`) |
-| `cmd/runbox-exec` | Stateless UDS container executor (`--tenant-mode=multi\|single`, `--one-shot`, gVisor auto-adaptation) |
-| `internal/pool`, `execauth` | Docker Engine socket client, auto image pull, 3-tier pool + warm standby pool, UDS zero-buffer proxy and container JWTs |
-| `internal/server` | HTTP routing, dual-channel host gateway, WebSocket and MCP adapters, management responses and OpenAPI |
-| `internal/auth`, `identity`, `audit` | Token grants, workspace identities, delegated UIDs, route hints and audit events |
-| `internal/runner`, `executor`, `session` | Execution, stateless runner mode, gVisor detection, streaming, jobs, interpreters and terminal lifetimes |
-| `internal/workspace`, `fileops` | `0700` workspace layout, single-tenant root binding, `os.OpenRoot` file operations and archives |
-| `internal/resource`, `settings` | Admission, resource accounting, container tier policy inheritance (`isolation_mode`, `container_runtime`, `idle_ttl_seconds`) |
-| `internal/node`, `scheduler` | Registration, embedded Primary `LocalNode`, route signing, leases, P2P live workspace migration and volume recovery |
-| `internal/store`, `infrastructure` | GORM persistence (SQLite & PostgreSQL), volume binding and memory/Redis cache access |
-| `admin` | React Admin UI built with Vite and embedded with Go |
-| `sdk` | Go, Python and Node clients for execution, per-call isolation tiers and administration |
-| `deploy` | Image definitions, `.deb`/`.rpm` pure-Go packager (`deploy/packaging/pkgbuild`), `deploy/install.sh` and optional BPF program |
-| `website` | Bilingual documentation, static search and published measurements |
-
-## Operational boundaries
-
-Standalone and `primary` default to SQLite and an in-memory cache; PostgreSQL and Redis can be selected independently for multi-primary high availability. Keep the database, volume marker, signing material and ownership metadata consistent across restarts. Live terminals, background jobs and interpreter state end when a container or daemon exits.
-
-Global, namespace and identity policies determine the effective resource limits and default container tier (`shared`, `dedicated` or `ephemeral`). Per-identity cgroup v2 and eBPF network controls apply inside `runc` containers with delegated cgroups and are automatically skipped inside gVisor (`runsc`), where `--network=none` and the user-space Sentry kernel enforce isolation. See [resource policy](resource-policies-v0.4.0.zh-CN.md), [security](security.md), [deployment](deployment.md) and [validation evidence](benchmarks/README.md).
+| `cmd/{runboxd,runbox,runbox-exec}` | Thin `main` entrypoints for the host daemon, operations CLI, and container executor |
+| `internal/daemon/{bootstrap,router,middleware,infrastructure}` | Daemon lifecycle, unified `:8099` router, OpenAPI 3.1, auth middleware, SQLite/Postgres & memory/Redis |
+| `internal/daemon/module/auth` | Master & space `RUNBOX_TOKEN` lifecycle, Admin cookie/CSRF sessions, and identity UID registry |
+| `internal/daemon/module/policy` | Runtime admission settings, resource policy inheritance, workload monitoring, and audit trail |
+| `internal/daemon/module/pool` | 3-tier Docker container pool, auto image pull, warm standby pool, and UDS/`vsock` reverse proxy |
+| `internal/daemon/module/transfer` | Host bare-disk workspaces, presigned browser URLs, P2P tar migration streams, and idle sweeper |
+| `internal/daemon/module/cluster` | Zero-dependency SQLite / Postgres cluster control plane, embedded `LocalNode`, Worker leases, and live migration |
+| `internal/executor/{bootstrap,router,controller,service,proc}` | Stateless container executor, process/PTY/interpreter runner, and MCP tools |
+| `internal/cli` & `internal/cli/platform/{linux,darwin,windows}` | Charm TUI setup wizard, in-place upgrader, mirror auto-detection, and OS service controllers |
+| `internal/shared/{config,protocol,caller,admission,docker,workspace,httpx}` | Stateless cross-binary packages (`0700` `os.OpenRoot` file pool, Docker client, config, admission) |
+| `admin`, `sdk/{go,python,node}`, `website` | Embedded React Admin UI, Go/Python/Node SDKs, and bilingual documentation site |
+| `deploy/{docker,linux,darwin,windows}`, `scripts/pkgbuild` | `install.sh` / `install.ps1`, 3-tier Dockerfiles, OS service units, and pure-Go 3-OS package builder |

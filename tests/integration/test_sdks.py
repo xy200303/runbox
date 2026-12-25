@@ -126,13 +126,14 @@ def verify_admin(base, env):
 
 
 def main():
-    env = dict(os.environ, RUNBOX_TOKEN=secrets.token_hex(24), RUNBOX_ADMIN_TOKEN=secrets.token_hex(24))
+    master = secrets.token_hex(24)
+    env = dict(os.environ, RUNBOX_TOKEN=master, RUNBOX_ADMIN_TOKEN=master)
     image = os.environ.get("TEST_IMAGE", "runbox:ci")
     args = ["docker", "run", "--rm", "--pull=never", "-d", "--read-only",
             "--tmpfs", "/tmp:rw,exec,nosuid,size=128m", "--cap-drop=ALL",
             "--security-opt", "no-new-privileges:true", "-p", "127.0.0.1::8099",
-            "-p", "127.0.0.1::8100", "-e", "RUNBOX_ADMIN_ADDR=:8100",
-            "-e", "RUNBOX_ADMIN_ENABLED=1", "-e", "RUNBOX_ADMIN_TOKEN",
+            "-e", "RUNBOX_POOL_ENABLED=false",
+            "-e", "RUNBOX_ADMIN_ENABLED=1",
             "-e", "RUNBOX_ROOT=/tmp/runbox", "-e", "RUNBOX_TOKEN"]
     args += ["--cap-add=" + cap for cap in ("CHOWN","FOWNER","DAC_OVERRIDE","SETUID","SETGID","KILL")]
     if os.getenv("RUNBOX_TEST_BINARY"):
@@ -144,8 +145,7 @@ def main():
         base = "http://" + address
         verify_python(base, env["RUNBOX_TOKEN"])
         env["RUNBOX_URL"] = base
-        env["RUNBOX_ADMIN_URL"] = "http://" + subprocess.check_output(
-            ["docker", "port", container, "8100/tcp"], text=True).strip()
+        env["RUNBOX_ADMIN_URL"] = base
         go_env = dict(env)
         for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
             go_env.pop(key, None)
