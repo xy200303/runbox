@@ -63,7 +63,7 @@ func (in *instance) touch() {
 
 type dedicatedSlot struct {
 	mu   sync.Mutex
-	inst *instance
+	inst atomic.Pointer[instance]
 }
 
 // Options allows tests to override reaper timing and startup behavior.
@@ -188,8 +188,7 @@ func (m *Manager) Close() error {
 	m.dedMu.Unlock()
 	for _, s := range slots {
 		s.mu.Lock()
-		inst := s.inst
-		s.inst = nil
+		inst := s.inst.Swap(nil)
 		s.mu.Unlock()
 		if inst != nil {
 			m.destroyInstance(cleanCtx, inst)
@@ -237,7 +236,7 @@ func (m *Manager) Stats() sandbox.PoolStats {
 
 	m.dedMu.Lock()
 	for _, s := range m.dedicated {
-		if s.inst != nil {
+		if s.inst.Load() != nil {
 			stats.DedicatedActive++
 		}
 	}
@@ -571,20 +570,21 @@ func (m *Manager) ensureDedicated(ctx context.Context, req DispatchRequest) (*in
 
 	slot := m.getDedicatedSlot(req.Key)
 	slot.mu.Lock()
-	if slot.inst == nil {
+	inst := slot.inst.Load()
+	if inst == nil {
 		ttl := req.IdleTTL
 		if ttl <= 0 {
 			ttl = m.opts.PoolConfig.IdleTTL
 		}
 		rt := m.selectRuntime(sandbox.IsolationDedicated, req.Runtime)
-		inst, err := m.spawnInstance(ctx, sandbox.IsolationDedicated, "single", req.Key, req.Workspace, rt, false, req.NetworkNone, "", ttl)
+		var err error
+		inst, err = m.spawnInstance(ctx, sandbox.IsolationDedicated, "single", req.Key, req.Workspace, rt, false, req.NetworkNone, "", ttl)
 		if err != nil {
 			slot.mu.Unlock()
 			return nil, nil, err
 		}
-		slot.inst = inst
+		slot.inst.Store(inst)
 	}
-	inst := slot.inst
 	inst.inFlight.Add(1)
 	inst.touch()
 	slot.mu.Unlock()
@@ -749,8 +749,7 @@ func (m *Manager) stopDedicated(ctx context.Context, key string) {
 		return
 	}
 	slot.mu.Lock()
-	inst := slot.inst
-	slot.inst = nil
+	inst := slot.inst.Swap(nil)
 	slot.mu.Unlock()
 	if inst != nil {
 		m.destroyInstance(ctx, inst)
@@ -851,8 +850,8 @@ func (m *Manager) forEachLiveContainer(fn func(*instance)) {
 
 	m.dedMu.Lock()
 	for _, s := range m.dedicated {
-		if s.inst != nil {
-			list = append(list, s.inst)
+		if inst := s.inst.Load(); inst != nil {
+			list = append(list, inst)
 		}
 	}
 	m.dedMu.Unlock()
@@ -889,7 +888,7 @@ func (m *Manager) reapIdleDedicated() {
 	now := time.Now()
 	for i, slot := range slots {
 		slot.mu.Lock()
-		inst := slot.inst
+		inst := slot.inst.Load()
 		if inst == nil || inst.inFlight.Load() > 0 {
 			slot.mu.Unlock()
 			continue
@@ -927,7 +926,7 @@ func (m *Manager) reapIdleDedicated() {
 			}
 		}
 		// Evict idle dedicated container while preserving the host workspace directory.
-		slot.inst = nil
+		slot.inst.Store(nil)
 		slot.mu.Unlock()
 		m.log.Info("reaping idle dedicated container", "key", keys[i], "container_id", inst.id)
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
