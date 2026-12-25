@@ -331,8 +331,13 @@ func cmdStatus(args []string, stdout io.Writer) error {
 			if ov, oErr := adm.Overview(ctx, nil); oErr == nil {
 				report.Overview = &ov
 			}
-			if nodes, nErr := adm.ListNodes(ctx); nErr == nil {
-				report.Nodes = nodes
+			isCluster := strings.TrimSpace(fileEnv["RUNBOX_ADVERTISE_URL"]) != "" ||
+				strings.TrimSpace(fileEnv["RUNBOX_CONTROLLER_URL"]) != "" ||
+				(report.Overview != nil && report.Overview.Node == nil)
+			if isCluster {
+				if nodes, nErr := adm.ListNodes(ctx); nErr == nil {
+					report.Nodes = nodes
+				}
 			}
 		}
 	}
@@ -452,7 +457,7 @@ func cmdDoctor(args []string, stdout io.Writer) error {
 		rep.Hints = append(rep.Hints, "Run 'runbox pull full' to pre-download "+image)
 	}
 	if rep.DockerAvailable && !rep.GVisorReady && runtime.GOOS == "linux" {
-		rep.Hints = append(rep.Hints, `Optional gVisor strong isolation: install runsc and add {"runtimes":{"runsc":{"path":"/usr/local/bin/runsc","runtimeArgs":["--host-uds=create"]}}} to /etc/docker/daemon.json`)
+		rep.Hints = append(rep.Hints, "Optional gVisor: install runsc (--host-uds=create); see https://runbox.xyun.dev/guide/deploy")
 	}
 
 	if *asJSON {

@@ -26,7 +26,7 @@ import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRan
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const VERSION = '0.6.1'
+const VERSION = '0.6.2'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 

@@ -10,7 +10,7 @@
 #   curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 set -eu
 
-DEFAULT_VERSION="v0.6.1"
+DEFAULT_VERSION="v0.6.2"
 REPO="${RUNBOX_GITHUB_REPO:-xy200303/runbox}"
 GITEE_REPO="${RUNBOX_GITEE_REPO:-xiaoyun2003/runbox}"
 TTY_PATH="${RUNBOX_INSTALL_TTY:-/dev/tty}"

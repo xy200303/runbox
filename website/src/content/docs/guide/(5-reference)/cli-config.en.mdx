@@ -193,7 +193,7 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_POOL_SOCK_DIR` | Linux: `/run/runbox/pods`; macOS/Windows: `$TMPDIR/runbox-pods` | `/run/runbox/pods` | Host directory for bind-mounted `exec.sock` container sockets. |
 | `RUNBOX_POOL_IMAGE` | `xy200303/runbox:v0.6.0` | `xy200303/runbox:v0.6.0-toolbox` | Default sandbox container image (`v0.6.0`, `v0.6.0-toolbox`, `v0.6.0-minimal`, or custom image). |
 | `RUNBOX_POOL_AUTO_PULL` | `true` | `true` | Automatically pull missing sandbox images in the background. Set `false` on air-gapped hosts with pre-loaded images. |
-| `RUNBOX_IMAGE_MIRRORS` | Empty | `docker.1ms.run,docker.m.daocloud.io` | Comma-separated fallback Docker Hub mirror hosts tried automatically when direct pulls stall or fail. |
+| `RUNBOX_IMAGE_MIRRORS` | Empty | `docker.1ms.run,docker.1panel.live,hub.rat.dev` | Comma-separated fallback Docker Hub mirror hosts tried automatically when direct pulls stall or fail. |
 | `RUNBOX_POOL_RUNTIME` | `runc` | `runc` | Default OCI runtime for `shared` and `dedicated` containers (`runc` or `runsc`). |
 | `RUNBOX_EPHEMERAL_RUNTIME` | `runsc` | `runsc` | Preferred OCI runtime for `ephemeral` containers; gracefully falls back to hardened `runc` when gVisor `runsc` is not installed. |
 | `RUNBOX_DEDICATED_IDLE_TTL` | `10m` | `30m` | Inactivity duration before a `dedicated` container sleeps (workspace files remain persisted on host disk). |

@@ -27,8 +27,8 @@ import (
 // only as fallback sources if the host Docker daemon's own pull fails or stalls.
 var DefaultChinaRegistryMirrors = []string{
 	"docker.1ms.run",
-	"docker.xuanyuan.me",
-	"docker.m.daocloud.io",
+	"docker.1panel.live",
+	"hub.rat.dev",
 }
 
 // DockerClient talks directly to the Docker Engine REST API over Unix socket,
@@ -640,6 +640,13 @@ func (d *DockerClient) CreateAndStart(ctx context.Context, spec ContainerSpec) (
 		"Env":        env,
 		"Labels":     labels,
 		"HostConfig": hostCfg,
+		"Healthcheck": map[string]any{
+			"Test":        []string{"CMD", "/usr/local/bin/runbox-exec", "-ping", "-socket", "/run/runbox-sock/exec.sock"},
+			"Interval":    int64(15 * time.Second),
+			"Timeout":     int64(3 * time.Second),
+			"StartPeriod": int64(5 * time.Second),
+			"Retries":     3,
+		},
 	}
 
 	raw, err := json.Marshal(body)

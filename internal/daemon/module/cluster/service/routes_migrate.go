@@ -144,7 +144,7 @@ func (c *Controller) request(ctx context.Context, id, epoch string, probe dto.Pr
 		return dto.Report{}, notReady()
 	case r := <-p.result:
 		if r.Failed {
-			return dto.Report{}, notReady()
+			return r, notReady()
 		}
 		return r, nil
 	}

@@ -5,13 +5,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/xy200303/runbox/internal/executor/bootstrap"
 	"github.com/xy200303/runbox/internal/shared/config"
@@ -23,6 +27,7 @@ var version = "dev"
 func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	check := flag.Bool("check", false, "validate executor configuration and exit")
+	ping := flag.Bool("ping", false, "probe the running executor Unix domain socket and exit")
 	dialPath := flag.String("dial", "", "dial an existing Unix domain socket and bridge stdin/stdout")
 	socketPath := flag.String("socket", envOr("RUNBOX_EXEC_SOCKET", "/run/runbox-sock/exec.sock"), "Unix domain socket path")
 	rootDir := flag.String("root", envOr("RUNBOX_ROOT", "/workspace"), "workspace mount root")
@@ -34,6 +39,13 @@ func main() {
 
 	if *showVersion {
 		fmt.Println(version)
+		return
+	}
+	if *ping {
+		if err := pingExecutorSocket(*socketPath); err != nil {
+			fmt.Fprintln(os.Stderr, "runbox-exec ping:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	if target := strings.TrimSpace(*dialPath); target != "" {
@@ -117,4 +129,35 @@ func newLogger(format string) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(os.Stdout, opts))
 	}
 	return slog.New(slog.NewTextHandler(os.Stdout, opts))
+}
+
+func pingExecutorSocket(sock string) error {
+	target := strings.TrimSpace(sock)
+	if target == "" {
+		return errors.New("socket path is empty")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	c := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", target)
+			},
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://exec/health", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }

@@ -20,8 +20,8 @@ import (
 
 var defaultChinaDockerDaemonMirrors = []string{
 	"https://docker.1ms.run",
-	"https://docker.xuanyuan.me",
-	"https://docker.m.daocloud.io",
+	"https://docker.1panel.live",
+	"https://hub.rat.dev",
 }
 
 func parseMirrorList(raw string) []string {

@@ -44,7 +44,7 @@ def eventually(check, seconds=20):
 
 
 class Cluster:
-    def __init__(self, stack):
+    def __init__(self, stack, *, peer_accessible=False):
         self.stack = stack
         self.network = "runbox-check-" + secrets.token_hex(6)
         self.services = {}
@@ -53,11 +53,14 @@ class Cluster:
         self.redactions = {ADMIN, BUSINESS, JOIN, KEY, PASSWORD, "private-output", "alice"}
         docker("network", "create", self.network)
         stack.callback(docker, "network", "rm", self.network)
+        gw = docker("network", "inspect", self.network, "-f", "{{(index .IPAM.Config 0).Gateway}}").strip() if peer_accessible else ""
+        self.host_ip = gw if (peer_accessible and sys.platform == "linux" and gw) else "127.0.0.1"
+        san = "DNS:controller,IP:127.0.0.1" + (f",IP:{self.host_ip}" if self.host_ip != "127.0.0.1" else "")
         self.tls = self.volume("tls")
         cert = docker("run", "--rm", "--network", "none", "-v", self.tls + ":/tls",
                       "--entrypoint", "sh", IMAGE, "-ec",
                       "openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=controller "
-                      "-addext subjectAltName=DNS:controller,IP:127.0.0.1 -keyout /tls/key -out /tls/cert "
+                      f"-addext subjectAltName={san} -keyout /tls/key -out /tls/cert "
                       "2>/dev/null; chmod 600 /tls/key; cat /tls/cert")
         self.ssl = ssl.create_default_context(cadata=cert)
         self.cert_file = Path(stack.enter_context(tempfile.TemporaryDirectory())) / "ca.pem"
@@ -111,8 +114,8 @@ class Cluster:
                    RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key")
         caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
         self.run("local", cfg, "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m", "--cap-drop", "ALL",
-              "--security-opt", "no-new-privileges:true", *caps, "-p", f"127.0.0.1:{self.ports['admin']}:8100",
-              "-p", f"127.0.0.1:{self.ports['local']}:8099", "-v", self.tls + ":/tls:ro",
+              "--security-opt", "no-new-privileges:true", *caps, "-p", f"{self.host_ip}:{self.ports['admin']}:8100",
+              "-p", f"{self.host_ip}:{self.ports['local']}:8099", "-v", self.tls + ":/tls:ro",
               "-v", self.volume("local") + ":/workspace", "--memory", "384m", "--cpus", "1", "--pids-limit", "160", IMAGE)
         self.wait_health("local")
 
@@ -133,12 +136,12 @@ class Cluster:
             env["RUNBOX_JOIN_TOKEN"] = join
         caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
         args = ["--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m", "--cap-drop", "ALL",
-                "--security-opt", "no-new-privileges:true", *caps, "-p", f"127.0.0.1:{port}:8099",
+                "--security-opt", "no-new-privileges:true", *caps, "-p", f"{self.host_ip}:{port}:8099",
                 "-v", self.tls + ":/tls:ro", "-v", self.volume(name) + ":/workspace",
                 "--memory", "384m", "--cpus", "1", "--pids-limit", "160"]
         if controller:
             admin = self.ports.setdefault("admin", unused_port())
-            args += ["-p", f"127.0.0.1:{admin}:8100"]
+            args += ["-p", f"{self.host_ip}:{admin}:8100"]
             env.update(RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR=":8100", RUNBOX_TOKEN=ADMIN,
                        RUNBOX_SCHEDULABLE="false", RUNBOX_ADVERTISE_URL=CTRL,
                        RUNBOX_DB_DRIVER="postgres", RUNBOX_CACHE_DRIVER="redis",
@@ -161,10 +164,10 @@ class Cluster:
             raise
 
     def url(self, name):
-        return "https://127.0.0.1:" + str(self.ports[name])
+        return f"https://{self.host_ip}:" + str(self.ports[name])
 
     def call(self, name, method, path, token=None, expected=200, body=None, headers=None):
-        with contextlib.closing(http.client.HTTPSConnection("127.0.0.1", self.ports[name], timeout=12,
+        with contextlib.closing(http.client.HTTPSConnection(self.host_ip, self.ports[name], timeout=12,
                                                            context=self.ssl)) as conn:
             h = dict(headers or {})
             if token:
@@ -207,7 +210,7 @@ def verify_sdks(c, owner, token):
     env = dict(os.environ, RUNBOX_ADMIN_URL=c.url("admin"), RUNBOX_ADMIN_TOKEN=ADMIN,
                RUNBOX_URL=c.url("controller"), RUNBOX_TOKEN=BUSINESS, WORKER_URL=c.url(owner),
                NODE_EXTRA_CA_CERTS=str(c.cert_file), SSL_CERT_FILE=str(c.cert_file),
-               RUNBOX_TEST_CA=str(c.cert_file), NO_PROXY="127.0.0.1,localhost")
+               RUNBOX_TEST_CA=str(c.cert_file), NO_PROXY=f"127.0.0.1,localhost,{c.host_ip}")
     for key in ("GOOS", "GOARCH", "CGO_ENABLED"):
         env.pop(key, None)
     for name, command, size in (
@@ -452,4 +455,4 @@ def verify(c):
 
 if __name__ == "__main__":
     with contextlib.ExitStack() as stack:
-        verify(Cluster(stack))
+        verify(Cluster(stack, peer_accessible=True))

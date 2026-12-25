@@ -193,7 +193,7 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_POOL_SOCK_DIR` | Linux: `/run/runbox/pods`；macOS/Windows: 系统临时目录下 `runbox-pods` | `/run/runbox/pods` | 宿主机挂载进各沙箱容器的 `exec.sock` Unix 域套接字根目录。 |
 | `RUNBOX_POOL_IMAGE` | `xy200303/runbox:v0.6.0` | `xy200303/runbox:v0.6.0-toolbox` | 默认沙箱容器镜像。官方提供 `v0.6.0`（全功能）、`v0.6.0-toolbox`（编译测试）与 `v0.6.0-minimal`（轻量基础）三档。 |
 | `RUNBOX_POOL_AUTO_PULL` | `true` | `true` | 本地缺失沙箱镜像时是否在后台自动拉取。全离线内网环境预导入镜像后可设为 `false`。 |
-| `RUNBOX_IMAGE_MIRRORS` | 空 | `docker.1ms.run,docker.m.daocloud.io` | 逗号分隔的回退镜像加速域名列表；当本机 Docker 默认拉取超时卡住时自动按序回退拉取。 |
+| `RUNBOX_IMAGE_MIRRORS` | 空 | `docker.1ms.run,docker.1panel.live,hub.rat.dev` | 逗号分隔的回退镜像加速域名列表；当本机 Docker 默认拉取超时卡住时自动按序回退拉取。 |
 | `RUNBOX_POOL_RUNTIME` | `runc` | `runc` | `shared` 与 `dedicated` 容器默认使用的 OCI 运行时（`runc` 或 `runsc`）。 |
 | `RUNBOX_EPHEMERAL_RUNTIME` | `runsc` | `runsc` | `ephemeral` 一次性隔离容器优先使用的运行时；宿主机未安装 gVisor `runsc` 时会自动平滑降级为加固版 `runc`。 |
 | `RUNBOX_DEDICATED_IDLE_TTL` | `10m` | `30m` | `dedicated` 单工作区专属容器无请求后进入自动休眠回收的空闲等待时长（磁盘工作区保留不丢）。 |

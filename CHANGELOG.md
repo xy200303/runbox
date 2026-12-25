@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 — 2026-12-26
+
+- Configure a dedicated Unix-socket Docker `HEALTHCHECK` (`runbox-exec -ping -socket /run/runbox-sock/exec.sock`) on host-managed `shared`, `dedicated`, and `ephemeral` sandbox containers so container dashboards (Docker CLI, 1Panel, Portainer) report `(healthy)` instead of probing `:8099` inside zero-port executors.
+- Update default mainland China fallback registry mirrors (`docker.1ms.run`, `docker.1panel.live`, `hub.rat.dev`), replacing rate-limited or allowlist-restricted mirrors.
+- Avoid spurious `/admin/v1/nodes` requests during `runbox status` on single-host servers, keep `runbox doctor` hints within 80-column terminals, and preserve worker error details during cluster live workspace migration.
+
 ## 0.6.1 — 2026-12-26
 
 - Adopt a terminal-native **ANSI Base16 semantic palette** in `runbox` CLI (`runbox setup`, `runbox status`, `runbox doctor`, `runbox token`) so prompt titles, selected options, and inputs stay crisp and high-contrast across both dark and light terminals—including Windows ConPTY, PowerShell, VS Code Terminal, and SSH sessions without OSC 11 background probing.
