@@ -165,7 +165,7 @@ try {
     const container = process.env.RUNBOX_TEST_CONTAINER
     assert.match(container, /^[a-f0-9]{64}$/)
     assert.match(endpoint, /^https:\/\/127\.0\.0\.1:\d+$/)
-    assert.ok(/^[0-9a-f]{64}$/.test(credential))
+    assert.match(credential, /^(?:rbj_[A-Za-z0-9_-]{16,}|[0-9a-f]{64})$/)
     await dlg.locator('input[type=url]').fill(endpoint)
     await dlg.getByLabel('启动方式').selectOption('native')
     await click('生成加入命令')

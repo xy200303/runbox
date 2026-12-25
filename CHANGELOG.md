@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.6.3 — 2026-12-26
+## 0.6.4 — 2026-12-26
 
 - Configure a dedicated Unix-socket Docker `HEALTHCHECK` (`runbox-exec -ping -socket /run/runbox-sock/exec.sock`) on host-managed `shared`, `dedicated`, and `ephemeral` sandbox containers so container dashboards (Docker CLI, 1Panel, Portainer) report `(healthy)` instead of probing `:8099` inside zero-port executors.
 - Update default mainland China fallback registry mirrors (`docker.1ms.run`, `docker.1panel.live`, `hub.rat.dev`), replacing rate-limited or allowlist-restricted mirrors.
-- Avoid spurious `/admin/v1/nodes` requests during `runbox status` on single-host servers, keep `runbox doctor` hints within 80-column terminals, preserve worker error details during cluster live workspace migration, and align Chrome Admin UI acceptance checks with the localized console heading.
+- Avoid spurious `/admin/v1/nodes` requests during `runbox status` on single-host servers, keep `runbox doctor` hints within 80-column terminals, preserve worker error details during cluster live workspace migration, and update Chrome Admin UI acceptance checks for `rbj_` cluster join tokens.
 
 ## 0.6.1 — 2026-12-26
 

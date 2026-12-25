@@ -16,7 +16,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
-	github.com/xy200303/runbox/sdk/go v0.6.3
+	github.com/xy200303/runbox/sdk/go v0.6.4
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )
