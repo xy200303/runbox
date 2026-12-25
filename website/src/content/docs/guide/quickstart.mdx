@@ -8,10 +8,15 @@ description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go �
 
 ## 1. 安装宿主机服务或启动单容器
 
-在 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上执行一键脚本，会打开双语交互安装向导（先选语言，再选单机或集群模式，未装 Docker 时可自动安装）。装完后可用 `runbox start|stop|restart|mode|status` 管理服务，并用 `runbox token --raw` 读取自动生成的业务密钥：
+在 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上先执行单行安装命令（国内服务器直接走 Gitee 高速源，全程显示下载进度条，进入双语交互向导后会自动检测端口占用并可一键安装 Docker 与镜像加速源）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+海外主机可改用 GitHub 源：`curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh`。若默认 `8099` 端口被占用，可在向导中直接输入新端口号（或传 `--port 18099`）。向导完成后，读取本机自动生成的业务密钥并查看状态：
+
+```bash
 export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 sudo runbox status
 ```
@@ -32,21 +37,21 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-050-data:/workspace \
-  xy200303/runbox:v0.5.0
+  xy200303/runbox:v0.5.1
 ```
 
 ```bash
 curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"0.5.0","uptime_seconds":2}
+# {"status":"healthy","version":"0.5.1","uptime_seconds":2}
 ```
 
-上面默认使用固定版本的 full 镜像。宿主机模式下可随时运行 `sudo runbox pull minimal --save` 切换工具集。完整工具清单见[部署与加固](/guide/deploy)。
+上面默认使用固定版本的 full 镜像。宿主机模式下可随时运行 `sudo runbox pull minimal --save` 切换工具集，国内环境可执行 `sudo runbox mirror --reload` 配置镜像加速源。完整工具清单见[部署与加固](/guide/deploy)。
 
 | 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
-| `v0.5.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
-| `v0.5.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
-| `v0.5.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
+| `v0.5.1-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
+| `v0.5.1-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
+| `v0.5.1` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
 ## 2. 执行命令
 

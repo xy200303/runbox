@@ -78,6 +78,8 @@ func runCLIWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) e
 		return cmdDoctor(args[1:], stdout)
 	case "pull":
 		return cmdPull(args[1:], stdout)
+	case "mirror":
+		return cmdMirror(args[1:], stdout)
 	case "join":
 		return cmdJoinWithInput(args[1:], stdin, stdout)
 	case "relocate":
@@ -110,7 +112,8 @@ Service Lifecycle:
   doctor         Check Docker Engine, gVisor runtime, image and host directories
 
 Images, Workspaces & Credentials:
-  pull           Pull or switch the sandbox container image (full, toolbox, minimal)
+  pull           Pull or switch the sandbox container image with live progress & mirror fallback
+  mirror         Configure mainland China Docker Hub registry mirrors in daemon.json & runboxd.env
   relocate       Live-migrate workspaces from one host node to another
   token          Show configured tokens (--raw, --admin) or recover container bootstrap token
   version        Print the installed Runbox version`)
@@ -422,6 +425,8 @@ func cmdPull(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("pull", flag.ContinueOnError)
 	envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
 	dockerSock := fs.String("docker-socket", "", "Docker Engine socket or URL")
+	chinaMirror := fs.Bool("china-mirror", false, "prefer mainland China Docker Hub pull-through mirrors")
+	mirrorsFlag := fs.String("mirrors", "", "optional comma-separated registry mirror hosts")
 	save := fs.Bool("save", false, "record RUNBOX_POOL_IMAGE in runboxd.env")
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
@@ -433,17 +438,29 @@ func cmdPull(args []string, stdout io.Writer) error {
 	fileEnv := readEnvFile(*envFile)
 	sock := firstNonEmpty(*dockerSock, os.Getenv("RUNBOX_DOCKER_SOCKET"), fileEnv["RUNBOX_DOCKER_SOCKET"], "/var/run/docker.sock")
 	image := resolveImageName(tier, version)
+	rawMirrors := firstNonEmpty(*mirrorsFlag, os.Getenv("RUNBOX_IMAGE_MIRRORS"), fileEnv["RUNBOX_IMAGE_MIRRORS"])
+	preferChina := *chinaMirror || strings.EqualFold(os.Getenv("RUNBOX_PREFER_CHINA_MIRROR"), "true")
+	mirrors := effectivePullMirrors(rawMirrors, preferChina)
 
 	fmt.Fprintf(stdout, "Pulling %s via %s...\n", image, sock)
 	dkr := pool.NewDockerClient(sock)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
-	if err := dkr.PullImage(ctx, image); err != nil {
+	used, err := pullImageInteractive(ctx, dkr, image, mirrors, preferChina, stdout)
+	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Image ready: %s\n", image)
+	if used != "" && used != image {
+		fmt.Fprintf(stdout, "Image ready: %s (pulled via mirror %s)\n", image, used)
+	} else {
+		fmt.Fprintf(stdout, "Image ready: %s\n", image)
+	}
 	if *save {
-		if err := updateEnvFile(*envFile, map[string]string{"RUNBOX_POOL_IMAGE": image}); err != nil {
+		updates := map[string]string{"RUNBOX_POOL_IMAGE": image}
+		if preferChina && strings.TrimSpace(fileEnv["RUNBOX_IMAGE_MIRRORS"]) == "" {
+			updates["RUNBOX_IMAGE_MIRRORS"] = strings.Join(mirrors, ",")
+		}
+		if err := updateEnvFile(*envFile, updates); err != nil {
 			return fmt.Errorf("update %s: %w", *envFile, err)
 		}
 		fmt.Fprintf(stdout, "Saved RUNBOX_POOL_IMAGE=%s in %s\n", image, *envFile)
@@ -459,12 +476,22 @@ func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	token := fs.String("token", "", "cluster join token (rbj_...)")
 	advertise := fs.String("advertise", "", "this host's reachable HTTPS/HTTP URL (e.g. https://node-2.example.com:8099)")
+	portFlag := fs.String("port", "", "business API port or host:port (e.g. 8099 or :18099)")
+	addrFlag := fs.String("addr", "", "alias for --port")
+	chinaMirror := fs.Bool("china-mirror", false, "enable mainland China registry mirror fallback")
 	envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
 	allowHTTP := fs.Bool("allow-http", false, "allow internal HTTP cluster URLs")
 	restart := fs.Bool("restart", false, "restart systemd runboxd.service after writing configuration")
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
+	existing := readEnvFile(*envFile)
+	listenUpdates := map[string]string{}
+	if err := applyListenFlags(listenUpdates, firstNonEmpty(*portFlag, *addrFlag), ""); err != nil {
+		return err
+	}
+	bizPort := extractPortOrDefault(firstNonEmpty(listenUpdates["RUNBOX_ADDR"], existing["RUNBOX_ADDR"], ":8099"), 8099)
+
 	controllerPositional := ""
 	if fs.NArg() > 0 {
 		controllerPositional = fs.Arg(0)
@@ -472,7 +499,6 @@ func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 	tokVal := strings.TrimSpace(*token)
 	advVal := strings.TrimSpace(*advertise)
 	if (controllerPositional == "" || tokVal == "" || advVal == "") && stdin != nil {
-		existing := readEnvFile(*envFile)
 		p := newPrompter(stdin, stdout, firstNonEmpty(existing["RUNBOX_LANG"], "zh"))
 		if controllerPositional == "" {
 			controllerPositional = p.askLine(p.tr("主节点地址（如 https://box1.example.com:8099）", "Primary / Controller URL"), existing["RUNBOX_CONTROLLER_URL"])
@@ -483,13 +509,13 @@ func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 		if advVal == "" {
 			defAdv := ""
 			if ip := detectHostIP(); ip != "" {
-				defAdv = "https://" + ip + ":8099"
+				defAdv = fmt.Sprintf("https://%s:%d", ip, bizPort)
 			}
 			advVal = p.askLine(p.tr("本机对外访问地址（供 SDK 直连）", "This Worker's reachable URL"), defAdv)
 		}
 	}
 	if controllerPositional == "" || tokVal == "" || advVal == "" {
-		return errors.New("usage: runbox join <primary-url> --token <join-token> --advertise <this-host-url> [--env-file /etc/runbox/runboxd.env] [--restart]")
+		return errors.New("usage: runbox join <primary-url> --token <join-token> --advertise <this-host-url> [--port 8099] [--env-file /etc/runbox/runboxd.env] [--restart]")
 	}
 	useHTTP := *allowHTTP || strings.HasPrefix(controllerPositional, "http://") || strings.HasPrefix(advVal, "http://")
 	ctrlURL, err := config.EndpointWithScheme(controllerPositional, useHTTP)
@@ -512,6 +538,12 @@ func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 		"RUNBOX_TOKEN":          "",
 		"RUNBOX_ADMIN_TOKEN":    "",
 		"RUNBOX_ADMIN_ENABLED":  "false",
+	}
+	for k, v := range listenUpdates {
+		updates[k] = v
+	}
+	if *chinaMirror && strings.TrimSpace(existing["RUNBOX_IMAGE_MIRRORS"]) == "" {
+		updates["RUNBOX_IMAGE_MIRRORS"] = strings.Join(pool.DefaultChinaRegistryMirrors, ",")
 	}
 	if useHTTP {
 		updates["RUNBOX_ALLOW_HTTP_CLUSTER"] = "true"

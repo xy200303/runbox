@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -206,11 +209,88 @@ func TestRunboxInteractiveSetupModeClusterScheduleAndTokens(t *testing.T) {
 		t.Fatalf("unexpected worker env after interactive mode switch: %+v", env3)
 	}
 
-	// 6. Switch back to standalone via CLI flag
-	if err := runCLI([]string{"mode", "standalone", "--env-file", envPath}, &out, &out); err != nil {
+	// 6. Switch back to standalone via CLI flag with custom --port and --admin-port
+	if err := runCLI([]string{"mode", "standalone", "--port", "18099", "--admin-port", "18100", "--env-file", envPath}, &out, &out); err != nil {
 		t.Fatalf("mode standalone failed: %v", err)
 	}
-	if readEnvFile(envPath)["RUNBOX_ROLE"] != "standalone" || len(readEnvFile(envPath)["RUNBOX_TOKEN"]) != 64 {
-		t.Fatalf("expected standalone role with regenerated token, got %+v", readEnvFile(envPath))
+	env4 := readEnvFile(envPath)
+	if env4["RUNBOX_ROLE"] != "standalone" || len(env4["RUNBOX_TOKEN"]) != 64 || env4["RUNBOX_ADDR"] != ":18099" || env4["RUNBOX_ADMIN_ADDR"] != "127.0.0.1:18100" {
+		t.Fatalf("expected standalone role with custom ports and regenerated token, got %+v", env4)
+	}
+}
+
+func TestPortConflictDetectionAndDockerMirrorMerge(t *testing.T) {
+	// Occupy a local TCP port to simulate an existing process blocking Runbox's preferred port.
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	occupiedPort := blocker.Addr().(*net.TCPAddr).Port
+
+	// Wizard should detect that occupiedPort is in use, automatically recommend a free port,
+	// and also accept a bare numeric admin port input ("28150" -> "127.0.0.1:28150").
+	envPath := filepath.Join(t.TempDir(), "runboxd.env")
+	var out bytes.Buffer
+	wizardInput := strings.Join([]string{
+		"1",     // Mode: standalone
+		"",      // Accept auto-shifted free business port
+		"Y",     // Enable Admin
+		"28150", // Bare numeric admin port
+		"3",     // Image: minimal
+		"0",     // Warm pool: 0
+		"Y",     // Confirm
+	}, "\n") + "\n"
+	err = runCLIWithInput([]string{
+		"setup",
+		"--lang", "zh",
+		"--port", strconv.Itoa(occupiedPort),
+		"--env-file", envPath,
+		"--no-restart",
+	}, strings.NewReader(wizardInput), &out, &out)
+	if err != nil {
+		t.Fatalf("setup with occupied port failed: %v\n%s", err, out.String())
+	}
+	saved := readEnvFile(envPath)
+	_, chosenPort, nErr := normalizeListenAddr(saved["RUNBOX_ADDR"], "")
+	if nErr != nil || chosenPort == occupiedPort {
+		t.Fatalf("expected wizard to shift away from occupied port %d, got RUNBOX_ADDR=%q (output:\n%s)", occupiedPort, saved["RUNBOX_ADDR"], out.String())
+	}
+	if saved["RUNBOX_ADMIN_ADDR"] != "127.0.0.1:28150" {
+		t.Fatalf("expected bare admin port normalized to 127.0.0.1:28150, got %q", saved["RUNBOX_ADMIN_ADDR"])
+	}
+	if !strings.Contains(saved["RUNBOX_IMAGE_MIRRORS"], "docker.1ms.run") {
+		t.Fatalf("expected Chinese setup to configure domestic RUNBOX_IMAGE_MIRRORS fallback, got %+v", saved)
+	}
+
+	// Identical --port and --admin-port must be rejected.
+	if err := runCLI([]string{"mode", "standalone", "--port", "19099", "--admin-port", "19099", "--env-file", envPath}, &out, &out); err == nil {
+		t.Fatal("expected error when --port and --admin-port use the same TCP port")
+	}
+
+	// Non-destructive /etc/docker/daemon.json merge must preserve runtimes.runsc and other fields.
+	daemonPath := filepath.Join(t.TempDir(), "daemon.json")
+	initialJSON := `{"data-root":"/data/docker","runtimes":{"runsc":{"path":"/usr/local/bin/runsc"}},"registry-mirrors":["https://existing.mirror.local"]}`
+	if err := os.WriteFile(daemonPath, []byte(initialJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runCLI([]string{"mirror", "--daemon-json", daemonPath, "--env-file", envPath}, &out, &out); err != nil {
+		t.Fatalf("runbox mirror failed: %v", err)
+	}
+	rawAfter, err := os.ReadFile(daemonPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(rawAfter, &parsed); err != nil {
+		t.Fatal(err)
+	}
+	if parsed["data-root"] != "/data/docker" || parsed["runtimes"] == nil {
+		t.Fatalf("daemon.json merge lost existing keys: %s", string(rawAfter))
+	}
+	mirrorsArr, _ := parsed["registry-mirrors"].([]any)
+	if len(mirrorsArr) < 4 || mirrorsArr[0] != "https://existing.mirror.local" {
+		t.Fatalf("unexpected merged registry-mirrors: %v", mirrorsArr)
 	}
 }

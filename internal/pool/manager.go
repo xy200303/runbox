@@ -259,7 +259,10 @@ func (m *Manager) PullImage(ctx context.Context, image string) error {
 	m.imageErr = ""
 	m.stateMu.Unlock()
 
-	err := m.docker.PullImage(ctx, image)
+	used, err := m.docker.PullImageWithOptions(ctx, image, PullOptions{
+		Mirrors:      m.opts.PoolConfig.ImageMirrors,
+		StallTimeout: 45 * time.Second,
+	})
 	m.stateMu.Lock()
 	m.imagePulling = false
 	if err != nil {
@@ -270,6 +273,9 @@ func (m *Manager) PullImage(ctx context.Context, image string) error {
 	m.imageReady = true
 	m.dockerAvailable = true
 	m.stateMu.Unlock()
+	if used != "" && used != image {
+		m.log.Info("pulled sandbox image via registry mirror", "image", image, "source", used)
+	}
 
 	_, _ = m.ensureShared(ctx)
 	m.triggerReplenish()
@@ -314,8 +320,8 @@ func (m *Manager) bootstrapOnce() error {
 	image := m.opts.PoolConfig.Image
 	m.stateMu.Unlock()
 
-	// Reap orphaned containers from any previous unclean host crash.
-	if orphans, err := m.docker.ListManagedContainers(m.ctx); err == nil {
+	// Reap orphaned containers from any previous unclean host crash for this root.
+	if orphans, err := m.docker.ListManagedContainers(m.ctx, m.opts.WorkspacesDir); err == nil {
 		for _, c := range orphans {
 			_ = m.docker.RemoveContainer(m.ctx, c.DockerID)
 		}
@@ -460,6 +466,7 @@ func (m *Manager) spawnInstance(ctx context.Context, tier, tenantMode, subject, 
 	dockerID, err := m.docker.CreateAndStart(ctx, ContainerSpec{
 		Name:          "runbox-" + tier + "-" + strings.TrimPrefix(cid, "ctr_"),
 		ContainerID:   cid,
+		Scope:         m.opts.WorkspacesDir,
 		Image:         image,
 		Tier:          tier,
 		TenantMode:    tenantMode,

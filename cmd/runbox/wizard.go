@@ -19,7 +19,13 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/config"
+	"github.com/xy200303/runbox/internal/pool"
 	"github.com/xy200303/runbox/sdk/go"
+)
+
+const (
+	githubInstallScriptURL = "https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh"
+	giteeInstallScriptURL  = "https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh"
 )
 
 type prompter struct {
@@ -157,10 +163,51 @@ func ensureServiceTokens(existing map[string]string, updates map[string]string) 
 	}
 }
 
+func applyListenFlags(updates map[string]string, portOrAddr, adminPortOrAddr string) error {
+	var bizPort int
+	if strings.TrimSpace(portOrAddr) != "" {
+		norm, pt, err := normalizeListenAddr(portOrAddr, "")
+		if err != nil {
+			return fmt.Errorf("--port/--addr: %w", err)
+		}
+		updates["RUNBOX_ADDR"] = norm
+		bizPort = pt
+	}
+	if strings.TrimSpace(adminPortOrAddr) != "" {
+		norm, pt, err := normalizeListenAddr(adminPortOrAddr, "127.0.0.1")
+		if err != nil {
+			return fmt.Errorf("--admin-port/--admin-addr: %w", err)
+		}
+		if bizPort > 0 && pt == bizPort {
+			return fmt.Errorf("--admin-port (%d) cannot be identical to --port (%d)", pt, bizPort)
+		}
+		updates["RUNBOX_ADMIN_ADDR"] = norm
+	}
+	return nil
+}
+
+type wizardOptions struct {
+	envFile          string
+	existing         map[string]string
+	doRestart        bool
+	doProbe          bool
+	askImageAndPorts bool
+	checkOccupancy   bool
+	chinaMirror      bool
+	presetAddr       string
+	presetAdminAddr  string
+}
+
 func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
 	langFlag := fs.String("lang", "", "pre-select language (zh or en)")
+	portFlag := fs.String("port", "", "business API port or host:port (e.g. 8099 or :18099)")
+	addrFlag := fs.String("addr", "", "alias for --port (host:port)")
+	adminPortFlag := fs.String("admin-port", "", "Admin UI port or host:port (e.g. 8100 or 127.0.0.1:18100)")
+	adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
+	chinaMirror := fs.Bool("china-mirror", false, "configure mainland China Docker Hub registry mirrors")
+	noCheckPort := fs.Bool("no-port-check", false, "skip local TCP port occupancy check")
 	noRestart := fs.Bool("no-restart", false, "write configuration without restarting systemd service")
 	skipProbe := fs.Bool("skip-probe", false, "skip HTTP preflight probe against primary node")
 	if err := parseInterspersed(fs, args); err != nil {
@@ -194,13 +241,24 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 	}
 
-	return runInteractiveModeWizard(p, *envFile, existing, !*noRestart, !*skipProbe, true)
+	return runInteractiveModeWizard(p, wizardOptions{
+		envFile:          *envFile,
+		existing:         existing,
+		doRestart:        !*noRestart,
+		doProbe:          !*skipProbe,
+		askImageAndPorts: true,
+		checkOccupancy:   !*noCheckPort,
+		chinaMirror:      *chinaMirror,
+		presetAddr:       firstNonEmpty(*portFlag, *addrFlag),
+		presetAdminAddr:  firstNonEmpty(*adminPortFlag, *adminAddrFlag),
+	})
 }
 
-func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]string, doRestart, doProbe, askImageAndPorts bool) error {
+func runInteractiveModeWizard(p *prompter, opts wizardOptions) error {
 	if p.lang == "" {
 		p.lang = "zh"
 	}
+	existing := opts.existing
 
 	p.println("")
 	p.println(p.tr("[1/3] 请选择部署模式:", "[1/3] Select deployment mode:"))
@@ -235,10 +293,18 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 	}
 
 	p.println("")
-	p.println(p.tr("[2/3] 填写配置参数:", "[2/3] Configure parameters:"))
+	p.println(p.tr("[2/3] 填写配置参数（自动检测端口占用）:", "[2/3] Configure parameters (with automatic port conflict check):"))
 
-	addr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
-	adminAddr := firstNonEmpty(existing["RUNBOX_ADMIN_ADDR"], "127.0.0.1:8100")
+	addr := firstNonEmpty(opts.presetAddr, existing["RUNBOX_ADDR"], ":8099")
+	if norm, _, err := normalizeListenAddr(addr, ""); err == nil {
+		addr = norm
+	}
+	bizPort := extractPortOrDefault(addr, 8099)
+
+	adminAddr := firstNonEmpty(opts.presetAdminAddr, existing["RUNBOX_ADMIN_ADDR"], "127.0.0.1:8100")
+	if norm, _, err := normalizeListenAddr(adminAddr, "127.0.0.1"); err == nil {
+		adminAddr = norm
+	}
 	adminEnabled := "true"
 	poolEnabled := "true"
 	schedulable := "true"
@@ -248,22 +314,30 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 	joinToken := ""
 	localIP := detectHostIP()
 
+	bizPrompt := p.tr("业务接口监听端口或地址（可直接输入端口号，如 8099）", "Business API port or listen address (e.g. 8099 or :8099)")
+	adminPrompt := p.tr("Admin 管理后台监听端口或地址（默认仅本机回环）", "Admin listen port or address (loopback by default)")
+
 	switch role {
 	case "standalone":
-		if askImageAndPorts {
-			addr = p.askLine(p.tr("业务接口监听地址", "Business API listen address"), addr)
+		if opts.askImageAndPorts {
+			addr, bizPort = askAvailableListenAddr(p, bizPrompt, addr, "", 0, opts.checkOccupancy)
 			if p.askYesNo(p.tr("是否开启本机 Admin 管理后台?", "Enable local Admin UI & Management API?"), true) {
 				adminEnabled = "true"
-				adminAddr = p.askLine(p.tr("Admin 管理后台监听地址", "Admin listen address"), adminAddr)
+				adminAddr, _ = askAvailableListenAddr(p, adminPrompt, adminAddr, "127.0.0.1", bizPort, opts.checkOccupancy)
 			} else {
 				adminEnabled = "false"
 			}
 		}
 
 	case "primary":
+		if opts.askImageAndPorts {
+			addr, bizPort = askAvailableListenAddr(p, bizPrompt, addr, "", 0, opts.checkOccupancy)
+		}
 		defAdv := existing["RUNBOX_ADVERTISE_URL"]
-		if defAdv == "" && localIP != "" {
-			defAdv = "https://" + localIP + ":8099"
+		if defAdv != "" {
+			defAdv = replaceOriginPort(defAdv, bizPort)
+		} else if localIP != "" {
+			defAdv = fmt.Sprintf("https://%s:%d", localIP, bizPort)
 		}
 		var isHTTP bool
 		advertiseURL, isHTTP = p.askOriginURL(
@@ -274,9 +348,8 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 		if isHTTP {
 			allowHTTP = true
 		}
-		if askImageAndPorts {
-			addr = p.askLine(p.tr("业务接口监听地址", "Business API listen address"), addr)
-			adminAddr = p.askLine(p.tr("Admin 管理后台监听地址", "Admin listen address"), adminAddr)
+		if opts.askImageAndPorts {
+			adminAddr, _ = askAvailableListenAddr(p, adminPrompt, adminAddr, "127.0.0.1", bizPort, opts.checkOccupancy)
 		}
 		if p.askYesNo(p.tr("主节点是否同时运行沙箱容器 (schedulable)?", "Also run sandbox containers on this Primary host?"), true) {
 			schedulable = "true"
@@ -294,7 +367,7 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 				p.tr("主节点地址（如 https://box1.example.com:8099）", "Primary / Controller URL"),
 				existing["RUNBOX_CONTROLLER_URL"],
 			)
-			if !doProbe || probeHealth(controllerURL) == nil {
+			if !opts.doProbe || probeHealth(controllerURL) == nil {
 				break
 			}
 			if p.askYesNo(
@@ -311,15 +384,20 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 			}
 			p.println(p.tr("  Join Token 不能为空且不能包含空格。", "  Join Token cannot be empty or contain spaces."))
 		}
+		if opts.askImageAndPorts {
+			addr, bizPort = askAvailableListenAddr(p, bizPrompt, addr, "", 0, opts.checkOccupancy)
+		}
 		defAdv := existing["RUNBOX_ADVERTISE_URL"]
 		if defAdv == "" || defAdv == controllerURL {
 			defAdv = ""
 			if localIP != "" {
-				cand := "https://" + localIP + ":8099"
+				cand := fmt.Sprintf("https://%s:%d", localIP, bizPort)
 				if cand != controllerURL {
 					defAdv = cand
 				}
 			}
+		} else {
+			defAdv = replaceOriginPort(defAdv, bizPort)
 		}
 		for {
 			advertiseURL, advHTTP = p.askOriginURL(
@@ -334,14 +412,11 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 		if ctrlHTTP || advHTTP {
 			allowHTTP = true
 		}
-		if askImageAndPorts {
-			addr = p.askLine(p.tr("业务接口监听地址", "Business API listen address"), addr)
-		}
 	}
 
 	imageSpec := existing["RUNBOX_POOL_IMAGE"]
 	warmPool := firstNonEmpty(existing["RUNBOX_WARM_POOL_SIZE"], "1")
-	if poolEnabled == "true" && askImageAndPorts {
+	if poolEnabled == "true" && opts.askImageAndPorts {
 		p.println(p.tr("选择默认沙箱容器镜像:", "Select default sandbox container image:"))
 		p.println(p.tr(
 			"  1) full    · 全功能（Python / Node / 编译工具 / 中文 XeLaTeX / LibreOffice / 科学计算）[默认]",
@@ -380,6 +455,8 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 		}
 	}
 
+	useChinaMirrors := opts.chinaMirror || p.lang == "zh"
+
 	p.println("")
 	p.println(p.tr("[3/3] 配置确认:", "[3/3] Review configuration:"))
 	p.println(fmt.Sprintf("  - %s: %s", p.tr("部署模式", "Mode"), role))
@@ -399,6 +476,9 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 			imgDisplay = resolveImageName("full", version)
 		}
 		p.println(fmt.Sprintf("  - %s: %s (warm=%s)", p.tr("沙箱池镜像", "Pool image"), imgDisplay, warmPool))
+		if useChinaMirrors {
+			p.println(fmt.Sprintf("  - %s: %s", p.tr("镜像加速回退", "Mirror fallback"), strings.Join(pool.DefaultChinaRegistryMirrors, ", ")))
+		}
 	}
 
 	if !p.askYesNo(p.tr("确认写入配置并应用?", "Save configuration and apply?"), true) {
@@ -418,6 +498,9 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 	}
 	if imageSpec != "" {
 		updates["RUNBOX_POOL_IMAGE"] = imageSpec
+	}
+	if useChinaMirrors && strings.TrimSpace(existing["RUNBOX_IMAGE_MIRRORS"]) == "" {
+		updates["RUNBOX_IMAGE_MIRRORS"] = strings.Join(pool.DefaultChinaRegistryMirrors, ",")
 	}
 	switch role {
 	case "standalone":
@@ -444,13 +527,45 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 		}
 	}
 
-	if err := updateEnvFile(envFile, updates); err != nil {
+	if err := updateEnvFile(opts.envFile, updates); err != nil {
 		return err
 	}
-	p.println(p.tr("配置已保存至 "+envFile, "Configuration saved to "+envFile))
+	p.println(p.tr("配置已保存至 "+opts.envFile, "Configuration saved to "+opts.envFile))
 
-	if doRestart {
-		if err := serviceControl("restart", envFile, p.out, true); err != nil {
+	if opts.doRestart {
+		if opts.chinaMirror {
+			if changed, mErr := mergeDockerDaemonMirrors(defaultDockerDaemonJSON, defaultChinaDockerDaemonMirrors); mErr == nil && changed {
+				p.println(p.tr("已将国内 Docker Hub 镜像加速源合并至 /etc/docker/daemon.json", "Merged China Docker Hub registry mirrors into /etc/docker/daemon.json"))
+				reloadDockerDaemon(p.out)
+			}
+		}
+		if poolEnabled == "true" {
+			targetImg := firstNonEmpty(imageSpec, resolveImageName("full", version))
+			sock := firstNonEmpty(os.Getenv("RUNBOX_DOCKER_SOCKET"), existing["RUNBOX_DOCKER_SOCKET"], "/var/run/docker.sock")
+			dkr := pool.NewDockerClient(sock)
+			checkCtx, cancelCheck := context.WithTimeout(context.Background(), 5*time.Second)
+			pingOK := dkr.Ping(checkCtx) == nil
+			cached := false
+			if pingOK {
+				cached, _ = dkr.ImageExists(checkCtx, targetImg)
+			}
+			cancelCheck()
+			if pingOK && !cached {
+				p.println(p.tr("正在拉取沙箱镜像 "+targetImg+" ...", "Pulling sandbox image "+targetImg+" ..."))
+				pullCtx, cancelPull := context.WithTimeout(context.Background(), 20*time.Minute)
+				mirrors := effectivePullMirrors(updates["RUNBOX_IMAGE_MIRRORS"], useChinaMirrors)
+				if _, pullErr := pullImageInteractive(pullCtx, dkr, targetImg, mirrors, opts.chinaMirror, p.out); pullErr != nil {
+					p.println(p.tr(
+						"提示: 预拉取镜像未完成，runboxd 启动后将继续在后台自动重试: "+pullErr.Error(),
+						"Note: foreground image pull did not complete; runboxd will retry in the background: "+pullErr.Error(),
+					))
+				} else {
+					p.println(p.tr("沙箱镜像拉取完成: "+targetImg, "Sandbox image ready: "+targetImg))
+				}
+				cancelPull()
+			}
+		}
+		if err := serviceControl("restart", opts.envFile, p.out, true); err != nil {
 			p.println(p.tr("提示: 服务重启返回错误（请确认 Docker 与 systemd 状态）: "+err.Error(), "Note: service restart returned an error (check Docker & systemd): "+err.Error()))
 		}
 	}
@@ -462,7 +577,10 @@ func runInteractiveModeWizard(p *prompter, envFile string, existing map[string]s
 		p.println(p.tr("  导出业务密钥:   export RUNBOX_TOKEN=\"$(sudo runbox token --raw)\"", "  Export token:     export RUNBOX_TOKEN=\"$(sudo runbox token --raw)\""))
 	}
 	if role == "standalone" {
-		p.println(p.tr("  升级为集群主控: sudo runbox cluster init --advertise https://box1.example.com:8099", "  Promote to cluster: sudo runbox cluster init --advertise https://box1.example.com:8099"))
+		p.println(p.tr(
+			fmt.Sprintf("  升级为集群主控: sudo runbox cluster init --advertise https://box1.example.com:%d", bizPort),
+			fmt.Sprintf("  Promote to cluster: sudo runbox cluster init --advertise https://box1.example.com:%d", bizPort),
+		))
 	} else if role == "primary" {
 		p.println(p.tr("  获取从节点命令: sudo runbox join-command", "  Worker join cmd:  sudo runbox join-command"))
 	}
@@ -484,10 +602,14 @@ func probeHealth(originURL string) error {
 
 func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 || (strings.HasPrefix(args[0], "-") && !slices.Contains(args, "-h") && !slices.Contains(args, "--help")) {
-		// Interactive mode switch!
 		fs := flag.NewFlagSet("mode", flag.ContinueOnError)
 		envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
 		langFlag := fs.String("lang", "", "ui language (zh or en)")
+		portFlag := fs.String("port", "", "business API port or host:port")
+		addrFlag := fs.String("addr", "", "alias for --port")
+		adminPortFlag := fs.String("admin-port", "", "Admin UI port or host:port")
+		adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
+		noCheckPort := fs.Bool("no-port-check", false, "skip local TCP port occupancy check")
 		noRestart := fs.Bool("no-restart", false, "write configuration without restarting systemd service")
 		skipProbe := fs.Bool("skip-probe", false, "skip HTTP preflight probe")
 		if err := parseInterspersed(fs, args); err != nil {
@@ -495,7 +617,17 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 		existing := readEnvFile(*envFile)
 		p := newPrompter(stdin, stdout, firstNonEmpty(*langFlag, existing["RUNBOX_LANG"], "zh"))
-		return runInteractiveModeWizard(p, *envFile, existing, !*noRestart, !*skipProbe, false)
+		askPorts := firstNonEmpty(*portFlag, *addrFlag, *adminPortFlag, *adminAddrFlag) != ""
+		return runInteractiveModeWizard(p, wizardOptions{
+			envFile:          *envFile,
+			existing:         existing,
+			doRestart:        !*noRestart,
+			doProbe:          !*skipProbe,
+			askImageAndPorts: askPorts,
+			checkOccupancy:   !*noCheckPort,
+			presetAddr:       firstNonEmpty(*portFlag, *addrFlag),
+			presetAdminAddr:  firstNonEmpty(*adminPortFlag, *adminAddrFlag),
+		})
 	}
 
 	target := strings.ToLower(strings.TrimSpace(args[0]))
@@ -504,6 +636,11 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "standalone":
 		fs := flag.NewFlagSet("mode standalone", flag.ContinueOnError)
 		envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
+		portFlag := fs.String("port", "", "business API port or host:port (e.g. 8099 or :18099)")
+		addrFlag := fs.String("addr", "", "alias for --port")
+		adminPortFlag := fs.String("admin-port", "", "Admin UI port or host:port (e.g. 8100 or 127.0.0.1:18100)")
+		adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
+		chinaMirror := fs.Bool("china-mirror", false, "enable mainland China registry mirror fallback")
 		restart := fs.Bool("restart", false, "restart runboxd service after switching")
 		if err := parseInterspersed(fs, rest); err != nil {
 			return err
@@ -516,6 +653,12 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 			"RUNBOX_JOIN_TOKEN":     "",
 			"RUNBOX_ADMIN_ENABLED":  "true",
 			"RUNBOX_POOL_ENABLED":   "true",
+		}
+		if err := applyListenFlags(updates, firstNonEmpty(*portFlag, *addrFlag), firstNonEmpty(*adminPortFlag, *adminAddrFlag)); err != nil {
+			return err
+		}
+		if *chinaMirror && strings.TrimSpace(existing["RUNBOX_IMAGE_MIRRORS"]) == "" {
+			updates["RUNBOX_IMAGE_MIRRORS"] = strings.Join(pool.DefaultChinaRegistryMirrors, ",")
 		}
 		ensureServiceTokens(existing, updates)
 		if err := updateEnvFile(*envFile, updates); err != nil {
@@ -536,6 +679,10 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 	case "controller":
 		fs := flag.NewFlagSet("mode controller", flag.ContinueOnError)
 		advertise := fs.String("advertise", "", "controller reachable URL (e.g. https://ctrl.example.com:8099)")
+		portFlag := fs.String("port", "", "business API port or host:port")
+		addrFlag := fs.String("addr", "", "alias for --port")
+		adminPortFlag := fs.String("admin-port", "", "Admin UI port or host:port")
+		adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
 		allowHTTP := fs.Bool("allow-http", false, "allow internal HTTP cluster URLs")
 		envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
 		restart := fs.Bool("restart", false, "restart runboxd service after switching")
@@ -555,6 +702,9 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 			"RUNBOX_POOL_ENABLED":   "false",
 			"RUNBOX_SCHEDULABLE":    "false",
 			"RUNBOX_ADMIN_ENABLED":  "true",
+		}
+		if err := applyListenFlags(updates, firstNonEmpty(*portFlag, *addrFlag), firstNonEmpty(*adminPortFlag, *adminAddrFlag)); err != nil {
+			return err
 		}
 		if *allowHTTP || strings.HasPrefix(ctrlURL, "http://") {
 			updates["RUNBOX_ALLOW_HTTP_CLUSTER"] = "true"
@@ -597,6 +747,11 @@ func cmdCluster(args []string, stdin io.Reader, stdout io.Writer) error {
 func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("cluster init", flag.ContinueOnError)
 	advertise := fs.String("advertise", "", "reachable URL of this Primary host (e.g. https://box1.example.com:8099)")
+	portFlag := fs.String("port", "", "business API port or host:port")
+	addrFlag := fs.String("addr", "", "alias for --port")
+	adminPortFlag := fs.String("admin-port", "", "Admin UI port or host:port")
+	adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
+	chinaMirror := fs.Bool("china-mirror", false, "enable mainland China registry mirror fallback")
 	schedulable := fs.Bool("schedulable", true, "run sandbox workloads locally on this Primary host")
 	allowHTTP := fs.Bool("allow-http", false, "allow internal HTTP cluster URLs")
 	envFile := fs.String("env-file", defaultEnvFile, "path to runboxd.env")
@@ -605,6 +760,12 @@ func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	existing := readEnvFile(*envFile)
+	listenUpdates := map[string]string{}
+	if err := applyListenFlags(listenUpdates, firstNonEmpty(*portFlag, *addrFlag), firstNonEmpty(*adminPortFlag, *adminAddrFlag)); err != nil {
+		return err
+	}
+	bizPort := extractPortOrDefault(firstNonEmpty(listenUpdates["RUNBOX_ADDR"], existing["RUNBOX_ADDR"], ":8099"), 8099)
+
 	rawAdv := strings.TrimSpace(*advertise)
 	if rawAdv == "" && fs.NArg() > 0 {
 		rawAdv = strings.TrimSpace(fs.Arg(0))
@@ -614,7 +775,7 @@ func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		defAdv := existing["RUNBOX_ADVERTISE_URL"]
 		if defAdv == "" {
 			if ip := detectHostIP(); ip != "" {
-				defAdv = "https://" + ip + ":8099"
+				defAdv = fmt.Sprintf("https://%s:%d", ip, bizPort)
 			}
 		}
 		rawAdv = p.askLine(p.tr("主节点对外访问地址（如 https://box1.example.com:8099）", "Primary reachable URL (e.g. https://box1.example.com:8099)"), defAdv)
@@ -622,7 +783,7 @@ func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	isHTTP := *allowHTTP || strings.HasPrefix(rawAdv, "http://")
 	advURL, err := config.EndpointWithScheme(rawAdv, isHTTP)
 	if err != nil {
-		return fmt.Errorf("usage: runbox cluster init --advertise <https://host:8099> [--schedulable=true|false] [--restart]: %w", err)
+		return fmt.Errorf("usage: runbox cluster init --advertise <https://host:8099> [--port 8099] [--schedulable=true|false] [--restart]: %w", err)
 	}
 	poolOn := "true"
 	schedStr := "true"
@@ -638,6 +799,12 @@ func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 		"RUNBOX_ADMIN_ENABLED":  "true",
 		"RUNBOX_SCHEDULABLE":    schedStr,
 		"RUNBOX_POOL_ENABLED":   poolOn,
+	}
+	for k, v := range listenUpdates {
+		updates[k] = v
+	}
+	if *chinaMirror && strings.TrimSpace(existing["RUNBOX_IMAGE_MIRRORS"]) == "" {
+		updates["RUNBOX_IMAGE_MIRRORS"] = strings.Join(pool.DefaultChinaRegistryMirrors, ",")
 	}
 	if isHTTP {
 		updates["RUNBOX_ALLOW_HTTP_CLUSTER"] = "true"
@@ -689,9 +856,10 @@ func cmdJoinCommand(args []string, stdout io.Writer) error {
 	if strings.HasPrefix(joinCfg.ControllerURL, "http://") || fileEnv["RUNBOX_ALLOW_HTTP_CLUSTER"] == "true" {
 		allowFlag = " --allow-http"
 	}
-	fmt.Fprintf(stdout, "# Existing host with runbox installed:\nsudo runbox join %s --token '%s' --advertise %s%s --restart\n\n# Fresh host one-line install + join:\ncurl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh -s -- -y --controller %s --join-token '%s' --advertise %s%s\n",
+	fmt.Fprintf(stdout, "# Existing host with runbox installed:\nsudo runbox join %s --token '%s' --advertise %s%s --restart\n\n# Fresh host one-line install + join (Mainland China / Gitee mirror):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --mirror cn --controller %s --join-token '%s' --advertise %s%s\n\n# Fresh host one-line install + join (Global / GitHub):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --controller %s --join-token '%s' --advertise %s%s\n",
 		joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag,
-		joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag)
+		giteeInstallScriptURL, joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag,
+		githubInstallScriptURL, joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag)
 	return nil
 }
 

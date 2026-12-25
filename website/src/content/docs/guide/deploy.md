@@ -8,17 +8,22 @@ description: 卷布局、能力集、反向代理、资源上限，以及 egress
 
 ## 宿主机系统包与镜像构建
 
-使用一键安装脚本在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/Fedora（`.rpm`）上启动双语交互向导（也可传入 `-y` 执行非交互安装）：
+使用一键安装脚本在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/Fedora（`.rpm`）上启动双语交互向导（国内服务器直接走 Gitee 源，支持 `--port` / `--admin-port` 自定义端口与自动检测端口占用）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+向导完成后验证服务与容器池环境：
+
+```bash
 sudo runbox status
 sudo runbox doctor
 ```
 
-日常启停与模式切换直接通过 `runbox` 命令完成：`sudo runbox start|stop|restart|logs -f`、`sudo runbox setup`、`sudo runbox mode`、`sudo runbox cluster init`、`sudo runbox token --raw`。
+日常启停、端口变更、镜像加速与模式切换直接通过 `runbox` 命令完成：`sudo runbox start|stop|restart|logs -f`、`sudo runbox setup`、`sudo runbox mode standalone --port 18099 --restart`、`sudo runbox mirror --reload`、`sudo runbox cluster init`、`sudo runbox token --raw`。
 
-宿主机首次启动会自动拉取同版本的 `full` 镜像（`xy200303/runbox:v0.5.0`）。你可以随时执行 `sudo runbox pull minimal --save` 切换默认池镜像，也可在仓库根目录运行 `make package` 从源码交叉编译 `.deb` 与 `.rpm` 安装包，或自建沙箱镜像：
+宿主机首次启动会自动拉取同版本的 `full` 镜像（`xy200303/runbox:v0.5.1`），国内网络会自动启用加速源回退。你可以随时执行 `sudo runbox pull minimal --save` 切换默认池镜像，也可在仓库根目录运行 `make package` 从源码交叉编译 `.deb` 与 `.rpm` 安装包，或自建沙箱镜像：
 
 ```bash
 docker build -f deploy/Dockerfile.minimal -t runbox:minimal .

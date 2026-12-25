@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — 2026-12-25
+
+- Add mainland China package distribution via Gitee CDN (`xiaoyun2003/runbox`, `packages` branch 7 MiB SHA-256-verified chunks with automatic GitHub Release fallback), Aliyun Docker Engine auto-installation, and real-time download progress bars across `deploy/install.sh`, `runbox pull`, and `runbox setup`.
+- Support custom business and Admin listen ports (`--port` / `--admin-port` on `install.sh`, `runbox setup`, `runbox mode`, `runbox cluster init`, and `runbox join`) with bare numeric port normalization and automatic TCP port-conflict detection in the interactive wizard.
+- Add `runbox mirror` (non-destructively merging mainland China Docker Hub `registry-mirrors` into `/etc/docker/daemon.json` without overwriting `runtimes.runsc`) and automatic pull-through registry mirror fallback (`RUNBOX_IMAGE_MIRRORS`) with stall detection and image re-tagging in `runboxd` and `runbox pull`.
+- Publish the full 25-page [v0.5.0+ architecture benchmark report](https://runbox.xyun.dev/validation) (14 figures, 29 tables, and 7 SHA-256-verified evidence datasets covering `exec.sock` proxy overhead, `:8099` bare-disk throughput, sleeping `dedicated` zero-wakeup transfers, `ephemeral` warm-pool speedup, and SQLite live workspace migration).
+
 ## 0.5.0 — 2026-12-25
 
 - Split host management and container execution into `runbox` (host operations CLI and `.deb`/`.rpm` system package), `runboxd` (host `systemd` daemon), and `runbox-exec` (stateless container executor listening only on bind-mounted Unix Domain Socket `exec.sock`).

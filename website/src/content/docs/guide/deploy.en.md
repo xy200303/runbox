@@ -6,21 +6,26 @@ description: Compare the three Runbox images, persist SQLite and workspaces, con
 
 ## Host package and Docker images
 
-Install the `runbox` package (`runbox` CLI + `runboxd` systemd service) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/Fedora (`.rpm`) via the bilingual interactive wizard (or pass `-y` for unattended automation):
+Install the `runbox` package (`runbox` CLI + `runboxd` systemd service) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/Fedora (`.rpm`) via the bilingual interactive wizard (supports `--port` / `--admin-port`, automatic port-conflict detection, and `-y` unattended automation; mainland China hosts can use `https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+After setup completes, inspect daemon and container pool readiness:
+
+```bash
 sudo runbox status
 sudo runbox doctor
 ```
 
-Manage the host lifecycle directly through `runbox`: `sudo runbox start|stop|restart|logs -f`, `sudo runbox setup`, `sudo runbox mode`, `sudo runbox cluster init`, and `sudo runbox token --raw`. On first startup `runboxd` automatically pulls `xy200303/runbox:v0.5.0`. Switch variants anytime with `sudo runbox pull minimal --save`, or build `.deb` and `.rpm` packages from source with `make package`.
+Manage the host lifecycle directly through `runbox`: `sudo runbox start|stop|restart|logs -f`, `sudo runbox setup`, `sudo runbox mode standalone --port 18099 --restart`, `sudo runbox mirror --reload`, `sudo runbox cluster init`, and `sudo runbox token --raw`. On first startup `runboxd` automatically pulls `xy200303/runbox:v0.5.1`. Switch variants anytime with `sudo runbox pull minimal --save`, or build `.deb` and `.rpm` packages from source with `make package`.
 
 | Pinned tag | Rolling tag | Contents |
 | --- | --- | --- |
-| `v0.5.0-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
-| `v0.5.0-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
-| `v0.5.0` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
+| `v0.5.1-minimal` | `latest-minimal` | Python, Node.js, Git, rg, fd, grep, diff, patch and PDF extraction |
+| `v0.5.1-toolbox` | `latest-toolbox` | Minimal plus compilers, development headers, pytest, Black, TypeScript and Prettier |
+| `v0.5.1` | `latest` | Toolbox plus LibreOffice, Pandoc, scientific Python, Chinese fonts, XeLaTeX and latexmk |
 
 Use [xy200303/runbox](https://hub.docker.com/r/xy200303/runbox/tags) with the [Docker command](/en/guide/quickstart). To build from source, clone the repository, copy `.env.example` to `.env` and set `RUNBOX_TOKEN` to a fresh secret. Run `docker compose up -d --build` for full or build a single target directly.
 

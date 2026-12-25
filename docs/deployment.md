@@ -7,8 +7,15 @@ Upgrades from v0.4.x to v0.5.0 keep the existing database and workspace director
 Recommended production deployments install the `runbox` Linux package directly on each host with Docker Engine running. The package installs `/usr/bin/runbox` (host CLI), `/usr/bin/runboxd` (host daemon), `/lib/systemd/system/runboxd.service` and `/etc/runbox/runboxd.env` (`0600`).
 
 ```bash
-# Interactive setup wizard (prompts for language -> standalone / primary / worker -> image)
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+# Interactive setup wizard (Global / GitHub)
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
+
+# Mainland China mirror (Gitee CDN + Aliyun Docker + Hub mirror fallback)
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+
+# Reconfigure listen ports or enable China Docker Hub mirrors anytime
+sudo runbox mode standalone --port 18099 --admin-port 18100 --restart
+sudo runbox mirror --reload
 
 # Promote an existing standalone host in-place to a SQLite cluster Primary (preserves all workspaces)
 sudo runbox cluster init --advertise https://node1.example.com:8099 --restart
@@ -27,7 +34,7 @@ Build `.deb` (`amd64`, `arm64`) and `.rpm` (`x86_64`, `aarch64`) packages direct
 
 ```bash
 make package
-# Outputs dist/packages/runbox_0.5.0_amd64.deb, runbox-0.5.0-1.x86_64.rpm, etc.
+# Outputs dist/packages/runbox_0.5.1_amd64.deb, runbox-0.5.1-1.x86_64.rpm, and dist/gitee-packages/
 ```
 
 Use `sudo runbox doctor` to inspect Docker connectivity, gVisor (`runsc`) availability and image status, `sudo runbox pull minimal --save` to switch the default pool image variant, and `sudo runbox relocate --from <node_id>` to live-migrate workspaces to another host.

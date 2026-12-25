@@ -1,7 +1,7 @@
 import type { WakuRouteProps } from 'fumapress'
 import { ArrowRight, ArrowUpRight, Files, SquareTerminal, FileDown } from 'lucide-react'
 import type { app } from '../../press.config'
-import summary from '../../../docs/benchmarks/data/v0.4.0/summary.json'
+import summary from '../../../docs/benchmarks/data/v0.5.0/summary.json'
 import { Examples } from '../components/Examples'
 import { PullCommand } from '../components/PullCommand'
 import { repo, report, version } from '../site'
@@ -80,8 +80,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         <div>
           <span className="rb-kicker">{en ? 'Benchmarks' : '性能实测'}</span>
           <h2>{en ? 'How fast is a request?' : '一次请求需要多久？'}</h2>
-          <p>{en ? 'Median of 60 warm samples on Linux with 2 CPUs, 2 GiB RAM, tmpfs and loopback. A separate 100-sample run with 300,000 source files measured 3.78 ms per short command at the median.' :
-            '在 2 CPU、2 GiB 内存的 Linux 容器中，使用回环网络和 tmpfs，预热后各测 60 次取中位数。另测 30 万个源文件的工作区，100 次短命令的中位耗时为 3.78 ms。'}</p>
+          <p>{en ? 'Median of 60 warm samples on Linux with 2 CPUs, 2 GiB RAM, tmpfs and loopback. Splitting execution across host exec.sock adds 0.88 ms; a 300,000-file workspace measured 3.44 ms per short command at the median.' :
+            '在 2 CPU、2 GiB 内存的 Linux 环境中预热后各测 60 次取中位数。宿主机经 exec.sock 转发至容器池仅增加 0.88 ms；30 万源文件工作区 100 次短命令中位耗时为 3.44 ms。'}</p>
           <a className="rb-link" href={root + '/validation'}>{en ? 'Explore test results' : '查看测试条件和完整结果'}<ArrowRight size={16} /></a>
         </div>
         <dl>

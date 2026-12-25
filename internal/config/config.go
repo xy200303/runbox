@@ -44,6 +44,7 @@ type Pool struct {
 	DockerSocket     string
 	SocketRoot       string
 	Image            string
+	ImageMirrors     []string
 	AutoPull         bool
 	DefaultRuntime   string
 	EphemeralRuntime string

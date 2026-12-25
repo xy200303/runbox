@@ -28,41 +28,48 @@ Runbox 是一个可自托管的 **AI Agent 代码沙箱**。宿主机运行 `run
 
 ## 一键安装
 
-在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）主机上运行一键脚本，即可进入**交互式安装向导**（首步选择语言，随后选择单机部署、初始化集群主节点或加入已有集群，未装 Docker 时可自动安装 Docker Engine）：
+在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/AlmaLinux/Fedora（`.rpm`）主机上执行下方单行命令，即可带实时下载进度条拉取脚本并进入**双语交互向导**（选择语言 -> 选择单机或集群模式 -> 配置端口并自动检测端口占用 -> 可选自动安装 Docker 与配置国内镜像加速源）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
 ```
 
-也可以直接通过 `apt-get` / `dnf` 安装系统包（默认以单机 `standalone` 模式启动并自动生成密钥），或传入 `-y` 参数执行非交互自动化安装：
+海外服务器可直接走 GitHub 源：
 
 ```bash
-# Debian / Ubuntu 直接安装 .deb 包（ARM64 将 amd64 换为 arm64）
-curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox_0.5.0_amd64.deb
-sudo apt-get install -y ./runbox_0.5.0_amd64.deb
-
-# RHEL / Rocky / AlmaLinux / Fedora 直接安装 .rpm 包（ARM64 将 x86_64 换为 aarch64）
-curl -fLO https://github.com/xy200303/runbox/releases/download/v0.5.0/runbox-0.5.0-1.x86_64.rpm
-sudo dnf install -y ./runbox-0.5.0-1.x86_64.rpm
-
-# 自动化静默安装示例（-y 跳过交互提问）
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | \
-  sudo sh -s -- -y --with-docker --role primary --advertise https://box1.example.com:8099
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 ```
 
-安装完成后，所有服务启停、模式切换与集群扩容均通过 `runbox` 命令完成：
+也可传入 `-y` 与 `--port` 执行非交互自动化安装，或直接用 `apt-get` / `dnf` 安装系统包：
+
+```bash
+# 国内服务器自动化静默安装（指定业务端口 18099、管理端口 18100 并自动配置 Docker 与加速源）
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && \
+  sudo sh install.sh -y --china-mirror --with-docker --port 18099 --admin-port 18100
+
+# Debian / Ubuntu 直接下载安装 .deb 包（ARM64 将 amd64 换为 arm64）
+curl -fLO --progress-bar https://github.com/xy200303/runbox/releases/download/v0.5.1/runbox_0.5.1_amd64.deb
+sudo apt-get install -y ./runbox_0.5.1_amd64.deb
+
+# RHEL / Rocky / AlmaLinux / Fedora 直接下载安装 .rpm 包（ARM64 将 x86_64 换为 aarch64）
+curl -fLO --progress-bar https://github.com/xy200303/runbox/releases/download/v0.5.1/runbox-0.5.1-1.x86_64.rpm
+sudo dnf install -y ./runbox-0.5.1-1.x86_64.rpm
+```
+
+安装完成后，所有服务启停、端口与模式切换、镜像加速与集群扩容均通过 `runbox` 命令完成：
 
 | 常用命令 | 作用 |
 | --- | --- |
-| `sudo runbox setup` | 重新打开双语交互向导（选择中英文 -> 选择部署模式 -> 配置镜像与端口） |
+| `sudo runbox setup` | 重新打开双语交互向导（选择中英文 -> 选择部署模式 -> 配置端口并自动检测占用） |
 | `sudo runbox start` / `stop` / `restart` | 启动、停止、重启 `runboxd` 服务并等待就绪 |
 | `sudo runbox status` / `sudo runbox logs -f` | 查看节点角色、三态容器池与集群状态，或实时跟随服务日志 |
 | `sudo runbox token --raw` | 输出纯文本业务密钥（支持 `export RUNBOX_TOKEN="$(sudo runbox token --raw)"`） |
-| `sudo runbox mode` | 交互式（或指定 `standalone` / `primary` / `worker`）切换服务类型 |
+| `sudo runbox mode` | 交互式或通过 `--port` / `standalone` / `primary` / `worker` 切换服务类型与监听端口 |
+| `sudo runbox mirror --reload` | 无损合并国内 Docker Hub 镜像加速源到 `/etc/docker/daemon.json` 并重载 Docker |
 | `sudo runbox cluster init --advertise <url> --restart` | 将单机原地无损升级为内置 SQLite 集群主节点（历史工作区自动绑定本机） |
 | `sudo runbox join-command` / `sudo runbox join` | 在主节点打印入群命令；在新机器交互式或命令行加入集群 |
 | `sudo runbox schedule on\|off` | 在线开启或暂停主节点的本机沙箱容器调度 |
-| `sudo runbox pull [full\|toolbox\|minimal] --save` | 拉取并切换宿主机容器池默认沙箱镜像 |
+| `sudo runbox pull [full\|toolbox\|minimal] --save` | 带实时进度条与加速源回退拉取并切换默认沙箱镜像 |
 
 ## 快速开始
 
@@ -89,7 +96,7 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-050-data:/workspace \
-  xy200303/runbox:v0.5.0
+  xy200303/runbox:v0.5.1
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```

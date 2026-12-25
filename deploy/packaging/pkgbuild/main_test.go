@@ -195,3 +195,38 @@ func rpmHeaderSize(t *testing.T, buf []byte) int {
 	}
 	return total
 }
+
+func TestWriteMirrorTreeChunksAndChecksums(t *testing.T) {
+	tmp := t.TempDir()
+	pkgPath := filepath.Join(tmp, "runbox_0.5.1_amd64.deb")
+	payload := bytes.Repeat([]byte("!<arch>\nrunbox-test-payload-"), 128)
+	if err := os.WriteFile(pkgPath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mirrorDir := filepath.Join(tmp, "mirror")
+	if err := WriteMirrorTree(mirrorDir, "0.5.1", filepath.Join("..", "..", "install.sh"), []string{pkgPath}, 1024); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := os.ReadFile(filepath.Join(mirrorDir, "latest.txt"))
+	if err != nil || string(latest) != "v0.5.1\n" {
+		t.Fatalf("unexpected latest.txt: %q (err=%v)", latest, err)
+	}
+	partsRaw, err := os.ReadFile(filepath.Join(mirrorDir, "v0.5.1", "runbox_0.5.1_amd64.deb.parts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reassembled []byte
+	for _, part := range strings.Split(strings.TrimSpace(string(partsRaw)), "\n") {
+		chunk, cErr := os.ReadFile(filepath.Join(mirrorDir, "v0.5.1", part))
+		if cErr != nil {
+			t.Fatal(cErr)
+		}
+		if len(chunk) > 1024 {
+			t.Fatalf("chunk %s exceeded max size: %d", part, len(chunk))
+		}
+		reassembled = append(reassembled, chunk...)
+	}
+	if !bytes.Equal(reassembled, payload) {
+		t.Fatal("reassembled chunks did not match original package bytes")
+	}
+}

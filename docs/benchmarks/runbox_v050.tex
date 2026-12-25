@@ -1,0 +1,837 @@
+\PassOptionsToPackage{AutoFakeBold}{xeCJK}
+\documentclass[11pt,a4paper]{ctexart}
+
+\usepackage[margin=2.45cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{amsmath,amssymb}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage{setspace}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+
+\setstretch{1.38}
+\raggedbottom
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.78}
+\setcounter{topnumber}{3}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{5}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@fpbot}{0pt plus 1fil}
+\makeatother
+
+\pagestyle{fancy}
+\fancyhf{}
+
+\IfFileExists{report-style.tex}{%
+  \input{report-style.tex}%
+}{%
+  \input{docs/benchmarks/report-style.tex}%
+}
+
+\graphicspath{{docs/benchmarks/figures/}{figures/}}
+
+\newtcolorbox{reportcode}[1]{
+  enhanced jigsaw,
+  breakable,
+  colback=codebg,
+  colframe=mainblue!35,
+  colbacktitle=mainblue!10,
+  coltitle=mainblue,
+  title={#1},
+  fonttitle=\small\heiti,
+  arc=1.5pt,
+  boxrule=0.4pt,
+  left=3.8mm,
+  right=2.6mm,
+  top=0.8mm,
+  bottom=0.8mm,
+  before skip=0.7em,
+  after skip=0.7em
+}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize\color{reportink},
+  commentstyle=\color{codegray},
+  keywordstyle=\bfseries\color{mainblue},
+  stringstyle=\color{codeteal},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  aboveskip=2pt,
+  belowskip=2pt
+}
+
+\renewcommand{\abstractname}{\heiti\large 摘\quad 要}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\secref}[1]{\S\ref{#1}}
+\setlist{itemsep=2pt,topsep=3pt}
+
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks=true,linkcolor=mainblue,urlcolor=mainblue,citecolor=mainblue,
+  bookmarksnumbered=true,
+  pdftitle={Runbox v0.5.0 智能体沙箱性能与安全测试报告},
+  pdfauthor={Runbox},
+  pdfsubject={Runbox v0.5.0，宿主机三态容器池、裸盘文件通道、内核隔离与集群热迁移实测}
+}
+\title{\vspace{-2.3cm}\bfseries\LARGE Runbox 智能体沙箱性能与安全测试报告\\[3pt]
+\large v0.5.0 版　宿主机裸盘文件通道、三态容器池、内核隔离与内置集群热迁移}
+\author{\small 开源仓库\quad\url{https://github.com/xy200303/runbox}\qquad 在线文档\quad\url{https://runbox.xyun.dev}\\[1pt]
+\small Go 守护进程与无状态执行器\quad $\cdot$\quad Linux 三态沙箱\quad $\cdot$\quad HTTP / WebSocket / MCP\quad $\cdot$\quad Go / Python / Node.js SDK}
+\date{\vspace{-0.4em}\small 2026 年 12 月 25 日}
+
+\setlength{\emergencystretch}{2.2em}
+\clubpenalty=10000
+\widowpenalty=10000
+\setcounter{tocdepth}{2}
+\newcommand{\term}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\src}[1]{\par\medskip{\footnotesize\color{codegray}\noindent 数据来源\quad #1\par}}
+\newcommand{\key}[1]{\textcolor{mainblue}{\textbf{#1}}}
+\newenvironment{reporttable}[1]{\begin{table}[H]\centering\small\caption{#1}\renewcommand{\arraystretch}{1.16}}{\end{table}}
+\makeatletter\let\inputrows\@@input\makeatother
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\vspace{-1.3em}
+\phantomsection\addcontentsline{toc}{section}{摘要}
+{\small\setstretch{1.14}
+\begin{abstract}
+\raggedright
+\setlength{\parindent}{2em}
+
+Runbox v0.5.0 将宿主机管理与容器执行拆分为两层：宿主机 \term{runboxd} 在单一 \term{:8099} 端口直接通过本地磁盘处理高速文件读写与预签名直传，并通过挂载的 Unix 域套接字（\term{exec.sock}）零缓冲驱动容器内的无状态执行器 \term{runbox-exec}。本报告在 2 CPU、2 GiB 内存的 Linux 环境中测量新架构的转发开销、三态容器池冷热延迟、大工作区规模及集群迁移表现。
+
+\par\medskip
+\textbf{单端口双通道与三态容器池。} 60 次配对短命令中，单容器进程内直调的中位耗时为 3.17 ms，经宿主机 \term{exec.sock} 转发至 \term{shared} 容器的中位耗时为 4.05 ms，Unix 域套接字代理与短时令牌验签仅增加 0.88 ms。宿主机裸盘通道上 16 MiB 预签名直传的中位耗时为 70.34 ms（227.75 MiB/s），且对已空闲回收的 \term{dedicated} 身份执行读写时保持零容器唤醒。\term{ephemeral} 一次性断网容器在无预热时冷启动中位数为 880.75 ms，启用待命预热池（\term{warm_pool_size=4}）后降至 34.38 ms，提速 25.62 倍。
+
+\par\medskip
+\textbf{会话复用与文件规模。} 30 轮配对测试中，每次新建 Python 进程输出数字的中位耗时为 23.54 ms，建立解释器会话并首调需 38.80 ms，会话内再次执行仅需 0.93 ms。产物目录为空时，源文件从 1 万个增至 30 万个，短命令中位耗时稳定在 3.51 ms 至 3.44 ms。产物目录放入 1 万个文件后，默认自动扫描耗时 104.61 ms，开启 \term{skip_outputs=true} 后降至 2.79 ms。
+
+\par\medskip
+\textbf{并发、集群与在线热迁移。} 默认无并发上限时，8 客户端跳过产物扫描的吞吐中位数达 563.68 次/秒；固定 8 槽位且零队列时，16 客户端竞争的拒绝率为 48.98\%。零外部依赖的内置 SQLite 主节点单次首次路由解析中位数为 14.63 ms，单机原地升级后 8 个既有工作区全部无损纳管；1 MiB 与 8 MiB 工作区的跨节点在线流式热迁移（含容器排空、压缩传输与原子切路由）中位耗时分别为 56.11 ms 与 450.22 ms。29 项访问控制检查与独立 Linux 6.8 内核的 cgroup v2、eBPF 限速测试全部通过。
+
+\par\smallskip
+\noindent\textbf{关键词}\quad 智能体沙箱，三态容器池，Unix 域套接字，预签名裸盘直传，解释器会话，在线热迁移
+\end{abstract}}
+\clearpage
+\phantomsection\addcontentsline{toc}{section}{Abstract}
+\begin{center}
+{\LARGE\bfseries Runbox v0.5.0 Technical Report\\[3pt]
+\Large Host Container Pools, Bare-Disk File Channels and Cluster Live Migration}\\[0.75em]
+{\large\bfseries Abstract}
+\end{center}
+\vspace{.2em}
+\begin{quotation}
+\small\raggedright\setlength{\parindent}{2em}
+Runbox v0.5.0 separates host storage and control (\term{runboxd}) from stateless container execution (\term{runbox-exec}). A single \term{:8099} port serves file and presigned transfers directly on host disk while streaming command, session, terminal and MCP traffic with zero buffering over a bind-mounted Unix Domain Socket (\term{exec.sock}) into a 3-tier Docker container pool (\term{shared}, \term{dedicated}, and \term{ephemeral}). All standalone and container-pool benchmarks ran on Linux amd64 with two CPUs and 2 GiB of RAM.
+
+\par\medskip
+\textbf{Dual-channel gateway and 3-tier pool.} Across 60 paired trials, direct in-process execution took a median of 3.17 ms versus 4.05 ms through the host \term{exec.sock} UDS proxy into a warm \term{shared} container (0.88 ms overhead). On the bare-disk channel, a 16 MiB presigned upload completed in a median of 70.34 ms (227.75 MiB/s) without waking reaped \term{dedicated} containers. One-shot \term{ephemeral} (\term{--network=none}) execution dropped from a median of 880.75 ms on cold start to 34.38 ms when backed by a pre-warmed standby pool (\term{25.62x} faster).
+
+\par\medskip
+\textbf{Interpreter reuse and workspace scale.} In 30 paired Python runs, spawning a fresh process took 23.54 ms at the median, creating a session and running its first snippet took 38.80 ms, and reusing the warm session took 0.93 ms. With an empty output directory, short commands took 3.51 ms at 10,000 source files and 3.44 ms at 300,000 files. With 10,000 files in \term{out/}, output discovery took 104.61 ms versus 2.79 ms with \term{skip_outputs=true}.
+
+\par\medskip
+\textbf{Built-in SQLite cluster, live migration and kernel isolation.} Promoting a standalone host in-place to a built-in SQLite Primary preserved all eight pre-existing workspaces and resolved 32 new identities in a median of 14.63 ms without PostgreSQL or Redis. Host-to-host streaming live migration (\term{tar.gz} + atomic route switch) moved 1 MiB and 8 MiB workspaces in medians of 56.11 ms and 450.22 ms. All 29 isolation probes, a 45-second HTTPS cluster soak test (both Workers returning to 12 open file descriptors), and Linux 6.8 QEMU cgroup v2 / eBPF enforcement checks passed.
+
+\par\medskip
+\noindent\textbf{Keywords}\quad agent sandbox, 3-tier container pool, Unix domain socket, bare-disk transfer, live migration, eBPF
+\end{quotation}
+
+\clearpage
+{\makeatletter
+\renewcommand*\l@section{\@dottedtocline{1}{0pt}{1.6em}}
+\makeatother
+\ctexset{section/format+=\centering}\setstretch{1.0}\fontsize{9.0pt}{10.5pt}\selectfont\tableofcontents}
+
+\setlength{\intextsep}{8pt plus 1pt minus 2pt}
+\captionsetup{skip=5pt}
+\setstretch{1.28}
+
+\clearpage
+\section{阅读指南与主要结论}\label{sec:reader}
+\subsection{根据实际问题查找数据}
+智能体任务包括上传上下文、运行代码、读写长文本和下载产物。v0.5.0 将文件通道与三态容器执行通道解耦后，各环节耗时特征更加清晰。点击下表页码即可跳转到对应实测章节。
+
+\begin{reporttable}{从使用场景选择测试结果}
+\begin{tabularx}{\linewidth}{L{4.8cm} X r}
+\toprule
+想解决的问题 & 先看什么 & 页码\\
+\midrule
+UDS 拆分容器后慢了多少 & 对比单容器直调与 \term{exec.sock} 转发，核对裸盘直传速率 & \pageref{sec:dual}\\
+三种容器形态怎么选 & 对比 \term{shared}、\term{dedicated} 流量唤醒与 \term{ephemeral} 预热池 & \pageref{sec:tiers}\\
+命令什么时候有反馈 & 区分首段输出、后台任务受理与中文 XeLaTeX 编译耗时 & \pageref{sec:latency}\\
+每一步都要启动 Python 吗 & 比较单次命令、新建会话和会话内再次执行 & \pageref{sec:sessions}\\
+如何读取一份长文本 & 按字节偏移分页，核对 256 KiB 正文读写 & \pageref{sec:text}\\
+项目变大后为什么变慢 & 分别看 30 万源文件与 1 万个 \term{out/} 产物目录扫描 & \pageref{sec:workspace}--\pageref{sec:outputs}\\
+怎样预览大文件日志 & 比较 16 MiB 完整下载与末尾 1 MiB Range 读取 & \pageref{sec:files}\\
+增加并发客户端有用吗 & 同看成功吞吐量、等待队列与忙碌拒绝比例 & \pageref{sec:capacity}\\
+连接复用能省多少时间 & 对比回环长连接、短连接与 Admin 接口响应分布 & \pageref{sec:queries}\\
+集群选路与在线维护怎么做 & 查看内置 SQLite 主节点、HTTPS 双节点选路与热迁移 & \pageref{sec:tiers}、\pageref{sec:routes}--\pageref{sec:recovery}\\
+一个租户耗尽内存或带宽怎么办 & 查看 QEMU Linux 6.8 内核 OOM 计数与 eBPF 限速丢包 & \pageref{sec:identity}--\pageref{sec:budget}\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{怎样读懂表中的数字}
+对同一操作重复采样并从快到慢排序。P50 为中位数，P95 表示至少 95\% 的请求在该时间内完成。高并发与冷启动场景下，尾部耗时决定实际体感，因此报告同时列出中位数与高分位值。
+
+\begin{reporttable}{本报告使用的统计指标}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+指标 & 解释与限制\\
+\midrule
+P50 & 中位数，反映常规请求的典型响应时间。\\
+P95、P99 & 反映较慢的尾部请求。样本数为 10 或 15 时，P99 对应样本最大值。\\
+每秒成功次数 & 单轮成功完成的请求数除以该轮墙钟耗时，被拒绝请求不计入成功吞吐。\\
+拒绝率 & 返回 \term{409 busy} 的请求数占该配置总请求数的百分比。\\
+MiB/s & 有效应用层吞吐率，按单次传输字节数除以该次 HTTP 请求总耗时后取中位数。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\clearpage
+\section{测试环境与测量方法}\label{sec:environment}
+\subsection{宿主机容器池与隔离实验条件}
+全部延迟、规模、三态容器池和双节点集群测试于 2026 年 12 月 25 日在同一台 Linux amd64（Docker Desktop WSL2，内核 6.6.87.2）主机上串行完成，执行期间不叠加无关构建任务。内核 cgroup v2 与 eBPF 限速验证在 GitHub Actions Ubuntu 24.04 启动的独立 QEMU Linux 6.8 虚拟机内完成。
+
+\begin{reporttable}{实验环境和适用边界}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+项目 & 条件 \\
+\midrule
+编译与可执行文件 & Go 1.26.0，\term{CGO_ENABLED=0} 静态编译 \term{runboxd} 与 \term{runbox-exec}（版本 \term{0.5.0}）。\\
+单机基线容器 & 2 CPU、2 GiB 内存、256 进程上限，根文件系统只读，工作目录挂载于 1 GiB tmpfs（600,000 inode）。\\
+宿主机三态容器池 & 宿主机 \term{runboxd} 通过 \term{/var/run/docker.sock} 调度 \term{shared}、\term{dedicated} 与 \term{ephemeral}（\term{--network=none}）沙箱容器，工作目录与 \term{exec.sock} 位于 Linux 原生 ext4 文件系统。\\
+运行时工具链 & Debian 12，Python 3.11.2、Node.js 18.20.4、ripgrep 13.0.0、TeX Live 2022（XeLaTeX）。\\
+集群与热迁移 & 同时覆盖两套拓扑：（1）零外部依赖的内置 SQLite Primary + Worker；（2）PostgreSQL 17 + Redis 7 + TLS Controller + 双 Worker（每容器 1 CPU、384 MiB、160 进程）。\\
+独立内核验证 & QEMU 8.2.2，Linux 6.8，2 vCPU、512 MiB 内存，无外部网卡，挂载委托 cgroup v2 与编译好的 \term{policy.bpf.o}。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{计时边界与二进制校验}
+\begin{itemize}
+\item HTTP 计时从客户端发出请求首字节开始，至完整读取响应体为止；生成随机载荷与校验 SHA-256 摘要均在计时区间之外。
+\item 配对对照实验（解释器复用、文本分页、产物扫描、连接复用）在每轮内轮换操作先后顺序，并剔除前 5 轮预热样本。
+\item 七组测量统一使用同一份静态编译的 v0.5.0 二进制构建镜像，程序在采样输出中记录自身 SHA-256，汇总脚本自动比对一致性。
+\end{itemize}
+
+\begin{reportcode}{v0.5.0 二进制与原始数据摘要}
+\term{runboxd} SHA-256\quad {\footnotesize\ttfamily 0541f02758e9c1ce12fdbbe64b14f1c910ba4e77d1eea786f0439904126841dd}\par
+\term{runbox-exec} SHA-256\quad {\footnotesize\ttfamily 6b3c0cc903ee16ea43a3ab8d43afd42e97b4e2c417b667d53b58af892d2d0fd2}\par
+全部原始记录保存在 \term{docs/benchmarks/data/v0.5.0/}，可运行 \term{summarize_v050.py} 与 \term{render_v050.py} 重算重绘。
+\end{reportcode}
+
+\clearpage
+\section{单端口双通道：UDS 代理开销与裸盘直传}\label{sec:dual}
+\subsection{跨 exec.sock 转发增加了多少延迟}
+v0.5.0 不在宿主机暴露动态容器端口池，所有业务流量统一进入宿主机 \term{:8099}。命令执行由宿主机 \term{runboxd} 签发短时执行令牌，经本机挂载的 Unix 域套接字 \term{exec.sock}（\term{FlushInterval: -1} 零缓冲流式代理）送入容器内 \term{runbox-exec}。下表在相同硬件上各预热 5 次、正式测量 60 次 \term{printf ok}。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/dual_channel.pdf}
+\caption{左图对比进程内直调与宿主机 UDS 容器池转发耗时；右图为宿主机裸盘通道四种文件传输速率。}
+\end{figure}
+
+\begin{reporttable}{单容器直调与宿主机 UDS exec.sock 容器池转发耗时对比，单位 ms}
+\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+执行路径 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/exec_uds.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+实测单容器进程内直调中位数为 3.17 ms，宿主机经 \term{exec.sock} 转发至常驻 \term{shared} 容器为 4.05 ms。拆分为宿主机守护进程加容器内无状态执行器后，端到端仅增加 0.88 ms（含短时令牌签发、UDS 转发与容器内验签），完全处于亚毫秒区间。首次触发常驻 \term{shared} 容器冷启动的耗时为 23.33 ms，此后一直保持热态复用。
+
+\subsection{宿主机裸盘文件通道与休眠零唤醒}
+文件读写（\term{/v1/path}、\term{/v1/files/batch}、\term{/v1/archive}）和浏览器预签名直传（\term{/v1/transfers}）不进入容器，直接由宿主机 \term{runboxd} 按目标身份的 Linux UID 在本地磁盘流式读写。每种大小预热 2 次、正式采集 10 次，逐次校验全文 SHA-256。
+
+\begin{reporttable}{宿主机裸盘通道直接读写与预签名直传耗时（ms）及速率中位数（MiB/s）}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrr}
+\toprule
+&\multicolumn{2}{c}{直传 PUT}&\multicolumn{2}{c}{直连 GET}&\multicolumn{2}{c}{预签名 PUT}&\multicolumn{2}{c}{预签名 GET}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+大小 & P50 & MiB/s & P50 & MiB/s & P50 & MiB/s & P50 & MiB/s\\
+\midrule
+\inputrows data/v0.5.0/bare_disk.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+16 MiB 预签名上传中位耗时为 70.34 ms，有效吞吐达 227.75 MiB/s；8 MiB 直传与预签名上传均超过 210 MiB/s。实验中将 10 个 \term{dedicated} 容器等待空闲自动回收（活跃数降为 0）后，对休眠身份执行 \term{GET /v1/path} 与预签名 \term{PUT} 写入新文件，管理端监控确认 \term{dedicated_active} 全程保持为 0，随后发起命令时新容器自动唤醒并读出休眠期写入的数据。
+\src{v050\_architecture.json 的 dual\_channel 与 three\_tiers。}
+
+\clearpage
+\section{三态容器池、内置集群与在线热迁移}\label{sec:tiers}
+\subsection{shared、dedicated 与 ephemeral 预热池实测}
+不同负载对安全边界和启动速度的要求不同。本组实测三种容器形态在热态、按需创建、空闲回收后流量自动唤醒（Wake-on-Traffic）以及无状态待命预热池命中时的端到端延迟。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/pool_tiers.pdf}
+\caption{左图为常驻与专属容器热执行延迟；右图对比专属容器创建/唤醒与一次性断网容器预热池加速效果。}
+\end{figure}
+
+\begin{reporttable}{宿主机三态容器池各阶段端到端执行延迟，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+容器形态与阶段 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/pool_tiers.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\term{shared} 热执行中位数为 4.25 ms；\term{dedicated} 为单个身份仅挂载自身 \term{workspaces/<hash>} 目录，热执行中位数为 8.83 ms，首次建容器与空闲回收后的流量自动唤醒分别为 630.95 ms 与 641.40 ms。\term{ephemeral} 容器强制使用 \term{--network=none}（探针实测容器内仅存 \term{lo} 回环网卡），无预热时每次建毁容器需 880.75 ms；开启 \term{RUNBOX_WARM_POOL_SIZE=4} 后，请求直接领用已就绪的空白容器并在结束后异步销毁补池，中位耗时降至 \key{34.38 ms}，提速 \key{25.62 倍}。
+
+\subsection{内置 SQLite 主节点无损升级与工作区热迁移}
+先以 \term{standalone} 模式写入 8 个历史身份工作区（4 个 1 MiB、4 个 8 MiB），随后在同一数据目录切换为 \term{--role=primary}（内置 SQLite 与进程内存，零外部数据库）并接入第二台 \term{worker}。8 个旧工作区自动绑定至主节点且摘要校验全部通过；32 个新身份自动分摊至主节点本机（12 个）与从节点（20 个）。随后通过管理接口逐个触发宿主机间点对点在线流式热迁移。
+
+\begin{reporttable}{内置 SQLite 主节点选路与跨节点在线流式热迁移耗时，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+集群操作 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/sqlite_cluster.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+内置 SQLite 主节点首次路由分配中位数仅 14.63 ms，二次热执行为 4.09 ms。在线热迁移包含排空源端容器、\term{tar.gz} 流式直传目标宿主机落盘与原子更新路由表三步：1 MiB 工作区全程中位耗时 56.11 ms（17.98 MiB/s），8 MiB 工作区全程 450.22 ms（17.79 MiB/s），切换后立即读取目标节点文件 SHA-256 全部一致。
+\src{v050\_architecture.json 的 three\_tiers 与 sqlite\_cluster\_and\_migration。}
+
+\clearpage
+\section{运行命令要等多久}\label{sec:latency}
+\subsection{短命令、文本与解释器启动}
+单机基线容器复用 HTTP/1.1 长连接测量 12 类常见操作。短命令运行 \term{printf ok}，中位耗时为 4.22 ms，P95 为 6.29 ms；就绪检查中位数为 0.48 ms；4 KiB 文本按行读取与覆盖写入分别为 1.08 ms 与 1.92 ms。Python 与 Node.js 每次独立启动解释器进程，中位耗时分别为 27.95 ms 与 239.56 ms。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/latency.pdf}
+\caption{基础请求和命令的 P50、P95。两个子图使用独立的毫秒刻度。}
+\end{figure}
+\begin{reporttable}{单次操作的样本数与端到端耗时，单位 ms}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+操作 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/latencies.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{流式首包、后台任务与中文排版}
+流式命令先输出字符 A，休眠 100 ms 后输出字符 B。收到首段 NDJSON 输出的中位耗时为 3.49 ms，命令结束总耗时为 106.79 ms。后台任务提交受理的中位数仅 0.80 ms，完成并长轮询取回日志共 3.67 ms。
+
+中文排版调用容器内 XeLaTeX（\term{-no-shell-escape}）编译含中文字体与数学公式的文档，并用 \term{pdfinfo} 校验输出页数为 1。10 次正式编译的中位耗时为 986.57 ms（约 0.99 秒），P95 为 1,040.90 ms。
+\src{report\_probe.json 的 latency\_ms。}
+
+\clearpage
+\section{何时值得复用解释器}\label{sec:sessions}
+\subsection{单条命令与连续执行}
+配对实验在同一工作区内轮换“直接启动单次命令”与“在解释器会话内执行”的顺序。只运行一次 Python 代码时，直接执行中位数为 23.54 ms，新建会话并拿到首次结果为 38.80 ms；而在已建立的会话中再次执行仅需 \key{0.93 ms}。Node.js 从单次启动的 178.51 ms 降至会话内 2.27 ms。
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/sessions.pdf}
+\caption{三种运行时的首次响应和会话内再次执行。左右两图的纵轴范围不同。}
+\end{figure}
+\begin{reporttable}{相同输出下的请求耗时，每种运行时 30 轮，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+&\multicolumn{2}{c}{直接执行}&\multicolumn{2}{c}{新建会话并执行}&\multicolumn{2}{c}{再次执行}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+运行时 & P50 & P95 & P50 & P95 & P50 & P95\\
+\midrule
+\inputrows data/v0.5.0/sessions.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{把创建和清理时间算进去}
+每种运行时预热 5 轮、正式采样 30 轮，把创建会话、首次执行和主动关闭会话三步分开记录。
+\begin{reporttable}{会话生命周期分项耗时，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+&\multicolumn{2}{c}{创建}&\multicolumn{2}{c}{首次执行}&\multicolumn{2}{c}{关闭}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+运行时 & P50 & P95 & P50 & P95 & P50 & P95\\
+\midrule
+\inputrows data/v0.5.0/lifecycle.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\textbf{选择建议。} 只有一次独立脚本调用时直接用 \term{/v1/exec} 更省时；Agent 多步交互式探索（如连续执行两步以上 Python 或 Node 片段）开启会话即可在第二步收回创建成本。在宿主机 \term{dedicated} 模式下，活跃会话期间容器不会被空闲回收器误杀，结束后应主动关闭会话以释放资源。
+\src{interaction.json 的 sessions。}
+
+\clearpage
+\section{文本大小与分页读取}\label{sec:text}
+\subsection{读取整份文本需要多久}
+文本接口默认单页上限为 200 KiB。64 KiB 文本单次读取中位数为 2.92 ms；256 KiB 文本需要分两页读取，两页请求总耗时中位数为 8.53 ms，P95 为 16.06 ms。每轮读取后均与刚写入的完整正文逐字节比对。
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/text_pages.pdf}
+\caption{同一身份读写四种大小的文本。每组 40 轮，每次读取均与最近写入的内容核对。}
+\end{figure}
+\begin{reporttable}{文本读写耗时，每种大小预热 5 轮，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+&\multicolumn{2}{c}{读完整份文本}&\multicolumn{2}{c}{覆盖写入}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+正文大小 & P50 & P95 & P50 & P95\\
+\midrule
+\inputrows data/v0.5.0/text_pages.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{用服务端返回的字节位置续读}
+UTF-8 多字节字符（如中文）不能按字符数推算偏移量，续读时直接使用响应返回的 \term{next_byte}：
+
+\begin{lstlisting}[basicstyle=\ttfamily\small\linespread{1.0}\selectfont]
+parts, offset = [], 0
+while True:
+    page = sandbox.read_text("report.txt", offset=offset)
+    parts.append(page["content"])
+    if "next_byte" not in page:
+        break
+    offset = page["next_byte"]
+text = "".join(parts)
+\end{lstlisting}
+翻页期间的并发写入由调用方协调。二进制产物或超大文件应直接走宿主机 \term{/v1/path} 流式通道。
+\src{interaction.json 的 text。}
+
+\clearpage
+\section{源文件变多是否会拖慢命令}\label{sec:workspace}
+\subsection{源目录规模（100 至 300,000 文件）}
+四个独立身份分别在各自的 \term{src/} 目录预置 100、10,000、100,000 和 300,000 个源文件，保持 \term{out/} 为空。每轮轮换起始身份，交替执行 \term{printf ok} 与 4 字节定点文件覆盖写入，预热 5 轮后正式采集 100 轮。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/workspace.pdf}
+\caption{四种源目录规模下的短命令与定点覆盖写入。各组采集 100 次。}
+\end{figure}
+\begin{reporttable}{源目录规模与定点操作延迟，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{3}{c}{短命令}&\multicolumn{3}{c}{覆盖写入}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+源文件数 & P50 & P95 & P99 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/sizes.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{源目录与产物目录的区别}
+源文件从 100 个增长 3,000 倍至 30 万个时，短命令中位耗时稳定在 3.41 ms 至 3.44 ms（P95 最高 4.77 ms），定点写入中位耗时稳定在 1.25 ms 至 1.28 ms。Runbox 准入路径不扫描整个工作区，大型代码仓克隆后不会拖慢常规命令与按路径读写。
+
+\begin{reportcode}{调用方如何选择产物发现方式}
+只需退出码或标准输出时设置 \term{skip_outputs=true}。需要自动列出新增交付物时将文件写入 \term{out/} 并保持默认行为；已知相对路径的大文件直接走 \term{/v1/path} 下载即可。
+\end{reportcode}
+\src{workspace\_scale.json。}
+
+\clearpage
+\section{产物扫描对命令耗时的影响}\label{sec:outputs}
+\subsection{同一条命令，两种产物处理方式}
+默认情况下，命令执行前后会扫描 \term{out/} 目录以返回新增产物清单。下表在 \term{out/} 分别存放 0、100、1,000 与 10,000 个文件时配对比较默认扫描与 \term{skip_outputs=true} 的耗时。
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/outputs.pdf}
+\caption{相同产物数量下执行短命令。两图分别标出毫秒刻度，方便观察各自的变化。}
+\end{figure}
+\begin{reporttable}{每种条件 30 次测量。差值等于两列 P50 相减，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrr}
+\toprule
+&\multicolumn{2}{c}{自动扫描}&\multicolumn{2}{c}{跳过扫描}&\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+产物数 & P50 & P95 & P50 & P95 & 中位数差值\\
+\midrule
+\inputrows data/v0.5.0/outputs.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{如何判断是否需要清理产物}
+八种条件轮换顺序共采集 240 个正式样本。当 \term{out/} 累积到 1 万个文件时，自动扫描的中位耗时升至 104.61 ms，而跳过扫描时保持在 2.79 ms，相差 101.82 ms。
+
+\begin{reportcode}{工程建议}
+高频测试、代码检索（\term{rg}）与状态检查命令建议默认传 \term{skip_outputs=true}；仅在生成报告、图表或打包产物这一步开启扫描，或直接按确定路径通过宿主机裸盘接口下载。
+\end{reportcode}
+\src{interaction.json 的 outputs。}
+
+\clearpage
+\section{上传、下载和日志预览}\label{sec:files}
+\subsection{校验文件内容与分段响应}
+单机基线容器（tmpfs 工作区）对 1 MiB、8 MiB、16 MiB 各生成 12 份不同二进制载荷（前 2 份预热，后 10 份计入统计）。每次依次核对上传字节数、完整下载 SHA-256 及末尾 1 MiB HTTP Range（\term{206 Partial Content}）内容，30 组正式样本全部一致。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/transfers.pdf}
+\caption{不同载荷下的传输延迟与有效速率。分段读取固定返回末尾 1 MiB。}
+\end{figure}
+\begin{reporttable}{单文件上传、下载与末尾 1 MiB 分段请求，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{2}{c}{上传}&\multicolumn{2}{c}{下载}&\multicolumn{2}{c}{分段读取}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+大小（MiB） & P50 & P95 & P50 & P95 & P50 & P95\\
+\midrule
+\inputrows data/v0.5.0/files.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{实际传输量与内容校验}
+用传输正文大小除以单次请求耗时后取 10 次中位数。16 MiB 上传有效速率达 360.91 MiB/s（中位耗时 44.34 ms），完整下载耗时 157.07 ms（102.02 MiB/s），而通过 Range 只取末尾 1 MiB 日志仅需 11.26 ms。
+
+\begin{reporttable}{有效速率中位数（MiB/s）与完整性检查}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+大小（MiB） & 样本 & 上传 & 完整下载 & 区间读取 & 摘要一致 & 区间一致\\
+\midrule
+\inputrows data/v0.5.0/rates.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+对比 \secref{sec:dual} 的宿主机 ext4 裸盘通道（16 MiB 预签名上传 227.75 MiB/s、下载 101.14 MiB/s），本节数据来自容器内 tmpfs 内存文件系统，因此写入速率上限更高；生产磁盘吞吐取决于底层 NVMe 或云盘带宽。
+\src{report\_probe.json 的 transfers。}
+
+\clearpage
+\section{增加并发能否提高吞吐量}\label{sec:capacity}
+\subsection{执行槽位用尽时会发生什么}
+网关显式限制并发槽位（2 或 8）且队列长度设为 0 时，超出槽位的请求立即收到 \term{409 busy}。每个并发客户端使用长连接连续提交 16 次请求，每组运行 5 轮。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/concurrency.pdf}
+\caption{成功吞吐量与五轮合计请求拒绝率。横轴为并发客户端个数。}
+\end{figure}
+\begin{reporttable}{成功吞吐量（次/秒）、拒绝率（百分比）及成功请求 P95（ms）}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrrrr}
+\toprule
+&\multicolumn{3}{c}{2 槽位}&\multicolumn{3}{c}{8 槽位}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+客户端 & 吞吐量 & 拒绝率 & P95 & 吞吐量 & 拒绝率 & P95 \\
+\midrule
+\inputrows data/v0.5.0/capacity.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{共享身份与独立身份的差异}
+固定 8 个并发客户端，对比共享同一身份与使用 8 个独立身份，以及开启 \term{skip_outputs=true} 前后的吞吐表现。
+\begin{reporttable}{8 客户端对照，每行 640 次请求，延迟单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+场景 & 成功 & 拒绝 & 次/秒 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/parallel.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+默认网关下所有 640 次并发请求均零拒绝完成：共享身份吞吐为 330.26 次/秒，独立身份为 398.70 次/秒；跳过产物目录扫描后，吞吐分别提升至 \key{555.45 次/秒} 与 \key{563.68 次/秒}。
+\src{report\_probe.json、gateway\_parallel.json。}
+
+\clearpage
+\section{连接复用与 Admin 查询}\label{sec:queries}
+\subsection{是否需要为每次请求重新连接}
+回环网络上配对测量 100 次就绪探针：复用 HTTP 长连接的中位耗时为 0.53 ms，每次新建连接为 0.77 ms，相差 0.24 ms。跨机启用 TLS 后，省去重复握手的收益会进一步放大，因此三种语言的 SDK 均默认内置连接池。
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/queries.pdf}
+\caption{曲线表示给定时间内已完成的请求比例。横轴越靠左，达到相同比例所需的时间越短。}
+\end{figure}
+\begin{reporttable}{就绪检查与 Admin 的三个只读请求，单位 ms}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+操作 & 次数 & P50 & P95 & 最大值\\
+\midrule
+\inputrows data/v0.5.0/queries.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+\subsection{Admin 管理监听查询耗时}
+Admin 监听在独立端口（\term{127.0.0.1:8100}）。50 轮配对查询中，运行概览（含网关计数、卷空间与容器池状态）中位耗时为 1.60 ms，资源设置为 0.68 ms，OpenAPI 3.1 描述文档为 0.62 ms。
+
+\begin{reportcode}{测量边界}
+本组测量单机空闲实例上的管理接口 HTTP 响应耗时。多节点集群下，管理端通过节点心跳流汇总租户与任务视图，无需在每次页面刷新时同步轮询各台计算机器。
+\end{reportcode}
+\src{interaction.json 的 connections 和 admin。}
+
+\clearpage
+\section{多主高可用集群与客户端直连}\label{sec:routes}
+\subsection{首次选定节点，后续直接传输}
+除 \secref{sec:tiers} 实测的内置 SQLite 单主集群外，Runbox 也支持基于 PostgreSQL 17 与 Redis 7 的无状态多主高可用 Controller 拓扑。下图展示 SDK 选路与数据面直连路径。
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\node[flowbox,text width=2.8cm] (client) at (0,0) {业务后端与 SDK};
+\node[flowviolet,text width=3.3cm] (ctrl) at (9,0) {Primary / Controller};
+\node[flowteal,text width=3.3cm] (worker) at (9,-2.2) {归属宿主机 (:8099)};
+\node[flowbox,text width=2.8cm] (disk) at (0,-2.2) {裸盘卷 + 容器池};
+\draw[flowarrow] (client) -- node[above,flownote]{首次路由解析与签发 JWT} (ctrl);
+\draw[flowarrow] (client.south east) -- node[sloped,above,flownote]{直连文件、预签名、命令与终端} (worker.north west);
+\draw[flowarrow] (worker) -- node[above,flownote]{裸盘 IO / exec.sock} (disk);
+\draw[flowarrow] (worker) -- node[right,flownote]{心跳与热迁移指令} (ctrl);
+\end{tikzpicture}
+\caption{首次解析经过控制面，业务后端随后直连持有工作区的归属宿主机 :8099 端口。}
+\end{figure}
+在双 Worker HTTPS 联调中，Go、Python、Node.js 三套 SDK 各发起 12 路并发文件上传，每套 SDK 仅触发 1 次路由解析，Controller 上的文件上传下载字节数与命令执行计数均为 0。
+
+\subsection{HTTPS 集群路由与首次执行耗时}
+新建包含 PostgreSQL 17、Redis 7、TLS Controller 与两台 TLS Worker 的隔离集群。Python SDK 依次解析并执行 32 个新身份（两台 Worker 各获分配 16 个），随后重复访问同一批身份。第二轮控制面新增解析次数为 0。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/routes.pdf}
+\caption{路由查找与命令执行分别计时。左图纵轴使用对数刻度。}
+\end{figure}
+\begin{reporttable}{同机 HTTPS 集群路由解析、本地缓存与命令耗时，单位 ms}
+\begin{tabular*}{.94\linewidth}{@{\extracolsep{\fill}}lrrrr}
+\toprule
+操作 & 样本 & P50 & P95 & P99\\
+\midrule
+\inputrows data/v0.5.0/routes.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+HTTPS + PostgreSQL + Redis 下首次路由分配中位数为 23.30 ms（对比单机内置 SQLite Primary 的 14.63 ms 省去了外部数据库网络往返），SDK 进程内路由缓存命中仅需 0.028 ms，第二次命令执行中位数降至 4.98 ms。
+\src{route\_latency.json。}
+
+\clearpage
+\section{短时混合负载与故障恢复}\label{sec:recovery}
+\subsection{45 秒混合集群负载与句柄回收}
+在双 Worker HTTPS 集群上运行 45 秒持续混合负载：两个命名空间下的四个身份每 5 秒并发上传 1--64 KiB 随机文件、执行 \term{sha256sum} 校验并下载比对，同时交错创建与取消后台任务。全程完成 9 轮共 116 次数据面请求（上传、命令、下载各 36 次，任务建毁各 4 次）与 12 次路由续期，零错误、零僵尸进程、零 OOM。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/resources.pdf}
+\caption{五个时点的常驻内存和文件描述符采样。停止负载 23 秒后两台 Worker 描述符均回到基线 12。}
+\end{figure}
+\begin{reporttable}{进程常驻内存（KiB）与打开的文件描述符数量}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+&\multicolumn{3}{c}{常驻内存（KiB）}&\multicolumn{3}{c}{文件描述符}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+进程 & 开始 & 采样最大值 & 空闲后 & 开始 & 采样最大值 & 空闲后\\
+\midrule
+\inputrows data/v0.5.0/soak_rss.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+
+负载期间两台 Worker 打开的文件描述符最高升至 18，停止请求并等待排空后均精确回落至初始值 12，常驻内存保持在 31--32 MiB 区间。
+
+\subsection{原地升级、热迁移与离线恢复校验}
+\begin{reporttable}{控制面、原地升级及节点状态变化后的复核结果}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+故障或运维场景 & 实测结果\\
+\midrule
+单机原地升级集群 Primary & 单机已有工作区自动写入 SQLite \term{assignments} 表绑定本机，接入新 Worker 后旧身份不漂移、文件摘要一致。\\
+节点间在线流式热迁移 & 源端排空活跃容器后通过 \term{tar.gz} 流式直传目标宿主机并原子更新路由，1 MiB/8 MiB 工作区零丢失秒级切换。\\
+清空 Redis 缓存 & 已签发短期 JWT 继续正常访问归属节点；心跳恢复后从数据库重建状态，身份归属不变。\\
+签名轮换、令牌撤销与离线换址 & 轮换重叠期内新旧凭据平滑过渡；撤销 Token 后双节点确认失效；断电节点离线整卷换址后单次恢复凭据生效、旧租约被拒。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+\src{soak.jsonl、v050\_architecture.json 及 Release Run \#51761621522 集群联调记录。}
+
+\clearpage
+\section{全栈功能与多端验证汇总}\label{sec:regression}
+\subsection{服务端、打包安装器、SDK 与 Admin}
+v0.5.0 发版流水线（GitHub Actions Run \term{51761621522}）与本地 Linux 基准在相同代码提交（\term{5374593}）上完成了全套回归检验。
+
+\begin{reporttable}{v0.5.0 各层次自动化验证结果}
+\begin{tabularx}{\linewidth}{l l X}
+\toprule
+测试组 & 结果 & 主要覆盖 \\
+\midrule
+Linux Go 竞态测试 & 22+ 包通过 & \term{-race} 校验三态容器池、UDS 零缓冲代理、流量自动唤醒、双语向导 CLI、内置 SQLite 集群与热迁移。\\
+系统包与三变体镜像 & 全部通过 & 纯 Go 构建 \term{amd64}/\term{arm64} 的 \term{.deb} 与 \term{.rpm} 包；验证 \term{minimal}、\term{toolbox}、\term{full} 工具链与中文 XeLaTeX。\\
+多语言 SDK 单元与联调 & 全部通过 & Python（19 项）、Node.js（14 项）与 Go SDK 校验 \term{WithIsolation}、\term{one_shot} 路由单次失效、终端与 MCP。\\
+Admin 浏览器端到端 & Playwright 通过 & Chrome 无头浏览器实测登录、SSE 实时流、分层策略回滚、节点审批、加入命令生成与跨标签页密钥轮换。\\
+双语文档站构建 & 32 页通过 & 校验中英文页面配对、架构图渲染、全文检索索引与 \term{llms.txt} 导出。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{reporttable}{各执行入口与管理入口的验证路径}
+\begin{tabularx}{\linewidth}{l X l}
+\toprule
+验证对象 & 主要核对项目 & 对应证据\\
+\midrule
+宿主机三态池与裸盘通道 & UDS 转发延迟、预签名速率、休眠零唤醒、预热池命中与热迁移 & \term{v050_architecture.json}\\
+单机控制项与高并发吞吐 & 29 项权限边界、12 类延迟、大文件 Range 与 2/8/无上限槽位并发 & \term{report_probe.json}\\
+会话、文本分页与产物扫描 & 三种解释器生命周期、256 KiB 续读、1 万产物扫描与连接复用 & \term{interaction.json}\\
+大规模工作区与集群混合压测 & 30 万源文件延迟、32 身份路由解析与 45 秒双节点句柄回收 & \term{workspace_scale.json}、\term{soak.jsonl}\\
+独立内核 cgroup v2 与 eBPF & CPU 节流、PID 上限、16 MiB 内存 OOM 隔离与双向带宽限速 & \term{kernel.txt}\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+\src{GitHub Actions Release Run \href{https://github.com/xy200303/runbox/actions/runs/51761621522}{\#51761621522} 与本地采样文件。}
+
+\clearpage
+\section{不同身份能访问哪些文件和任务}\label{sec:identity}
+\subsection{访问边界与文件一致性（控制项 01--19）}
+探针程序在同一服务实例上使用不同身份和异常输入发起 29 项边界检查，观测值与预期 100\% 吻合。下表列出前 19 项，第 20 至 29 项见下一章。
+
+\begin{reporttable}{授权、文件和任务访问结果}
+\begin{tabularx}{\linewidth}{l L{4.4cm} X}
+\toprule
+编号 & 输入或操作 & 观测结果\\
+\midrule
+01--03 & 未携带凭证调用命令、MCP 与终端 & 三种入口均返回 401。\\
+04--06 & 缺失身份头或混用废弃头字段 & 三项均返回 400，未分配目录或 UID。\\
+07--08 & 检查沙箱 UID 与系统只读目录 & 两个身份获得不同非特权 UID，\term{/usr/local/bin} 不可写。\\
+09--11 & 创建文件、跨身份读取与同名隔离 & 创建返回 201，另一身份读取返回 404，各自同名文件互不覆盖。\\
+12--13 & 文本接口写入含空字节二进制与歧义编辑 & 分别返回 415 与 409。\\
+14--16 & 失败后原文校验、指定行替换与越界 Range & 报错后原内容未变，按行编辑精确命中，越界 Range 返回 416。\\
+17--19 & 跨身份查询、读日志或停止后台任务 & 三项均返回 404，无法探测他人任务。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{reportcode}{控制项原始记录节选（report\_probe.json）}
+\begin{lstlisting}
+{"name":"distinct_nonroot","expected":true,"observed":true,"passed":true}
+{"name":"private_read","expected":404,"observed":404,"passed":true}
+{"name":"line_edit","expected":"one\nx\n","observed":"one\nx\n","passed":true}
+\end{lstlisting}
+\end{reportcode}
+
+\subsection{0700 目录权限与三级容器隔离选型}
+v0.5.0 启动时将父目录 \term{workspaces/} 设为 \term{0711}（允许穿过、禁止列举），并将每个身份子目录收紧为 \term{0700}。在默认 \term{shared} 容器中，不同身份通过独立 Linux UID 与 \term{0700} 目录隔离；切换为 \term{dedicated} 后，容器仅挂载该身份自己的子目录并独享 PID 命名空间与 \term{/tmp}；面对不可信代码时，使用 \term{ephemeral} 一次性断网容器并配合宿主机 gVisor（\term{runsc}）获得用户态内核隔离。
+\src{report\_probe.json 的 controls。}
+
+\clearpage
+\section{任务超限与内核级限流恢复}\label{sec:budget}
+\subsection{占用、取消、超时与再次执行（控制项 20--29）}
+在 2 槽位网关与 1 KiB 标准输出上限下，验证任务阻塞、主动取消、命令超时和工作区清理后的资源释放情况。
+
+\begin{reporttable}{后台任务、资源约束与清理的观测结果}
+\begin{tabularx}{\linewidth}{l L{4.2cm} X}
+\toprule
+编号 & 场景 & 观测结果\\
+\midrule
+20--21 & 删除运行中工作区、槽位满载提交第 3 路命令 & 删除返回 409，超额请求返回 \term{409 busy}。\\
+22--24 & 取消两路任务、执行超时命令、随后再运行短命令 & 取消状态为 \term{canceled}，超时返回 409，槽位释放后新命令正常输出 \term{ok}。\\
+25--27 & 超长输出截断及写入/删除大文件后继续执行 & 4 KiB 输出被截断并附带提示，文件增删后命令均正常。\\
+28--29 & 删除工作区后重读，并核对邻居身份文件 & 已清理身份返回 404，另一身份文件内容完整保留为 \term{two}。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{独立 Linux 6.8 内核隔离与 eBPF 双向网络限速}
+在 QEMU Linux 6.8 来宾内核中，两个普通 UID 分别放入独立委托 cgroup v2 叶节点。受限身份累计发生 56,250 微秒 CPU 节流、1 次 PID 超限拦截；单独施加 16 MiB 内存硬上限并读取 32 MiB 数据时，精确触发 1 次内核 OOM 击杀（\term{memory.max} 事件 35 次），而同机对照身份 OOM 计数为 0 且命令正常返回。
+
+\begin{figure}[H]\centering
+\includegraphics[width=.99\linewidth]{v0.5.0/network.pdf}
+\caption{来宾回环网络下，两种单向限速策略的放行与丢弃字节量。}
+\end{figure}
+
+\begin{reporttable}{eBPF 策略逐项计数，单位为字节。限速丢弃已计入拒绝总量}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrr}
+\toprule
+模式 & 入站放行 & 出站放行 & 入站拒绝 & 出站拒绝 & 入站限速 & 出站限速\\
+\midrule
+\inputrows data/v0.5.0/network.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+每组发送 128 个 1,200 字节 UDP 报文（含报文头共 157,184 字节），限速策略设为 512 B/s、突发桶 64 KiB。禁网与仅公网模式 100\% 拦截私网目的地址 \term{192.0.2.1}；入站与出站单向限速各自放行突发桶内的 65,084 字节，超出部分分别精确限速丢弃 82,276 与 92,100 字节。
+\src{kernel.txt、report\_probe.json。}
+
+\clearpage
+\section{部署建议与测试边界}\label{sec:advice}
+\subsection{按工作负载选择架构与隔离等级}
+
+\begin{reporttable}{不同工作负载的 v0.5.0 实测依据与部署建议}
+\begin{tabularx}{\linewidth}{l L{5.2cm} X}
+\toprule
+场景 & v0.5.0 实测依据 & 部署建议\\
+\midrule
+内部编程与文档 Agent & \term{shared} 热执行 P50 为 4.25 ms；30 万源文件下短命令 3.44 ms；Python 会话复用 0.93 ms。 & 使用宿主机系统包默认 \term{shared} 模式；连续多步代码复用会话，高频探针开启 \term{skip_outputs=true}。\\
+多租户隔离开发环境 & \term{dedicated} 热执行 8.83 ms，空闲自动回收后裸盘读写零唤醒，来流量 641.40 ms 自动唤醒。 & 在 Admin 策略设为 \term{dedicated} 并按业务活跃度配置 \term{idle_ttl_seconds}，兼顾独立容器隔离与低内存占用。\\
+运行不可信外部代码 & \term{ephemeral}（\term{--network=none}）启用待命预热池后 P50 从 880.75 ms 降至 34.38 ms（快 25.62 倍）。 & 开启 \term{ephemeral} + \term{RUNBOX_WARM_POOL_SIZE}，并在宿主机安装配置 gVisor（\term{runsc --host-uds=create}）。\\
+大文件上传与网页交付 & 宿主机裸盘通道 16 MiB 预签名上传 227.75 MiB/s，末尾 1 MiB Range 读取仅 11.26 ms。 & 前端大附件走 \term{Presign} 直连归属宿主机 \term{:8099}，日志预览使用 HTTP Range。\\
+单机起步到多机扩容 & 内置 SQLite Primary 选路 P50 14.63 ms，原地升级 8/8 工作区无损纳管，8 MiB 热迁移 450.22 ms。 & 单机直接一键安装；容量不足时用 \term{runbox cluster init} 原地升为主节点，维护前用 \term{runbox relocate} 热迁移。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\subsection{适用范围与生产标定提示}
+本报告的单机与宿主机容器池数据均在同一台主机上通过回环接口采集，消除了公网抖动以便精确对比进程内执行、UDS 转发与三态容器生命周期开销。实际生产环境中：
+\begin{itemize}
+\item 跨公网或跨可用区访问归属宿主机的文件吞吐受物理网卡带宽、TLS 握手与反向代理缓冲配置约束（Nginx 需关闭 \term{proxy_request_buffering}）。
+\item \term{ephemeral} 预热池在突发耗尽全部待命容器后会自动回退为常规冷启动并后台异步补池，生产环境应根据并发峰值设定 \term{RUNBOX_WARM_POOL_SIZE}。
+\item 生产宿主机若开启 gVisor（\term{runsc}），系统调用由用户态内核拦截处理，文件密集型编译（如 LibreOffice 或大型构建）耗时高于原生 \term{runc}，应在目标机型实测标定。
+\end{itemize}
+
+\clearpage
+\appendix
+\section{复现步骤与证据索引}\label{sec:appendix}
+\subsection{重新生成统计表、插图和报告}
+在仓库 \term{docs/benchmarks/} 目录运行以下命令即可从保存的原始样本完整重算分位数、重绘 14 张图并编译校验本 PDF 报告：
+
+\begin{reportcode}{生成统计表、矢量图、编译 PDF 并执行自动化结构校验}
+\begin{lstlisting}
+python -X utf8 summarize_v050.py
+python -X utf8 render_v050.py
+python ../../tests/integration/verify_soak.py data/v0.5.0/soak.jsonl
+New-Item -ItemType Directory -Force -Path build | Out-Null
+1..3 | ForEach-Object {
+  xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape `
+    -output-directory=build runbox_v050.tex
+  if ($LASTEXITCODE) { throw "XeLaTeX failed" }
+}
+python -X utf8 package_v050.py
+\end{lstlisting}
+\end{reportcode}
+
+\subsection{原始记录与 SHA-256 校验}
+\begin{reporttable}{相对于 data/v0.5.0/ 的证据文件说明}
+\begin{tabularx}{\linewidth}{l X}
+\toprule
+证据文件 & 复核内容\\
+\midrule
+\term{environment.json} & \term{runboxd} 与 \term{runbox-exec} 二进制摘要、Go 版本与测试镜像 ID。\\
+\term{v050_architecture.json} & 单端口双通道（UDS 转发 vs 裸盘预签名）、三态容器池唤醒/预热池、SQLite 主从与在线热迁移样本。\\
+\term{report_probe.json} & 29 项访问控制、12 类基础延迟、文件往返及 2/8 槽位并发压测原始记录。\\
+\term{interaction.json} & 连接复用、Admin 接口、文本分页、三种解释器会话与 \term{out/} 产物扫描配对耗时。\\
+\term{workspace_scale.json}、\term{gateway_parallel.json} & 100 至 30 万源文件规模测试与默认网关 8 客户端并发对照。\\
+\term{route_latency.json}、\term{soak.jsonl} & 双节点 HTTPS 集群 32 身份路由解析与 45 秒混合负载内存、句柄采样。\\
+\term{kernel.txt}、\term{summary.json} & QEMU Linux 6.8 内核 cgroup v2/eBPF 实测日志与汇总分位数结果。\\
+\bottomrule
+\end{tabularx}
+\end{reporttable}
+
+\begin{reporttable}{七份测量原始记录的 SHA-256}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}ll}
+\toprule
+文件 & 摘要\\
+\midrule
+\inputrows data/v0.5.0/hashes.tex
+\bottomrule
+\end{tabular*}
+\end{reporttable}
+\noindent\url{https://github.com/xy200303/runbox/tree/main/docs/benchmarks}
+\end{document}

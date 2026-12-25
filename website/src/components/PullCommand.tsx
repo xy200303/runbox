@@ -4,10 +4,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 
 export function PullCommand({ tag, en }: { tag: string; en: boolean }) {
-  const [mode, setMode] = useState<'host' | 'docker'>('host')
-  const command = mode === 'host'
-    ? 'curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh'
-    : 'docker pull xy200303/runbox:' + tag
+  const [mode, setMode] = useState<'gitee' | 'github' | 'docker'>(en ? 'github' : 'gitee')
+  const command = mode === 'gitee'
+    ? 'curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh'
+    : mode === 'github'
+      ? 'curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh'
+      : 'docker pull xy200303/runbox:' + tag
   const [status, setStatus] = useState<'ready' | 'copied' | 'select'>('ready')
   const text = useRef<HTMLElement>(null)
   const label = status === 'copied' ? (en ? 'Copied' : '已复制')
@@ -32,13 +34,21 @@ export function PullCommand({ tag, en }: { tag: string; en: boolean }) {
 
   return (
     <div>
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.45rem', fontSize: '0.82rem' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.45rem', fontSize: '0.82rem', flexWrap: 'wrap' }}>
         <button
           type="button"
-          onClick={() => { setMode('host'); setStatus('ready') }}
-          style={{ opacity: mode === 'host' ? 1 : 0.55, fontWeight: mode === 'host' ? 600 : 400 }}
+          onClick={() => { setMode('gitee'); setStatus('ready') }}
+          style={{ opacity: mode === 'gitee' ? 1 : 0.55, fontWeight: mode === 'gitee' ? 600 : 400 }}
         >
-          {en ? 'Linux Host (Wizard)' : 'Linux 宿主机一键安装'}
+          {en ? 'China Mirror (Gitee)' : 'Linux 一键安装（国内 Gitee 源）'}
+        </button>
+        <span aria-hidden="true" style={{ opacity: 0.35 }}>·</span>
+        <button
+          type="button"
+          onClick={() => { setMode('github'); setStatus('ready') }}
+          style={{ opacity: mode === 'github' ? 1 : 0.55, fontWeight: mode === 'github' ? 600 : 400 }}
+        >
+          {en ? 'Linux Host (GitHub)' : '海外 GitHub 源'}
         </button>
         <span aria-hidden="true" style={{ opacity: 0.35 }}>·</span>
         <button

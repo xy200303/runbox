@@ -14,9 +14,9 @@
 - [Security model](security.md)
 - [Migration](migration.md)
 
-## v0.4.0 verification status
+## v0.5.0 verification status
 
-The [December 22–23 report](benchmarks/README.md) covers a Linux development binary mounted read-only over existing tool images. See the [binary and image digests](benchmarks/data/v0.4.0/environment.json). The [PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) includes 12 figures, 25 tables and an appendix with sample checksums.
+The [December 25 v0.5.0 report](benchmarks/README.md) measures the released v0.5.0 `runboxd` and `runbox-exec` Linux binaries across single-port dual-channel I/O, 3-tier host container pools, 300,000-file workspaces, two-node clusters and Linux 6.8 QEMU kernel limits. See [environment.json](benchmarks/data/v0.5.0/environment.json) and the [25-page PDF](https://runbox.xyun.dev/reports/runbox_benchmark_report.pdf) (14 figures, 29 tables and 7 SHA-256 sample digests). Historical v0.4.0 data remains under `benchmarks/data/v0.4.0/`.
 
 | Area | Evidence and outstanding checks |
 | --- | --- |

@@ -1,99 +1,118 @@
 ---
 icon: ChartNoAxesCombined
 title: Performance and security
-description: Runbox v0.4.0 measurements of large workspaces, command latency, transfer integrity, concurrent requests and two-Worker recovery. Download the report and data.
+description: Runbox v0.5.0 benchmarks covering bare-disk file channels, UDS exec.sock forwarding, 3-tier container pool warm standby, 300k-file workspaces, concurrency, and SQLite live migration.
 ---
 
-December 22–23, 2026 · v0.4.0 single-container baseline build · Linux amd64 (v0.5 moves file and presigned streams onto the host bare-disk channel and dispatches commands over local `exec.sock` into 3-tier container pools; numbers below preserve the exact build and conditions measured)
+December 25, 2026 · v0.5.0 release build · Linux amd64 (2 CPUs / 2 GiB RAM)
 
-Across 60 warm samples a short shell command took **3.09 ms** at the median. Reading 4 KiB took **0.95 ms**. A separate experiment measured a median of **3.78 ms** for short commands in a workspace with 300,000 source files.
+In 60 paired trials, direct in-process execution took **3.17 ms** at the median versus **4.05 ms** through the host `exec.sock` UDS proxy into a warm `shared` container (**0.88 ms** overhead). On the host `:8099` bare-disk channel, a 16 MiB presigned upload streamed at **227.75 MiB/s** without waking reaped `dedicated` containers. A pre-warmed standby pool cut one-shot `ephemeral` (`--network=none`) latency from **880.75 ms** to **34.38 ms** (**25.62x** faster), and a workspace with 300,000 source files ran short commands in **3.44 ms** at the median.
 
-[Read the 20-page PDF in Chinese](/reports/runbox_benchmark_report.pdf) · [Download LaTeX, figures and raw data](/reports/runbox_benchmark_sources.zip)
+[Read the 25-page PDF in Chinese](/reports/runbox_benchmark_report.pdf) · [Download LaTeX, figures and raw data](/reports/runbox_benchmark_sources.zip)
 
-The 20-page edition includes 12 figures and 25 tables. Page 3 has clickable contents. Page 4 maps practical questions to pages. P50 is the median. About 95% of requests finished within the P95 time. Compare measurements within a trial, as host load varies.
+The 25-page v0.5.0 edition includes 14 figures, 29 tables, clickable table-of-contents links and SHA-256 digests for all seven raw evidence files. P50 is the median; at least 95% of requests completed within P95.
+
+## Single-port dual channel: UDS proxy overhead and bare-disk transfers
+
+Comparing 60 paired `printf ok` runs between direct in-process execution and host `runboxd` -> `exec.sock` -> `runbox-exec` measured a **0.88 ms** median overhead (including short-lived token signing and verification). Across 10 SHA-256-verified trials per size on the host bare-disk channel, reading `/v1/path` and writing via `Presign` kept `dedicated_active = 0` on idle-reaped workspaces:
+
+| Payload | Direct PUT (MiB/s) | Direct GET (MiB/s) | Presign PUT (MiB/s) | Presign GET (MiB/s) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 114.12 | 79.49 | 126.86 | 85.38 |
+| 8 MiB | 211.37 | 97.73 | 210.19 | 103.12 |
+| 16 MiB | 207.29 | 99.49 | 227.75 | 101.14 |
+
+![In-process vs UDS exec.sock command latency and host bare-disk transfer rates](/reports/figures/dual_channel.svg)
+
+## 3-tier container pool and pre-warmed standby speedup
+
+Host `runboxd` orchestrates `shared` warm multi-tenant containers (`0700` per-identity directories), `dedicated` per-identity containers (idle reaping + Wake-on-Traffic), and one-shot `ephemeral` `--network=none` containers (verified `lo`-only interface). Setting `RUNBOX_WARM_POOL_SIZE=4` serves `ephemeral` calls from pre-booted blank containers and replenishes them asynchronously, cutting median latency by **25.62x**:
+
+| Container tier and phase | Samples | P50 (ms) | P95 (ms) | P99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `shared` warm container | 30 | 4.25 | 5.24 | 5.87 |
+| `dedicated` warm container | 30 | 8.83 | 14.44 | 15.15 |
+| `dedicated` cold container creation | 10 | 630.95 | 739.93 | 739.93 |
+| `dedicated` Wake-on-Traffic after idle reap | 10 | 641.40 | 721.84 | 721.84 |
+| `ephemeral` `--network=none` (pre-warmed standby hit) | 15 | 34.38 | 285.68 | 285.68 |
+| `ephemeral` `--network=none` (cold start, no warm pool) | 10 | 880.75 | 1,173.06 | 1,173.06 |
+
+![Warm execution vs container creation, Wake-on-Traffic and warm standby hits](/reports/figures/pool_tiers.svg)
 
 ## Should I reuse an interpreter?
 
-Each runtime warmed up five times and ran 30 measured trials. Medians in milliseconds include session creation for the first call and exclude closing time. [Page 7](/reports/runbox_benchmark_report.pdf#page=7)
+Each runtime warmed up five times and ran 30 paired trials. Run an isolated script directly; use [interpreter sessions](/en/guide/agent) for multi-step snippets to reach **0.93 ms** per Python turn.
 
-| Runtime | Direct command | Create and run | Reuse |
+| Runtime | Direct command (ms) | Create and run (ms) | Reuse (ms) |
 | --- | ---: | ---: | ---: |
-| Shell | 4.28 | 6.55 | 1.35 |
-| Python | 33.83 | 60.04 | 1.28 |
-| Node.js | 241.66 | 245.89 | 3.12 |
+| Shell | 3.35 | 5.15 | 1.08 |
+| Python | 23.54 | 38.80 | 0.93 |
+| Node.js | 178.51 | 194.47 | 2.27 |
 
-Run an isolated Python script directly. Consider [session reuse](/en/guide/agent) for repeated snippets that can share variables. Keep unrelated tasks separate.
+![First response vs repeated execution in a warm interpreter session](/reports/figures/sessions.svg)
 
 ## How does text size affect reads?
 
-Each size was read and written 40 times. At 256 KiB, reading the document required two requests under the 200 KiB page limit. We checked every response against the last write. [Pagination example](/en/guide/files)
+Each size was read and written 40 times. Reading 256 KiB took two pages under the default 200 KiB page cap (**8.53 ms** median, **16.06 ms** P95), verified byte-for-byte against the preceding write. [Pagination example](/en/guide/files)
 
 | Size | Read P50 (ms) | Read P95 (ms) | Write P50 (ms) |
 | --- | ---: | ---: | ---: |
-| 256 B | 1.41 | 1.81 | 1.68 |
-| 4 KiB | 1.43 | 1.70 | 1.79 |
-| 64 KiB | 3.04 | 5.54 | 3.67 |
-| 256 KiB | 11.28 | 20.68 | 9.72 |
+| 256 B | 0.88 | 1.33 | 1.12 |
+| 4 KiB | 0.94 | 1.40 | 1.19 |
+| 64 KiB | 2.92 | 4.23 | 3.57 |
+| 256 KiB | 8.53 | 16.06 | 7.89 |
 
-## Which files affect command latency?
+![Read and overwrite latency across four UTF-8 text sizes](/reports/figures/text_pages.svg)
 
-Discovering artifacts traverses `out/`. The following results isolate that cost from source file count. Each setting ran 30 times. [Page 10](/reports/runbox_benchmark_report.pdf#page=10)
+## Workspace size vs output discovery
 
-| Artifacts | Discovery P50 (ms) | Skip P50 (ms) |
+Source files and `out/` artifacts behave differently. Across 100 rounds per workspace size with an empty `out/`, scaling source files 3,000x from 100 to 300,000 kept short-command medians flat at **3.41–3.44 ms** and 4-byte writes at **1.25–1.28 ms**:
+
+| Source files | Command P50 (ms) | P95 (ms) | P99 (ms) | Write P50 (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 3.41 | 4.77 | 12.11 | 1.26 |
+| 10,000 | 3.51 | 4.59 | 9.21 | 1.28 |
+| 100,000 | 3.35 | 4.30 | 7.64 | 1.25 |
+| 300,000 | 3.44 | 4.29 | 8.70 | 1.26 |
+
+Artifact discovery walks `out/`. Across 30 paired trials per count, setting `skip_outputs: true` saved **101.82 ms** when `out/` held 10,000 files:
+
+| Artifacts in `out/` | Discovery P50 (ms) | Skip P50 (ms) |
 | ---: | ---: | ---: |
-| 0 | 3.60 | 2.70 |
-| 100 | 4.46 | 2.96 |
-| 1,000 | 13.15 | 2.83 |
-| 10,000 | 102.07 | 2.92 |
+| 0 | 3.85 | 2.76 |
+| 100 | 4.57 | 2.94 |
+| 1,000 | 13.66 | 3.01 |
+| 10,000 | 104.61 | 2.79 |
+
+![Command latency with output discovery enabled vs skipped](/reports/figures/outputs.svg)
 
 ## Connection reuse and Admin reads
 
-On loopback, 100 requests per mode took a median of 0.67 ms with reuse and 0.97 ms with new connections. For 50 samples each, Admin overview, settings and OpenAPI medians were 1.90, 0.83 and 0.79 ms. Cross-host latency and browser rendering are outside these measurements.
+On loopback, 100 `/ready` probes took a median of **0.53 ms** with keep-alive reuse versus **0.77 ms** with new connections. Across 50 paired Admin reads, overview (including pool health), settings and OpenAPI medians were **1.60**, **0.68** and **0.62 ms**.
 
-The baseline below was recorded on December 22. The comparisons above were collected on December 23 using the same Linux binary. Presigned URLs were added later and were outside this benchmark.
+![Cumulative latency distributions for keep-alive reuse and Admin reads](/reports/figures/queries.svg)
 
-## Workspace size
-
-The development container had two CPUs, 2 GiB of memory, tmpfs and persistent HTTP connections over loopback. The test alternated between four workspaces, measuring `printf ok` and a four-byte overwrite 100 times each. The output directory stayed empty. All times are in milliseconds.
-
-| Source files | Command P50 | P95 | P99 | Write P50 |
-| ---: | ---: | ---: | ---: | ---: |
-| 100 | 3.75 | 5.01 | 6.96 | 1.24 |
-| 10,000 | 3.61 | 4.91 | 5.48 | 1.22 |
-| 100,000 | 3.79 | 5.37 | 6.14 | 1.29 |
-| 300,000 | 3.78 | 4.72 | 5.09 | 1.27 |
-
-There is no workspace file-count quota. Artifact discovery still walks `out/`. Use `skip_outputs: true` when you only need command output.
-
-## Throughput
+## Concurrency and throughput
 
 <Throughput lang="en" />
 
-The chart uses eight explicit execution slots, zero queue capacity and a distinct identity per client. Each client submitted 16 requests per trial. The chart shows median successful requests per second across five trials. With 16 clients, 61.72% of requests returned `409 busy`. In the default configuration with no concurrency limit, eight clients sharing one identity completed all 640 requests with a median throughput of 351.94 commands per second.
+With eight explicit execution slots and zero queue capacity, eight clients reached a median of **427.95 exec/s** with zero rejections; at 16 clients, 48.98% returned `409 busy`. Under default unlimited admission, all 640 requests from eight clients succeeded, reaching **555.45 exec/s** on a shared identity and **563.68 exec/s** across independent identities with `skip_outputs: true`.
 
-## Isolation and cluster recovery
+## Built-in SQLite cluster, live migration and HTTPS routing
 
-- 17 Linux Go packages, 16 standalone integration tests and 29 functional and isolation checks passed. The three SDKs exercised HTTP, terminals and MCP.
-- In the two-Worker test the Controller recorded zero uploaded or downloaded file bytes during the measured window. After an offline volume rebind on the same host, files remained intact and previous access credentials were rejected.
-- The 45-second mixed workload completed 116 requests. Both Workers returned to 12 open file descriptors. The Controller retained two more than at baseline. This short run cannot establish long-term trends.
+- **Lossless standalone promotion and P2P live migration**: promoting a standalone host with eight existing workspaces (four 1 MiB, four 8 MiB) in-place to `--role=primary` on built-in SQLite automatically bound all eight workspaces to the Primary node with verified SHA-256 digests. Streaming live migration (`tar.gz` + container drain + atomic route cutover) moved 1 MiB workspaces in **56.11 ms** (17.98 MiB/s) and 8 MiB workspaces in **450.22 ms** (17.79 MiB/s).
+- **Route discovery and local cache (32 identities)**: built-in SQLite Primary resolved fresh routes in **14.63 ms** at the median (**4.09 ms** repeat execution). In a separate TLS + PostgreSQL 17 + Redis 7 two-Worker cluster (table below), Controller resolutions increased by 32 on the first pass and zero on the second, with zero file bytes passing through the Controller:
 
-## First placement and cache hits
-
-A separate HTTPS cluster took 10.60 seconds from test resource creation to both Workers reporting ready. The Python SDK resolved and ran a short command for each of 32 fresh identities, then repeated the calls. Each Worker received 16 identities. Controller resolution counts increased by 32 on the first pass and zero on the second.
-
-| Operation | P50 (ms) | P95 (ms) | P99 (ms) |
+| Operation (HTTPS + PG + Redis two-Worker cluster) | P50 (ms) | P95 (ms) | P99 (ms) |
 | --- | ---: | ---: | ---: |
-| First placement and authorization | 22.207 | 27.572 | 64.519 |
-| Local SDK lookup | 0.028 | 0.047 | 0.050 |
-| First command | 35.152 | 62.274 | 128.175 |
-| Repeated command | 6.264 | 10.217 | 12.003 |
+| First placement and authorization | 23.295 | 34.648 | 49.687 |
+| Local SDK route cache hit | 0.028 | 0.034 | 0.044 |
+| First command | 38.223 | 98.614 | 109.106 |
+| Repeated command | 4.984 | 6.361 | 8.210 |
 
-Command timing starts after explicit resolution. With 32 samples per group the reported P99 is the maximum.
+- **45-second cluster soak**: completed nine rounds (116 data requests and 12 route renewals) with zero errors; after draining, both Workers returned from 18 peak open file descriptors to their initial baseline of **12**.
 
-## Kernel resource limits
+## Kernel resource limits and isolation controls
 
-An isolated Linux 6.8 guest recorded CPU throttling and a rejected process for a constrained identity. With a 16 MiB memory ceiling, the kernel stopped a 32 MiB read. A separate identity continued executing commands.
-
-With the eBPF filter attached, all four network modes handled a reserved test address as expected. Separate ingress and egress tests each admitted 65,084 bytes and dropped 92,100 bytes in the limited direction. The loopback experiment measures policy behavior only.
-
-Service tests used the same Linux binary mounted into existing development images. [GitHub Actions](https://github.com/xy200303/runbox/actions/workflows/ci.yml) builds the three image variants separately and verifies their tool inventories. Default Compose does not enable kernel delegation. Identities share a kernel. See [reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks).
+- **All 29 access-control and boundary probes passed**, covering unauthenticated rejection, non-root UID and `0711`/`0700` workspace separation, cross-identity job hiding, out-of-bounds Range `416`, busy admission rejection and timeout termination.
+- **Isolated Linux 6.8 QEMU guest**: a constrained identity recorded 56,250 µs of CPU throttling, one PID ceiling rejection, and one exact OOM kill (`memory.max` events: 35) when reading 32 MiB under a 16 MiB limit while a sibling identity continued with zero OOM kills. With the eBPF program attached, disabled and public-only modes blocked private traffic 100%, and directional rate limits admitted 65,084 burst bytes while dropping excess packets. See [reproduction instructions](https://github.com/xy200303/runbox/tree/main/docs/benchmarks).

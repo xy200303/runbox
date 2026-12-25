@@ -1,0 +1,292 @@
+{
+  "utc": "2026-12-25T12:12:40.370265+00:00",
+  "version": "0.5.0",
+  "kernel": "6.6.87.2-microsoft-standard-WSL2",
+  "arch": "x86_64",
+  "image": "runbox:v0.5.0-local",
+  "runboxd_sha256": "0541f02758e9c1ce12fdbbe64b14f1c910ba4e77d1eea786f0439904126841dd",
+  "runbox_exec_sha256": "6b3c0cc903ee16ea43a3ab8d43afd42e97b4e2c417b667d53b58af892d2d0fd2",
+  "dual_channel": {
+    "exec_comparison": {
+      "direct_inproc_ms": {
+        "n": 60,
+        "p50": 3.172,
+        "p95": 4.935,
+        "p99": 5.808
+      },
+      "host_uds_shared_ms": {
+        "n": 60,
+        "p50": 4.049,
+        "p95": 6.886,
+        "p99": 14.636
+      },
+      "uds_proxy_overhead_p50_ms": 0.877,
+      "shared_first_container_boot_ms": 23.327
+    },
+    "container_transfers": {
+      "1": {
+        "put": {
+          "n": 10,
+          "p50": 7.799,
+          "p95": 12.094,
+          "p99": 12.094,
+          "median_mib_s": 128.53
+        },
+        "get": {
+          "n": 10,
+          "p50": 10.112,
+          "p95": 12.332,
+          "p99": 12.332,
+          "median_mib_s": 98.89
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 7.755,
+          "p95": 13.496,
+          "p99": 13.496,
+          "median_mib_s": 129.11
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 11.04,
+          "p95": 17.512,
+          "p99": 17.512,
+          "median_mib_s": 90.62
+        }
+      },
+      "8": {
+        "put": {
+          "n": 10,
+          "p50": 39.786,
+          "p95": 55.704,
+          "p99": 55.704,
+          "median_mib_s": 201.08
+        },
+        "get": {
+          "n": 10,
+          "p50": 82.738,
+          "p95": 91.983,
+          "p99": 91.983,
+          "median_mib_s": 96.69
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 40.355,
+          "p95": 51.858,
+          "p99": 51.858,
+          "median_mib_s": 198.4
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 78.38,
+          "p95": 86.016,
+          "p99": 86.016,
+          "median_mib_s": 102.07
+        }
+      },
+      "16": {
+        "put": {
+          "n": 10,
+          "p50": 77.096,
+          "p95": 86.827,
+          "p99": 86.827,
+          "median_mib_s": 207.54
+        },
+        "get": {
+          "n": 10,
+          "p50": 159.81,
+          "p95": 186.385,
+          "p99": 186.385,
+          "median_mib_s": 100.12
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 71.808,
+          "p95": 109.469,
+          "p99": 109.469,
+          "median_mib_s": 222.82
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 162.601,
+          "p95": 181.853,
+          "p99": 181.853,
+          "median_mib_s": 98.41
+        }
+      }
+    },
+    "host_bare_disk_transfers": {
+      "1": {
+        "put": {
+          "n": 10,
+          "p50": 8.763,
+          "p95": 11.022,
+          "p99": 11.022,
+          "median_mib_s": 114.12
+        },
+        "get": {
+          "n": 10,
+          "p50": 12.586,
+          "p95": 26.196,
+          "p99": 26.196,
+          "median_mib_s": 79.49
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 7.887,
+          "p95": 10.008,
+          "p99": 10.008,
+          "median_mib_s": 126.86
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 11.763,
+          "p95": 17.762,
+          "p99": 17.762,
+          "median_mib_s": 85.38
+        }
+      },
+      "8": {
+        "put": {
+          "n": 10,
+          "p50": 37.875,
+          "p95": 51.486,
+          "p99": 51.486,
+          "median_mib_s": 211.37
+        },
+        "get": {
+          "n": 10,
+          "p50": 81.863,
+          "p95": 83.604,
+          "p99": 83.604,
+          "median_mib_s": 97.73
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 38.061,
+          "p95": 46.679,
+          "p99": 46.679,
+          "median_mib_s": 210.19
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 77.584,
+          "p95": 82.569,
+          "p99": 82.569,
+          "median_mib_s": 103.12
+        }
+      },
+      "16": {
+        "put": {
+          "n": 10,
+          "p50": 77.299,
+          "p95": 93.658,
+          "p99": 93.658,
+          "median_mib_s": 207.29
+        },
+        "get": {
+          "n": 10,
+          "p50": 160.819,
+          "p95": 181.277,
+          "p99": 181.277,
+          "median_mib_s": 99.49
+        },
+        "presign_put": {
+          "n": 10,
+          "p50": 70.339,
+          "p95": 90.251,
+          "p99": 90.251,
+          "median_mib_s": 227.75
+        },
+        "presign_get": {
+          "n": 10,
+          "p50": 158.212,
+          "p95": 168.238,
+          "p99": 168.238,
+          "median_mib_s": 101.14
+        }
+      }
+    }
+  },
+  "three_tiers": {
+    "shared_warm_ms": {
+      "n": 30,
+      "p50": 4.25,
+      "p95": 5.239,
+      "p99": 5.873
+    },
+    "dedicated_cold_ms": {
+      "n": 10,
+      "p50": 630.948,
+      "p95": 739.928,
+      "p99": 739.928
+    },
+    "dedicated_warm_ms": {
+      "n": 30,
+      "p50": 8.833,
+      "p95": 14.439,
+      "p99": 15.148
+    },
+    "dedicated_wake_on_traffic_ms": {
+      "n": 10,
+      "p50": 641.395,
+      "p95": 721.84,
+      "p99": 721.84
+    },
+    "dedicated_zero_wakeup_on_bare_disk_io": true,
+    "ephemeral_cold_net_none_ms": {
+      "n": 10,
+      "p50": 880.749,
+      "p95": 1173.061,
+      "p99": 1173.061
+    },
+    "ephemeral_warm_standby_hit_ms": {
+      "n": 15,
+      "p50": 34.382,
+      "p95": 285.681,
+      "p99": 285.681
+    },
+    "ephemeral_warm_speedup_x": 25.62
+  },
+  "sqlite_cluster_and_migration": {
+    "adopted_workspaces_verified": 8,
+    "sqlite_primary_placement": {
+      "primary_local": 12,
+      "worker_remote": 20
+    },
+    "sqlite_route_resolve_ms": {
+      "n": 32,
+      "p50": 14.634,
+      "p95": 22.357,
+      "p99": 37.114
+    },
+    "sqlite_first_exec_ms": {
+      "n": 32,
+      "p50": 26.239,
+      "p95": 36.672,
+      "p99": 38.379
+    },
+    "sqlite_repeat_exec_ms": {
+      "n": 32,
+      "p50": 4.088,
+      "p95": 6.356,
+      "p99": 6.607
+    },
+    "live_migration": {
+      "workspace_1mib": {
+        "n": 4,
+        "p50": 56.109,
+        "p95": 62.276,
+        "p99": 62.276,
+        "median_mib_s": 17.98
+      },
+      "workspace_8mib": {
+        "n": 4,
+        "p50": 450.218,
+        "p95": 483.121,
+        "p99": 483.121,
+        "median_mib_s": 17.79
+      }
+    }
+  }
+}

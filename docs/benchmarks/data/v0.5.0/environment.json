@@ -1,0 +1,13 @@
+{
+  "go": "go version go1.26.0 windows/amd64",
+  "exec_binary_sha256": "6b3c0cc903ee16ea43a3ab8d43afd42e97b4e2c417b667d53b58af892d2d0fd2",
+  "os": "Linux amd64, Docker Desktop WSL2",
+  "runtime": "runbox:v0.5.0-local (full toolchain + v0.5.0 runboxd & runbox-exec)",
+  "binary_sha256": "0541f02758e9c1ce12fdbbe64b14f1c910ba4e77d1eea786f0439904126841dd",
+  "images": {
+    "runbox:v0.5.0-local": "sha256:0d4080512e031450ea27a98912ccc72fda4c0c389206389c2f0ed41a3e62f87d",
+    "redis:7-alpine": "sha256:520775a41a63e77e06c73e35d2fd9cc15921a609516818796b4ecbb813078bc7",
+    "postgres:17-alpine": "sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24"
+  },
+  "source": "v0.5.0 release tag (5374593)"
+}

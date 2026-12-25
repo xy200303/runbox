@@ -1,5 +1,5 @@
 import { asMarkdown, md } from 'fumapress/markdown'
-import summary from '../../../docs/benchmarks/data/v0.4.0/summary.json'
+import summary from '../../../docs/benchmarks/data/v0.5.0/summary.json'
 
 const points = ([1, 2, 4, 8, 16] as const).map((clients, i) => {
   const rate = summary.load[`8-${clients}`].median_rps

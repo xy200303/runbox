@@ -1,5 +1,27 @@
 # Runbox 性能与安全测试报告
 
+## v0.5.0 测量与复现
+
+2026-12-25 在 Linux amd64（Docker Desktop WSL2，2 CPU / 2 GiB）上对 `v0.5.0` 正式版二进制（`runboxd` 与 `runbox-exec`）完成全量基准与三态容器池实测，原始记录位于 [data/v0.5.0](data/v0.5.0)，独立 Linux 6.8 QEMU 内核隔离日志采自发版流水线（Run `#51761621522`）。报告源码为 [runbox_v050.tex](runbox_v050.tex)，共 25 页、14 张统计与流向图、29 张表及 7 份原始样本 SHA-256 证据索引。
+
+在本目录执行以下命令可从保存的原始样本重算统计表、重绘全部 PDF/SVG 矢量图、编译三轮 XeLaTeX、校验目录书签与摘要，并同步打包更新官网报告与源码压缩包：
+
+```powershell
+python -X utf8 summarize_v050.py
+python -X utf8 render_v050.py
+python ../../tests/integration/verify_soak.py data/v0.5.0/soak.jsonl
+New-Item -ItemType Directory -Force -Path build | Out-Null
+1..3 | ForEach-Object {
+  xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape -output-directory=build runbox_v050.tex
+  if ($LASTEXITCODE) { throw "XeLaTeX failed" }
+}
+python -X utf8 package_v050.py
+```
+
+宿主机三态容器池、裸盘预签名直传（含休眠 `dedicated` 容器零唤醒）、`ephemeral` 待命预热池加速与内置 SQLite 主从在线流式热迁移探针位于 `validation/v050_pool_probe.py`，历史 `v0.4.0` 样本与脚本完整保留在 `data/v0.4.0/` 与 `*_v040.py` 中以便独立对照。
+
+---
+
 ## v0.4.0 测量与复现
 
 2026-12-22 至 23 日在本地 Linux 开发镜像上挂载同一个服务程序，记录见 [data/v0.4.0](data/v0.4.0)。性能统计来自该开发构建。镜像构建与工具清单在 [CI](https://github.com/xy200303/runbox/actions/workflows/ci.yml) 中单独核验。`environment.json` 区分开发镜像与实际执行的二进制。报告源码为 [runbox_v040.tex](runbox_v040.tex)，沿用历史版的双语摘要、两级目录、`report-style.tex` 和证据附录。报告包含 11 张统计图、1 张数据流向图和 25 张表。`render_v040.py` 根据保存的样本重绘统计图，数据流向图由 TikZ 绘制。

@@ -1,0 +1,28 @@
+=== RUN   TestDelegatedIdentityGroup
+--- PASS: TestDelegatedIdentityGroup (0.08s)
+=== RUN   TestDelegatedResourcePressure
+    guest_linux_test.go:93: limited identity: cpu throttled 56250 us, PID limit events 1; peer command succeeded
+    guest_linux_test.go:127: limited identity: memory.max events 35, OOM kills 1; peer command succeeded, peer OOM kills 0
+--- PASS: TestDelegatedResourcePressure (0.38s)
+=== RUN   TestDelegatedNetwork
+=== RUN   TestDelegatedNetwork/open
+    guest_linux_test.go:188: bytes in/out 157184/157184, rejected 0/0, throttled 0/0
+=== RUN   TestDelegatedNetwork/disabled
+    guest_linux_test.go:188: bytes in/out 0/0, rejected 0/157184, throttled 0/0
+=== RUN   TestDelegatedNetwork/allowlist
+    guest_linux_test.go:188: bytes in/out 147360/157184, rejected 0/0, throttled 0/0
+=== RUN   TestDelegatedNetwork/public-only
+    guest_linux_test.go:188: bytes in/out 0/0, rejected 0/157184, throttled 0/0
+=== RUN   TestDelegatedNetwork/ingress
+    guest_linux_test.go:188: bytes in/out 65084/157184, rejected 82276/0, throttled 82276/0
+=== RUN   TestDelegatedNetwork/egress
+    guest_linux_test.go:188: bytes in/out 65084/65084, rejected 0/92100, throttled 0/92100
+--- PASS: TestDelegatedNetwork (1.98s)
+    --- PASS: TestDelegatedNetwork/open (0.17s)
+    --- PASS: TestDelegatedNetwork/disabled (0.63s)
+    --- PASS: TestDelegatedNetwork/allowlist (0.14s)
+    --- PASS: TestDelegatedNetwork/public-only (0.63s)
+    --- PASS: TestDelegatedNetwork/ingress (0.14s)
+    --- PASS: TestDelegatedNetwork/egress (0.14s)
+PASS
+RUNBOX_KERNEL_OK

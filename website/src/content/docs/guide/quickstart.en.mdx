@@ -8,10 +8,15 @@ You need Docker with Linux containers, a POSIX shell, OpenSSL and curl. Keep thi
 
 ## Install the host package or start a container
 
-On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host, run the installer to open the interactive setup wizard (select language, choose standalone or cluster mode, and optionally auto-install Docker). Manage the daemon anytime with `runbox start|stop|restart|mode|status` and load the generated token with `runbox token --raw`:
+On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host, run the installer first to open the interactive setup wizard with real-time download progress bars (select language, choose standalone or cluster mode, configure custom ports with automatic port-conflict detection, and optionally auto-install Docker):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+Mainland China hosts can use the Gitee mirror instead (`https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh`). After the wizard finishes, export the generated business token and inspect daemon status:
+
+```bash
 export RUNBOX_TOKEN="$(sudo runbox token --raw)"
 sudo runbox status
 ```
@@ -32,7 +37,7 @@ docker run -d --name runbox \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
   -v runbox-050-data:/workspace \
-  xy200303/runbox:v0.5.0
+  xy200303/runbox:v0.5.1
 ```
 
 Wait for `curl -fsS http://127.0.0.1:8099/ready` to succeed. The full image includes XeLaTeX. [Compare all three images](/en/guide/deploy) to select a smaller toolchain.

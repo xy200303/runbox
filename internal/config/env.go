@@ -189,6 +189,18 @@ func FromEnv(get func(string) string) (Config, error) {
 	cfg.Pool.DockerSocket = stringOr(get("RUNBOX_DOCKER_SOCKET"), cfg.Pool.DockerSocket)
 	cfg.Pool.SocketRoot = stringOr(get("RUNBOX_POOL_SOCK_DIR"), cfg.Pool.SocketRoot)
 	cfg.Pool.Image = stringOr(get("RUNBOX_POOL_IMAGE"), cfg.Pool.Image)
+	if rawMirrors := strings.TrimSpace(get("RUNBOX_IMAGE_MIRRORS")); rawMirrors != "" {
+		var mirrors []string
+		for _, part := range strings.FieldsFunc(rawMirrors, func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\t' }) {
+			m := strings.Trim(strings.TrimSpace(part), "/")
+			m = strings.TrimPrefix(strings.TrimPrefix(m, "https://"), "http://")
+			m = strings.Trim(m, "/")
+			if m != "" {
+				mirrors = append(mirrors, m)
+			}
+		}
+		cfg.Pool.ImageMirrors = mirrors
+	}
 	if cfg.Pool.AutoPull, err = parseBool(get("RUNBOX_POOL_AUTO_PULL"), cfg.Pool.AutoPull); err != nil {
 		return Config{}, fmt.Errorf("RUNBOX_POOL_AUTO_PULL: %w", err)
 	}

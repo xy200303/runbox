@@ -14,7 +14,7 @@ import (
 
 const (
 	// Version is the SDK version reported in the User-Agent header.
-	Version = "0.5.0"
+	Version = "0.5.1"
 
 	// Commands can return artifacts written to this directory.
 	KindOut = "out"

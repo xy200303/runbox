@@ -101,7 +101,7 @@ A successful HTTP response means Runbox returned a result. Check `exit_code` to 
 
 The first argument of `download_path` is the sandbox path. The second is a local destination. Your backend can also stream the response to the browser. Alice can fetch the PDF again until it is overwritten, deleted or removed by a retention policy.
 
-Runbox lists artifacts in `out/` after a command. Other directories can also be downloaded by path. If you only need the exit code, `skip_outputs=True` skips discovery. With 10,000 files in `out/`, the median time of a short command fell from 102.07 ms to 2.92 ms. [Test conditions and data](/en/validation)
+Runbox lists artifacts in `out/` after a command. Other directories can also be downloaded by path. If you only need the exit code, `skip_outputs=True` skips discovery. With 10,000 files in `out/`, the median time of a short command fell from 104.61 ms to 2.79 ms. [Test conditions and data](/en/validation)
 
 ## Long-running work and interaction
 

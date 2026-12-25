@@ -29,6 +29,7 @@ def version_for_release(tag=None):
         "sdk/python/src/runbox/_version.py": match("sdk/python/src/runbox/_version.py", r'^__version__ = "([^"]+)"$'),
         "sdk/node/src/index.ts": match("sdk/node/src/index.ts", r"^const VERSION = '([^']+)'$"),
         "website/src/site.ts": match("website/src/site.ts", r"^export const version = '([^']+)'$"),
+        "deploy/install.sh": match("deploy/install.sh", r'^DEFAULT_VERSION="v([^"]+)"$'),
         "CHANGELOG.md": match("CHANGELOG.md", r"^## (\d+\.\d+\.\d+)(?:\s|$)"),
     }
     for directory in ("admin", "sdk/node"):

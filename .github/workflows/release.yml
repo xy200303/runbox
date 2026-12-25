@@ -81,7 +81,7 @@ jobs:
         run: |
           npm --prefix admin ci
           npm --prefix admin run build
-          go run ./deploy/packaging/pkgbuild --version "${TAG#v}" --out dist/packages
+          go run ./deploy/packaging/pkgbuild --version "${TAG#v}" --out dist/packages --mirror-out dist/gitee-packages
           cp deploy/install.sh dist/packages/install.sh
       # Release notes come from CHANGELOG.md so the tag page and the repository
       # never disagree. Fall back to the Unreleased section, then to generated
@@ -123,3 +123,51 @@ jobs:
             notes=(--notes-file "$NOTES")
           fi
           gh release create "$TAG" "${reports[@]}" --verify-tag --title "$TAG" "${notes[@]}"
+
+      - name: publish orphan packages mirror branch to GitHub and Gitee
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GITEE_USER: ${{ vars.GITEE_USER || 'xiaoyun2003' }}
+          GITEE_REPO: ${{ vars.GITEE_REPO || 'xiaoyun2003/runbox' }}
+          NOTES: ${{ steps.notes.outputs.file }}
+        run: |
+          (
+            cd dist/gitee-packages
+            git init
+            git checkout -b packages
+            git config user.name "runbox-release"
+            git config user.email "release@runbox.xyun.dev"
+            git add -A
+            git commit -m "chore(packages): publish ${TAG} installer packages"
+            git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" packages:packages
+            if [ -n "$GITEE_TOKEN" ]; then
+              git push --force "https://${GITEE_USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git" packages:packages
+            fi
+          )
+          if [ -n "$GITEE_TOKEN" ]; then
+            gitee_remote="https://${GITEE_USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git"
+            git push --force "$gitee_remote" "HEAD:refs/heads/main" "refs/tags/${TAG}:refs/tags/${TAG}"
+            python3 - "$GITEE_REPO" "$TAG" "$NOTES" <<'PY'
+          import json, os, pathlib, sys, urllib.request
+          repo, tag, notes_path = sys.argv[1], sys.argv[2], sys.argv[3]
+          body = pathlib.Path(notes_path).read_text(encoding="utf-8") if notes_path and os.path.exists(notes_path) else f"Runbox {tag}"
+          req = urllib.request.Request(
+              f"https://gitee.com/api/v5/repos/{repo}/releases",
+              data=json.dumps({
+                  "access_token": os.environ["GITEE_TOKEN"],
+                  "tag_name": tag,
+                  "name": tag,
+                  "body": body,
+                  "target_commitish": tag,
+              }).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print("Synced Gitee release:", resp.status)
+          except Exception as exc:
+              print("Gitee release API note:", exc)
+          PY
+          fi
