@@ -1,0 +1,11 @@
+{
+  "title": "4. 部署与集群运维",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "deploy",
+    "operations",
+    "cluster",
+    "troubleshooting"
+  ]
+}

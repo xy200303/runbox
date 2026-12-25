@@ -1,0 +1,77 @@
+---
+title: "4.4 故障诊断手册"
+description: 30 秒宿主机自检命令，以及鉴权与控制台登录、生成文件找不到、并发与磁盘水位拦截、Docker 与 gVisor 容器池、集群 Worker 直连、浏览器预签名直传六大场景排障指南。
+---
+
+## 4.4.1 宿主机快速自检流程
+
+遇到接口报错或任务异常时，先在目标宿主机上执行以下三条命令（Linux 与系统级 macOS 请加 `sudo`，Windows 请在管理员 PowerShell 中运行）：
+
+```bash
+runbox status          # 检查服务进程存活、/ready 就绪状态、容器池水位与集群节点心跳
+runbox doctor          # 自检 Docker 套接字、镜像加速源、本地镜像缓存、gVisor 与数据目录
+runbox logs -n 100     # 查看最近 100 行守护进程日志（追加 -f 可实时追踪报错堆栈）
+```
+
+在应用侧捕获异常时，`runboxd` 的每个 HTTP 响应都带有 `X-Request-Id` 响应头以及结构化错误码 `{"error": {"code": "...", "message": "..."}}`。向运维团队反馈问题时，请记录请求方法、URL 路径、HTTP 状态码、`X-Request-Id`、发生时间以及目标节点地址；**切勿在工单或群聊中直接粘贴完整的 `Authorization` 头、会话 Cookie、`rbj_...` 入群命令或带签名参数的预签名 URL**。
+
+## 4.4.2 鉴权异常与控制台会话问题
+
+| 报错现象 | 常见根因 | 排查与解决步骤 |
+| --- | --- | --- |
+| 访问 `/admin/` 或 `/admin/v1/*` 报 `401` / `403` | 误用了业务空间专属密钥（`rb_<space>_...`）而非主密钥 | 业务空间密钥只能访问 `/v1/*` 与 `/mcp`。在主节点宿主机运行 `sudo runbox token --raw` 获取主 `RUNBOX_TOKEN` 再登录 |
+| 调用 `/v1/*` 沙箱接口报 `401 unauthorized` | `RUNBOX_TOKEN` 漏传、已被轮换（Rotate）或已被吊销（Revoke） | 在主节点执行 `sudo runbox token list` 核对对应空间状态是否为 `active`，若刚执行过轮换请更新业务后端环境变量 |
+| 打开 `http://<host>:8099/admin` 返回 `404` | 缺少末尾斜杠、已开启管理端口分离、关闭了网页界面，或当前机器是 Worker | 访问完整路径 `:8099/admin/`；检查 `runboxd.env` 是否配置了 `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` 或 `RUNBOX_ADMIN_UI_ENABLED=false`；注意 `worker` 节点不提供 `/admin/` |
+| 浏览器输入正确主密钥登录后仍报 `403`（CSRF 失败） | 反向代理改写了 `Host` 头或剥离了 `Origin` / `X-Forwarded-Proto` | 管理台强制校验同源 `Origin` 与 `Host`。在 Nginx 中配置 `proxy_set_header Host $http_host;` 与 `proxy_set_header Origin $http_origin;` |
+
+## 4.4.3 工作区路径与产物定位异常
+
+命令返回 `exit_code: 0`，但紧接着下载文件报 `404` 或响应体里的 `files` 列表为空，按以下四项逐一核对即可定位：
+
+1. **上传、执行与下载使用了不同业务空间的 `RUNBOX_TOKEN`**：每一把 `rb_<space>_...` 密钥都对应宿主机上完全隔离的物理目录（`spaces/<space>/` 或自定义 `--dir`）。确认前后两次请求使用的是同一把空间密钥。
+2. **`identity` 或 `namespace` 存在大小写或拼写差异**：`X-Runbox-Identity` 与 `X-Runbox-Namespace` 均按原始字节计算 SHA-256 目录哈希，`Alice` 与 `alice` 指向两个完全独立的工作区。先在同一客户端实例中执行 `pwd && ls -la` 确认文件真实落盘位置。
+3. **只检查了响应体中的 `files` 数组，但产物没写进 `out/` 或开启了 `skip_outputs`**：`POST /v1/exec` 返回的 `files` 列表默认仅扫描工作区下的 `out/` 子目录；若你的脚本把文件输出在工作区根目录（如 `report.pdf`），或者请求开启了 `skip_outputs=True`（Node.js 为 `skipOutputs: true`），`files` 数组就会为空。此时文件其实已在磁盘上，直接按相对路径调用 `download("report.pdf")`（`GET /v1/path?path=report.pdf`）即可下载，或让脚本输出到 `out/report.pdf`。
+4. **使用了 `ephemeral`（或 `stateless=True`）无状态一次性沙箱**：无状态一次性沙箱专为单次隔离评测设计，请求返回瞬间工作区与容器即被彻底销毁，下一步请求无法读到上一步写出的文件。若需多步读写同一批文件，请改用默认的 `shared` 或 `dedicated` 持久化隔离形态；若坚持无状态单次运行，请在同一次 `exec` 请求中附带输入 `files` 并将结果写入 `out/`。
+
+## 4.4.4 并发满载、磁盘水位与超时
+
+| 状态码或现象 | 触发条件 | 解决措施 |
+| --- | --- | --- |
+| `409 busy` | 单身份并发达到 `max_identity_concurrency`，或节点总并发与等待队列（`max_concurrency + max_queue`）已满 | 打开 `:8099/admin/` 查看 `running`、`queued` 与 `rejected`；控制业务端突发并发，或在 **运行负载与策略** 页按宿主机 CPU/内存余量调大并发与队列深度 |
+| `503 allocation_blocked` | 宿主机 `RUNBOX_ROOT` 所在分区剩余容量或剩余 Inode 跌破 `min_free_bytes` / `min_free_inodes` 保护线 | 在宿主机执行 `df -h` 与 `df -i` 检查磁盘与小文件数量；在管理台预览并缩短闲置工作区 `retention_seconds` 触发回收，或扩容磁盘 |
+| `504 timeout` | 前台同步命令运行时间超过请求 `timeout_seconds` 或策略上限 `max_timeout_seconds` | 调大 `timeout_seconds`（同时确认空间策略 `max_timeout_seconds` 足够大）；编译、渲染等长耗时任务建议改用[后台异步作业](/guide/agent)（`/v1/jobs`）按任务 ID 增量拉取输出 |
+| 进程退出码 `137`（`SIGKILL`）或报 `Cannot allocate memory` | 容器内进程峰值内存触及 `memory_max_bytes`（空间 `memory_mb`）触发内核 OOM Kill，或进程数触及 `pids_max` | 在管理台概览页查看 `oom_kills` 与 `pid_limit_events` 计数；优化用户脚本内存占用，或通过 `runbox token update <space> --memory 4096 --pids 512` 扩容配额 |
+
+## 4.4.5 容器引擎与沙箱运行时故障
+
+当 `/ready` 返回 `not_ready` 或执行命令报 `503` 容器池不可用时，登录该宿主机运行 `runbox doctor` 并按提示项修复：
+
+- **`Docker: unreachable`（无法连接容器引擎）**：
+  - **Linux**：执行 `sudo systemctl enable --now docker`，确认 `/var/run/docker.sock` 存在且 `runboxd` 以 root 权限运行。
+  - **macOS**：确认 Docker Desktop、OrbStack 或 Colima 已启动。`runboxd` 会自动探测 `/var/run/docker.sock`、`~/.docker/run/docker.sock`、`~/.orbstack/run/docker.sock` 与 `~/.colima/default/docker.sock`；若使用了自定义路径，在 `runboxd.env` 中显式配置 `RUNBOX_DOCKER_SOCKET`。
+  - **Windows**：确认 Docker Desktop 已启动且处于 **Linux Containers** 模式，在 PowerShell 中运行 `Test-Path \\.\pipe\docker_engine` 应返回 `True`；随后运行 `runbox restart` 重启 `RunboxDaemon` 服务。
+- **`Image: pulling` 卡住或镜像拉取超时**：
+  - 中国大陆网络环境下先执行 `sudo runbox mirror --reload` 配置加速源，再手动运行 `sudo runbox pull full --save`（或 `minimal` / `toolbox`）观察实时进度条拉取落盘，完成后执行 `sudo runbox restart`。
+- **开启 gVisor（`runsc`）后容器启动失败或 `exec.sock` 连接报错**：
+  - `runsc` 默认禁止容器在宿主机 Bind Mount 目录内创建 Unix 套接字，导致容器内 `runbox-exec` 无法绑定 `exec.sock`。检查 `/etc/docker/daemon.json` 中的 `runtimes.runsc`，确保包含 `"runtimeArgs": ["--host-uds=create"]`（完整配置见[三端部署与安全加固](/guide/deploy)），执行 `sudo systemctl reload docker && sudo runbox doctor` 确认输出 `gVisor: ✓ runsc available`。
+
+## 4.4.6 集群选路与节点连通性问题
+
+在集群模式下，`POST /v1/routes/resolve` 调用成功仅代表主节点（Server）正常签发了目标计算节点的地址与短期令牌；真正的文件流和命令请求是由运行 SDK 的那台机器直接连向 Worker 的 `RUNBOX_ADVERTISE_URL`。遇到路由成功但后续请求超时、报 TLS 错误或连接被拒绝时，从**运行 SDK 的业务机器**上按四步排查：
+
+1. **核对 Worker 广播地址是否可达**：在管理台节点页或 `sudo runbox status` 中检查目标 Worker 的 `endpoint`。切勿在多机环境中把 `--advertise` 配成 `127.0.0.1` 或仅宿主机内部可见的 Docker 网桥 IP。在业务机器上直接运行 `curl -vk https://<worker-host>:8099/health` 验证连通性。
+2. **放行安全组与宿主机防火墙**：确保云安全组及 `ufw` / `firewalld` 已对业务后端服务器放行全部 Worker 的 `:8099` 端口；若需要使用在线热迁移，各台 Worker 宿主机之间也需互通 `:8099` 端口以传输压缩工作区流。
+3. **检查 Worker 的 HTTPS 证书域名匹配**：若集群启用了 HTTPS，每台 Worker 反向代理或 `RUNBOX_TLS_CERT` 配置的证书 SAN 必须覆盖其对外广播的 `RUNBOX_ADVERTISE_URL` 域名或 IP，否则 SDK 标准 TLS 校验会直接阻断握手。
+4. **纯内网 HTTP 集群需两侧同时放行**：集群默认强制要求 `https://` 地址（否则 SDK 初始化会报 `cluster requires an HTTPS controller origin and token`）。若在安全隔离的私有 VPC 内使用明文 `http://` 组网，节点初始化/入群时须加 `--allow-http`（写入 `RUNBOX_ALLOW_HTTP_CLUSTER=true`），同时业务侧初始化 SDK `Client` 时也必须显式传入 `allow_http_cluster=True`（Python）、`allowHttpCluster: true`（Node.js）或 `AllowHTTPCluster: true`（Go）。
+
+## 4.4.7 浏览器预签名跨域与传输异常
+
+排查网页直传问题时，先打开浏览器开发者工具的 **Network（网络）** 面板，区分失败究竟发生在“向你的业务后端申请链接”、“浏览器发往 Runbox 的 `OPTIONS` 跨域预检”还是“实际的 `PUT` / `GET` 文件传输”：
+
+| 阶段或状态码 | 原因说明 | 修复方法 |
+| --- | --- | --- |
+| `OPTIONS` 预检失败或报 CORS 网络错误 | 反向代理拦截了 `OPTIONS` 请求，或 HTTPS 网页尝试请求 HTTP 明文 Worker（Mixed Content 被浏览器拦截） | 确保 Nginx / Caddy 不拦截 `OPTIONS` 方法并原样透传给 `runboxd`；生产环境网页与所有 Worker 均需启用 HTTPS |
+| `403 Forbidden` | 签发链接时传入的 `origin` 与浏览器实际发送的 `Origin` 头不一致，或前端拼接修改了签名 URL | `origin` 必须精确到协议、域名与非标端口（如 `https://app.example.com`，末尾不带斜杠）；前端拿到预签名 URL 后须原样请求，不可增删任何查询参数 |
+| `401 Unauthorized` | 预签名链接已过期，或**已被消费过一次** | 预签名传输令牌严格遵循**单次有效（Single-Use）**原则。哪怕因网络闪断中断或前端框架重复触发了两次请求，第二次也会返回 `401`。中断后先核对文件是否已落盘，确需重传时必须向你的后端重新[申请新链接](/guide/transfers) |
+| `413 Payload Too Large` | 上传字节数超出了签发链接时设定的 `max_bytes`、空间 `max_upload_bytes`（`RUNBOX_MAX_UPLOAD_BYTES`）或反向代理限制 | 比较实际文件大小与上述三层上限，按需同步调大签发参数 `max_bytes`、空间配额以及 Nginx 的 `client_max_body_size` |
+| `415 Unsupported Media Type` | 前端使用了 `FormData`（`multipart/form-data`）包装文件 | 预签名 `PUT` 接口接收原始字节流。请直接将 `File`、`Blob` 或 `ArrayBuffer` 作为请求 `body` 发送，并设置请求头 `Content-Type: application/octet-stream` |

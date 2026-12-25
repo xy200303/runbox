@@ -1,0 +1,318 @@
+---
+title: "3.3 Presigned Browser Transfers"
+description: Issue short-lived, single-use presigned URLs on your backend so browsers upload and download large files directly against the assigned host's bare-disk :8099 channel without consuming backend bandwidth or exposing RUNBOX_TOKEN.
+---
+
+When end users upload multi-megabyte datasets or download generated PDFs and videos in a web app, file bytes do not have to pass through your application servers. Runbox supports an object-storage-style **single-use presigned URL** workflow out of the box.
+
+## 3.3.1 Proxy Forwarding vs. Direct Transfers
+
+Suppose authenticated user `alice` wants to upload a `5 MiB` PDF to `inbox/report.pdf` in her workspace:
+
+| Aspect | Browser → Your Backend → Runbox Stream | Backend Issues Presigned URL → Browser Direct to Host |
+| --- | --- | --- |
+| **Data Path** | Streamed through your backend process (see [Streaming Uploads](/en/guide/files#323-single-file--upstream-stream-uploads)) | Sent directly from the browser to the assigned host's `:8099` bare-disk file channel |
+| **Backend Bandwidth** | Consumes both ingress and egress bandwidth on your app server | Zero file bandwidth on your app server — only a ~200-byte JSON response |
+| **Credential Safety** | `RUNBOX_TOKEN` stays on your backend | `RUNBOX_TOKEN` and cluster Worker JWTs stay on your backend; the browser gets a one-use, single-path URL |
+| **Sleeping Containers** | `/v1/path` does not wake sleeping containers | `/v1/path` writes straight to host disk **without waking sleeping `dedicated` containers** |
+| **When to Choose** | Runbox hosts live on a private VPC, or your server must scan/inspect file bytes inline | Runbox hosts (or their TLS reverse proxy) expose a browser-reachable HTTPS origin |
+
+> Check `features.presigned_urls` at `GET /v1/capabilities` on the target node. Runbox validates its own HMAC-SHA256 signature format — do not mix it with S3 or GCS presigned URL libraries.
+
+## 3.3.2 Authorization & Transfer Sequence
+
+<CallFlow kind="transfer" lang="en" />
+
+In cluster mode, the SDK automatically resolves and caches the identity's assigned Worker via `POST /v1/routes/resolve` on the controller, then requests the presigned URL from that Worker. The browser never sees cluster routing tokens or long-lived secrets.
+
+## 3.3.3 Backend Single-Use URL Issuance
+
+Authenticate the user session in your web backend first, and select the target `identity`, workspace `path`, and `max_bytes` on the server — never let browser requests pick arbitrary workspace identities or unvalidated paths. Add `Cache-Control: no-store` on your presigning endpoint so browsers and CDNs never cache a single-use link.
+
+Every presign call accepts three security constraints:
+
+- `max_bytes`: Hard byte ceiling enforced while streaming. Uploads exceeding `max_bytes` abort immediately with HTTP `413`.
+- `origin`: Locks the URL to your web app's exact HTTPS browser origin (scheme + host + optional non-default port, such as `https://app.example.com`, with no path or trailing slash). Mismatched `Origin` headers fail with `403`.
+- `ttl_seconds`: Lifetime in seconds. Defaults to `60`, capped at `300` and the remaining lifetime of the issuing token.
+
+Here is how to issue `PUT` (upload) and `GET` (download) presigned URLs in both standalone and cluster deployments:
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import Client
+
+# Standalone mode: set base_url to the browser-reachable HTTPS host (or http://127.0.0.1:8099 locally)
+sandbox = Client(
+    base_url="https://runbox.example.com",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# Cluster mode: point base_url at the HTTPS controller and set cluster=True
+# sandbox = Client(
+#     base_url="https://control.example.com",
+#     token=os.environ["RUNBOX_TOKEN"],
+#     namespace="acme",
+#     identity="alice",
+#     cluster=True,
+# )
+
+# 1. Issue a one-use PUT upload URL (5 MiB limit, bound to your web app origin, 60s TTL)
+upload_url = sandbox.presign(
+    "PUT",
+    "inbox/report.pdf",
+    max_bytes=5 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=60,
+)
+
+# 2. Issue a one-use GET download URL for a generated artifact
+download_url = sandbox.presign(
+    "GET",
+    "out/report.pdf",
+    max_bytes=20 * 1024 * 1024,
+    origin="https://app.example.com",
+    ttl_seconds=60,
+)
+print({"upload_url": upload_url, "download_url": download_url})
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { Client } from 'runbox-sdk'
+
+// Standalone mode: set baseUrl to the browser-reachable HTTPS host (or http://127.0.0.1:8099 locally)
+const sandbox = new Client({
+  baseUrl: 'https://runbox.example.com',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// Cluster mode: enable cluster: true so the SDK resolves the assigned Worker automatically
+// const sandbox = new Client({
+//   baseUrl: 'https://control.example.com',
+//   token: process.env.RUNBOX_TOKEN,
+//   namespace: 'acme',
+//   identity: 'alice',
+//   cluster: true,
+// })
+
+// 1. Issue a one-use PUT upload URL
+const uploadUrl = await sandbox.presign({
+  method: 'PUT',
+  path: 'inbox/report.pdf',
+  max_bytes: 5 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 60,
+})
+
+// 2. Issue a one-use GET download URL
+const downloadUrl = await sandbox.presign({
+  method: 'GET',
+  path: 'out/report.pdf',
+  max_bytes: 20 * 1024 * 1024,
+  origin: 'https://app.example.com',
+  ttl_seconds: 60,
+})
+console.log({ uploadUrl, downloadUrl })
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+
+	// Standalone mode: set BaseURL to the browser-facing HTTPS host (or http://127.0.0.1:8099 locally)
+	// For cluster mode, point BaseURL at the HTTPS controller and set Cluster: true
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "https://runbox.example.com",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.ScopedIdentity("acme", "alice"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Issue a one-use PUT upload URL
+	uploadURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "PUT",
+		Path:       "inbox/report.pdf",
+		MaxBytes:   5 * 1024 * 1024,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 60,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 2. Issue a one-use GET download URL
+	downloadURL, err := sandbox.Presign(ctx, runbox.TransferRequest{
+		Method:     "GET",
+		Path:       "out/report.pdf",
+		MaxBytes:   20 * 1024 * 1024,
+		Origin:     "https://app.example.com",
+		TTLSeconds: 60,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(uploadURL, downloadURL)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# Standalone mode: POST /v1/transfers with presign=true
+# (Returns a full https:// URL when --advertise-url is configured, or a relative /v1/path?... URI)
+curl -fsS https://runbox.example.com/v1/transfers \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Namespace: acme" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "method": "PUT",
+    "path": "inbox/report.pdf",
+    "max_bytes": 5242880,
+    "origin": "https://app.example.com",
+    "ttl_seconds": 60,
+    "presign": true
+  }'
+
+# Cluster mode: resolve the identity's assigned Worker first, then call /v1/transfers on that Worker
+ROUTE=$(curl -fsS -X POST https://control.example.com/v1/routes/resolve \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Namespace: acme" \
+  -H "X-Runbox-Identity: alice")
+WORKER_URL=$(printf '%s' "$ROUTE" | jq -r '.endpoint')
+WORKER_JWT=$(printf '%s' "$ROUTE" | jq -r '.access_token')
+
+curl -fsS "$WORKER_URL/v1/transfers" \
+  -H "Authorization: Bearer $WORKER_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"method":"GET","path":"out/report.pdf","max_bytes":20971520,"origin":"https://app.example.com","ttl_seconds":60,"presign":true}'
+```
+
+</Tab>
+</Tabs>
+
+### Alternative: Short-Lived Path-Bound Bearer Tokens
+
+When a native desktop, mobile, or CLI uploader prefers sending an `Authorization` header rather than query-string signatures, call `create_transfer` (`createTransfer` in Node.js, `CreateTransfer` in Go, or omit `presign` in `POST /v1/transfers`). Runbox returns a single-use `token` locked to that exact `method`, `path`, `max_bytes`, and `expires_at`, which the client sends via `Authorization: Bearer <transfer_token>` to `PUT /v1/path?path=...` or `GET /v1/path?path=...`.
+
+## 3.3.4 Frontend Upload, Progress & Download
+
+In the browser, keep every query parameter on the presigned `url` untouched (`path`, `id`, `expires`, `signature`), and **do not** attach `Authorization` or `X-Runbox-Identity` headers. Uploads must set `Content-Type: application/octet-stream`; Runbox responds with `201` for a new file and `200` when replacing an existing file.
+
+### Upload & Download with fetch
+
+Use `fetch` for straightforward transfers. When a download URL binds an `origin`, fetch the response via CORS `fetch` rather than navigating the browser address bar directly (top-level navigation omits the `Origin` header required by `origin`-bound signatures).
+
+```js
+// 1. Direct binary upload with fetch
+export async function uploadWithFetch(file) {
+  const grant = await fetch('/api/files/presign-upload', { method: 'POST' })
+  if (!grant.ok) throw new Error(`Failed to authorize upload: ${grant.status}`)
+  const { url } = await grant.json()
+
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!res.ok) throw new Error(`Direct upload failed: ${res.status}`)
+  return res.json() // { path, name, size }
+}
+
+// 2. Direct download with fetch (preserves CORS Origin header)
+export async function downloadWithFetch(filename = 'report.pdf') {
+  const grant = await fetch('/api/files/presign-download', { method: 'POST' })
+  if (!grant.ok) throw new Error(`Failed to authorize download: ${grant.status}`)
+  const { url } = await grant.json()
+
+  const res = await fetch(url, {
+    method: 'GET',
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+  })
+  if (!res.ok) throw new Error(`Direct download failed: ${res.status}`)
+
+  const blob = await res.blob()
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(objectUrl)
+}
+```
+
+### Real-Time Upload Progress Bar with XMLHttpRequest
+
+Standard browser `fetch` does not expose upload byte progress callbacks. For large uploads where users expect a live `0%–100%` progress bar, use `XMLHttpRequest` and subscribe to `xhr.upload.onprogress`. Always call `xhr.setRequestHeader('Content-Type', 'application/octet-stream')` explicitly — otherwise the browser defaults to `file.type` (such as `application/pdf`) and triggers HTTP `415`.
+
+```js
+export async function uploadWithProgress(file, onPercent) {
+  const grant = await fetch('/api/files/presign-upload', { method: 'POST' })
+  if (!grant.ok) throw new Error(`Failed to authorize upload: ${grant.status}`)
+  const { url } = await grant.json()
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('PUT', url, true)
+    xhr.withCredentials = false
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onPercent === 'function') {
+        const percent = Math.round((event.loaded / event.total) * 100)
+        onPercent(percent, event.loaded, event.total)
+      }
+    }
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText))
+      } else {
+        reject(new Error(`Direct upload failed: HTTP ${xhr.status} ${xhr.responseText}`))
+      }
+    }
+    xhr.onerror = () => reject(new Error('Network error during upload; request a fresh presigned URL'))
+    xhr.onabort = () => reject(new Error('Upload aborted'))
+
+    xhr.send(file)
+  })
+}
+```
+
+## 3.3.5 CORS Validation & Retry Semantics
+
+Keep these operational rules in mind before shipping browser transfers to production:
+
+- **Strictly single-use (CORS preflight is free)**: One `PUT` or `GET` request consumes the signed link immediately. Automatic browser CORS `OPTIONS` preflight requests do **not** consume the link (`Access-Control-Max-Age: 300`).
+- **Issue a fresh URL on retry**: If a transfer drops mid-flight, expires past `ttl_seconds`, or hits a restarted host daemon, the consumed URL cannot be replayed. Have your backend verify whether the file already landed, then issue a fresh presigned URL if a retry is needed.
+- **Treat presigned URLs as secrets**: Anyone holding an unexpired URL can execute its bound operation. Always use HTTPS in production, set `referrerPolicy: 'no-referrer'` and `credentials: 'omit'` in the browser, and scrub query strings from reverse-proxy logs, analytics, and frontend crash reporters (such as Sentry).
+- **HTTP status quick diagnosis**: On `403`, verify `window.location.origin` matches `origin` byte-for-byte, check the HTTP method (`PUT` vs. `GET`), and confirm the link has not already been used or expired. On `413`, the payload exceeded `max_bytes` or workspace policy limits. On `415`, ensure `Content-Type` is `application/octet-stream`. See [Troubleshooting](/en/guide/troubleshooting) for full diagnostics.

@@ -1,0 +1,10 @@
+{
+  "title": "5. Reference Specifications",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "api",
+    "admin-api",
+    "cli-config"
+  ]
+}

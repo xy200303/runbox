@@ -54,8 +54,28 @@
 }
 .rb-brand img { width: 1.95rem; height: 1.95rem }
 #fd-spacious-layout { background: var(--rb-soft) }
+@media (min-width: 768px) {
+  #nd-sidebar { --fd-sidebar-width: 280px }
+}
+:is(#nd-sidebar, #nd-sidebar-mobile, #nd-toc) {
+  font-variant-numeric: tabular-nums;
+}
+:is(#nd-sidebar, #nd-sidebar-mobile) button[aria-expanded]:not([data-search-full]):not([aria-controls]) {
+  font-weight: 600;
+  color: var(--rb-ink);
+  letter-spacing: -.01em;
+}
+:is(#nd-sidebar, #nd-sidebar-mobile) a[href] {
+  font-size: .865rem;
+  line-height: 1.45;
+  padding-block: .42rem;
+}
+#nd-toc a[href] {
+  font-size: .83rem;
+  line-height: 1.45;
+}
 .prose { line-height: 1.85; overflow-wrap: anywhere }
-.prose :is(h1,h2,h3) { color: var(--rb-ink); letter-spacing: -.025em }
+.prose :is(h1,h2,h3) { color: var(--rb-ink); letter-spacing: -.025em; font-variant-numeric: tabular-nums }
 .prose :where(td,th) { min-width: 5.5rem }
 
 .rb-flow { container-type: inline-size; padding: 1rem; }

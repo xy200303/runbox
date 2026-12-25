@@ -59,10 +59,10 @@ export default app.config({
         },
         githubUrl: repo,
         links: [
-          { url: base + '/guide/quickstart', text: en ? 'Guides' : '使用指南', on: 'nav' },
-          { url: base + '/guide/architecture', text: en ? 'How it works' : '工作原理', on: 'nav' },
-          { url: base + '/guide/api', text: 'API', on: 'nav' },
-          { url: base + '/validation', text: en ? 'Benchmarks' : '测试报告', on: 'nav' },
+          { url: base + '/guide/quickstart', text: en ? 'Documentation' : '文档指南', on: 'nav' },
+          { url: base + '/guide/architecture', text: en ? 'Architecture' : '系统架构', on: 'nav' },
+          { url: base + '/guide/api', text: en ? 'API Reference' : '接口规范', on: 'nav' },
+          { url: base + '/validation', text: en ? 'Evaluation' : '基准评估', on: 'nav' },
         ],
       }
     },

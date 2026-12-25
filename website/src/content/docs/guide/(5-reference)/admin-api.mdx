@@ -1,0 +1,1155 @@
+---
+title: "5.2 管理控制面 API"
+description: Runbox v0.6.0 管理面全量接口说明，涵盖业务空间与密钥签发、全局准入、三级分层资源策略、实时监控、集群扩缩容与在线热迁移。
+---
+
+Runbox 管理面挂载在 `/admin/v1` 路径下，用于签发与热更新业务空间密钥、调整并发准入和三级资源策略、观测容器池状态，以及管理集群从节点与在线工作区热迁移。
+
+## 5.2.1 监听端点、权限矩阵与 OpenAPI
+
+### 监听端口与开启条件
+
+默认情况下，管理面与沙箱数据面共用 `:8099` 端口，完整前缀为 `http://127.0.0.1:8099/admin/v1`。如果生产环境希望将管理面物理隔离到内网网卡，可以在 `runboxd.env` 中设置 `RUNBOX_ADMIN_ADDR=127.0.0.1:8100`，此时 `:8099` 仅暴露数据面接口。
+
+集群从节点（`RUNBOX_ROLE=worker`）以及匿名开发模式（`RUNBOX_ALLOW_ANONYMOUS=true`）会自动关闭 `/admin/v1` 路由，所有集群配置统一发往主节点执行。
+
+### 两种认证模式
+
+1. **后端与 SDK 调用（Bearer Token）**：在请求头携带 `` `Authorization: Bearer <token>` ``。可以使用主密钥 `RUNBOX_TOKEN`（拥有全部管理面与数据面权限），也可以使用通过 `POST /admin/v1/tokens` 创建的最小权限 `admin` 密钥。调用管理面接口时切勿携带 `X-Runbox-Identity`。
+2. **网页管理台会话（Cookie + CSRF）**：浏览器登录 `POST /admin/v1/session` 后，服务端会下发 `HttpOnly; SameSite=Strict` 会话 Cookie（HTTPS 下为 `__Host-runbox`，HTTP 下为 `runbox_session`，有效期 15 分钟）。所有使用 Cookie 鉴权的非 `GET` / `HEAD` 变更请求都必须同源（校验 `Origin` 头），并在请求头携带登录时返回的 `X-CSRF-Token`。
+
+### 管理面权限范围速查表
+
+| 权限标识 | 允许受限于指定 `namespaces` | 用途 |
+| --- | --- | --- |
+| `tokens.read` | 是 | 查看业务空间与密钥元数据列表。 |
+| `tokens.write` | 是 | 创建、热更新、轮换或吊销授权范围内的密钥。 |
+| `settings.read` | 否（全局） | 读取全局并发准入配置及运行工作区清理预演。 |
+| `settings.write` | 否（全局） | 修改全局并发上限、排队长度、磁盘保护水位及保留时长。 |
+| `policies.write` | 是 | 查看或修改默认、命名空间级、单工作区级资源策略。 |
+| `monitor.read` | 是 | 查看运行总览、SSE 事件流、命名空间、身份列表、在途任务及读取资源策略。 |
+| `tasks.stop` | 是 | 强制终止指定在途命令或后台任务。 |
+| `audit.read` | 是 | 读取管理面变更审计日志。 |
+| `nodes.read` | 否（全局） | 查看集群节点列表、入群开关状态及集群 SSE 流。 |
+| `nodes.write` | 否（全局） | 审批从节点入群、排空、恢复调度、移除节点及触发工作区在线热迁移。 |
+| `join.configure` | 否（全局） | 开启或关闭集群入群通道、切换自动或人工审批。 |
+| `join.reveal` | 否（全局） | 读取当前集群入群密钥 `rbj_...` 明文。 |
+| `join.rotate` | 否（全局） | 轮换集群入群密钥，使旧入群口令立即失效。 |
+
+### 在线 OpenAPI 3.1 规范
+
+- **方法与路径**：`GET /admin/v1/openapi.json`
+- **所需权限**：任意有效的主密钥或 `admin` 密钥
+
+服务端会根据当前实例的真实运行状态（是否开启集群控制面、是否启用网页后台）实时生成完整的 OpenAPI 3.1 JSON 文档，可直接导入 Apifox、Postman 或代码生成器。
+
+---
+
+## 5.2.2 业务空间与密钥管理接口
+
+Runbox 将多业务隔离收敛到密钥层：`POST /admin/v1/tokens` 既可以一键签发带独立存储目录和专属容器配额的**业务空间密钥**，也可以签发按权限位裁剪的**细粒度管理密钥或只读业务密钥**。
+
+| 方法 | 路径 | 所需权限 | 成功状态码 | 说明 |
+| --- | --- | --- | --- | --- |
+| `GET` | `/admin/v1/tokens` | `tokens.read` | `200 OK` | 列出调用方可见范围内的全部密钥元数据（不含密钥明文），返回 `{"tokens": [...]}`。 |
+| `POST` | `/admin/v1/tokens` | `tokens.write` | `201 Created` | 创建业务空间密钥或细粒度权限密钥，仅在创建响应中返回一次明文 `token`。 |
+| `PATCH` | `/admin/v1/tokens/{id}` | `tokens.write` | `200 OK` | 原地热更新业务空间目录、镜像或容器 CPU/内存配额。`` `{id}` `` 支持传密钥 ID 或业务空间名称（如 `bi`）。 |
+| `POST` | `/admin/v1/tokens/{id}/rotate` | `tokens.write` | `200 OK` | 轮换密钥：保留原空间配额与目录绑定，签发新明文 `token` 并吊销旧凭证。`` `{id}` `` 支持密钥 ID 或空间名。 |
+| `DELETE` | `/admin/v1/tokens/{id}` | `tokens.write` | `204 No Content` | 立即吊销密钥、驱逐该空间的活跃容器，并向集群全部从节点广播吊销通知。 |
+
+### `POST /admin/v1/tokens` 的两种签发模式
+
+#### 模式 A：签发隔离业务空间密钥（传入 `name` 字段）
+
+当请求体包含 `name`（如 `"bi"`，不能为 `"default"` 或 `"admin"`）时，服务端自动将 `purpose` 设为 `"business"`、`namespaces` 绑定为 `["bi"]`，并默认授予 `["execute", "files.read", "files.write", "workspace.delete"]` 四项工作区权限。可选配额字段如下：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | `string` | 业务空间唯一标识（1 到 128 位字母、数字、`.`、`_`、`-`），也是该空间的默认命名空间。 |
+| `workspace_dir` | `string` | 自定义宿主机工作区根目录（如 `"/data/bi"`）。留空时，若开启了独立容器或配额，默认存放在 `` `<RUNBOX_ROOT>/spaces/<name>` ``。 |
+| `isolated` | `boolean` | 设为 `true` 时为该业务空间分配独立容器池，与其他业务空间完全隔离容器环境。 |
+| `isolation` | `string` | 该空间的默认容器档位：`shared`、`dedicated` 或 `ephemeral`。 |
+| `image` | `string` | 自定义沙箱镜像（如 `"xy200303/runbox:v0.6.0-toolbox"` 或业务私有镜像）。 |
+| `cpus` | `float64` | 容器 CPU 核数上限（`0` 到 `256`，如 `4` 或 `1.5`）。 |
+| `memory_mb` | `int64` | 容器内存上限，单位 MiB（`0` 表示沿用节点默认值，设置时需 `` `>= 64` ``）。 |
+| `pids` | `int64` | 容器最大进程/线程数（`0` 表示默认，设置时需 `` `>= 16` ``）。 |
+| `network_none` | `boolean` | 设为 `true` 时彻底禁用该空间容器的外部网络访问。 |
+| `runtime` | `string` | OCI 运行时：`runc` 或 `runsc`（gVisor 强隔离内核）。 |
+| `idle_ttl_seconds` | `int` | 空间容器空闲自动休眠秒数（如 `1800`）。 |
+| `default_timeout_seconds` | `int` | 该空间内单条命令的默认超时秒数。 |
+| `max_upload_bytes` | `int64` | 该空间单文件上传字节上限。 |
+| `retention_seconds` | `int64` | 该空间闲置工作区的自动清理保留秒数。 |
+| `expires_at` | `string` | 可选过期时间（RFC 3339 UTC 字符串，如 `"2026-12-31T23:59:59Z"`）。 |
+
+#### 模式 B：签发细粒度权限密钥（不传 `name`，传入 `purpose` 与 `permissions`）
+
+适合给 Prometheus 签发仅含 `["metrics.read"]` 的抓取密钥，或给运维巡检脚本签发只读的 `admin` 密钥：
+
+- `purpose`：`"business"`（可选权限：`execute`、`files.read`、`files.write`、`workspace.delete`、`metrics.read`）或 `"admin"`（可选权限见上方管理面权限表）。
+- `permissions`：非空权限字符串数组。
+- `namespaces`：可选命名空间白名单数组（如 `["bi", "etl"]`）；省略时表示不限命名空间。包含全局权限（如 `metrics.read`、`settings.*`、`nodes.*`）时不能限制 `namespaces`。
+- `expires_at`：可选 RFC 3339 过期时间。
+
+### 创建响应与列表响应示例
+
+`POST /admin/v1/tokens` 返回 `IssuedToken`（`201 Created`）：
+
+```json
+{
+  "id": "tok_01j9x8k2m4p6q8r0",
+  "name": "bi",
+  "workspace_dir": "/data/bi",
+  "isolated": true,
+  "isolation": "dedicated",
+  "image": "xy200303/runbox:v0.6.0",
+  "cpus": 4,
+  "memory_mb": 4096,
+  "purpose": "business",
+  "permissions": ["execute", "files.read", "files.write", "workspace.delete"],
+  "namespaces": ["bi"],
+  "created_at": "2026-04-12T10:00:00Z",
+  "token": "rbs_7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c"
+}
+```
+
+集群模式下吊销密钥后，`GET /admin/v1/tokens` 中对应条目的 `revocation` 字段会展示从节点吊销同步进度：`{"access_until": "...", "workers": 3, "confirmed": 3}`。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+admin = AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. 创建独立目录与专属配额的业务空间密钥
+bi = admin.create_space_token(
+    "bi",
+    workspace_dir="/data/bi",
+    isolated=True,
+    isolation="dedicated",
+    cpus=4.0,
+    memory_mb=4096,
+    idle_ttl_seconds=1800,
+)
+print("BI RUNBOX_TOKEN:", bi["token"])
+
+# 2. 创建仅供 Prometheus 抓取指标的最小权限密钥
+prom = admin.create_token("business", ["metrics.read"])
+print("Metrics token:", prom["token"])
+
+# 3. 按空间名原地扩容内存、轮换密钥、查看列表与吊销
+admin.update_space_token("bi", memory_mb=8192)
+rotated = admin.rotate_token("bi")
+print("Rotated token:", rotated["token"])
+print("Total tokens:", len(admin.list_tokens()))
+admin.revoke_token(prom["id"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+// 1. 创建隔离业务空间密钥
+const bi = await admin.createSpaceToken({
+  name: 'bi',
+  workspace_dir: '/data/bi',
+  isolated: true,
+  isolation: 'dedicated',
+  cpus: 4,
+  memory_mb: 4096,
+  idle_ttl_seconds: 1800,
+})
+console.log('BI RUNBOX_TOKEN:', bi.token)
+
+// 2. 创建只读监控管理密钥
+const viewer = await admin.createToken({
+  purpose: 'admin',
+  permissions: ['monitor.read', 'audit.read'],
+  namespaces: ['bi'],
+})
+
+// 3. 原地更新空间配额、轮换与吊销
+await admin.updateSpaceToken('bi', { memory_mb: 8192 })
+const rotated = await admin.rotateToken('bi')
+console.log('Rotated:', rotated.id)
+console.log('Tokens:', (await admin.listTokens()).length)
+await admin.revokeToken(viewer.id)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. 签发隔离业务空间密钥
+	bi, err := admin.CreateSpaceToken(ctx, runbox.SpaceSpec{
+		Name:           "bi",
+		WorkspaceDir:   "/data/bi",
+		Isolated:       true,
+		Isolation:      runbox.IsolationDedicated,
+		CPUs:           4,
+		MemoryMB:       4096,
+		IdleTTLSeconds: 1800,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("BI token:", bi.Token)
+
+	// 2. 签发细粒度 Prometheus 抓取密钥
+	prom, _ := admin.CreateToken(ctx, runbox.TokenGrant{
+		Purpose:     "business",
+		Permissions: []string{"metrics.read"},
+	})
+
+	// 3. 原地热更新空间内存、轮换与吊销
+	newMem := int64(8192)
+	_, _ = admin.UpdateSpaceToken(ctx, "bi", runbox.SpacePatch{MemoryMB: &newMem})
+	rotated, _ := admin.RotateToken(ctx, "bi")
+	fmt.Println("Rotated ID:", rotated.ID)
+	_ = admin.RevokeToken(ctx, prom.ID)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099/admin/v1"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN")
+
+# 1. 创建隔离业务空间密钥
+curl -fsS -X POST "$url/tokens" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"bi","workspace_dir":"/data/bi","isolated":true,"isolation":"dedicated","cpus":4,"memory_mb":4096}'
+
+# 2. 创建细粒度只读管理密钥
+curl -fsS -X POST "$url/tokens" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"purpose":"admin","permissions":["monitor.read","audit.read"],"namespaces":["bi"]}'
+
+# 3. 按空间名称热更新配额、轮换密钥、查询列表与吊销
+curl -fsS -X PATCH "$url/tokens/bi" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"memory_mb":8192,"idle_ttl_seconds":3600}'
+
+curl -fsS -X POST "$url/tokens/bi/rotate" "${auth[@]}"
+curl -fsS "$url/tokens" "${auth[@]}"
+curl -fsS -X DELETE "$url/tokens/bi" "${auth[@]}"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5.2.3 全局准入与清理预览接口
+
+全局准入网关负责控制单节点的总并发上限、排队容量、磁盘剩余空间保护阈值以及闲置工作区的自动清理周期。通过 API 修改的覆盖项会持久化保存在数据库中，无需重启进程立即生效（集群模式下自动下发给全部从节点）。
+
+| 方法 | 路径 | 所需权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/admin/v1/settings` | `settings.read` | 查看磁盘卷状态、`runboxd.env` 启动默认值（`defaults`）、数据库动态覆盖项（`overrides`）及最终生效值（`effective`）。 |
+| `PATCH` | `/admin/v1/settings` | `settings.write` | 动态更新一项或多项全局准入参数；将某个字段设为 `null` 可清除动态覆盖，恢复为 `runboxd.env` 默认值。 |
+| `POST` | `/admin/v1/settings/preview` | `settings.read` | 干跑预演：传入拟调整的 `retention_seconds`，返回将被清理的闲置工作区数量（`eligible`）与活跃工作区数量（`active`），不会真正删除数据。 |
+
+### 可更新字段速查表（`PATCH /admin/v1/settings`）
+
+| 字段名 | 取值范围 | 说明 |
+| --- | --- | --- |
+| `max_concurrency` | `0..4096` | 单节点全局最大并发执行数，`0` 表示不限制。 |
+| `max_identity_concurrency` | `0..4096` | 单个身份默认最大并发执行数，`0` 表示不限制（可被下方的三级资源策略覆盖）。 |
+| `max_queue` | `0..4096` | 并发满载时的最大排队等待请求数，超出后直接返回 `409 busy`。 |
+| `min_free_bytes` | `` `>= 0` `` | Linux 磁盘最小剩余字节数水位；低于该值时暂停分配新工作区并返回 `503`。 |
+| `min_free_inodes` | `` `>= 0` `` | Linux 磁盘最小剩余 Inode 数水位；低于该值时暂停分配新工作区并返回 `503`。 |
+| `retention_seconds` | `` `>= 1` `` | 闲置工作区自动清理保留秒数（默认 7 天即 `604800`）。调小前建议先调 `preview` 预演。 |
+| `sweep_interval_seconds` | `` `>= 1` `` | 后台定时扫描清理闲置工作区的周期秒数（默认 `3600`）。 |
+
+### `GET /admin/v1/settings` 响应示例
+
+```json
+{
+  "volume": {
+    "available": true,
+    "bytes_free": 85899345920,
+    "bytes_total": 107374182400,
+    "inodes_free": 6200000,
+    "inodes_total": 6553600,
+    "allocation_blocked": false
+  },
+  "defaults": {
+    "retention_seconds": 604800,
+    "sweep_interval_seconds": 3600,
+    "min_free_bytes": 0,
+    "min_free_inodes": 0,
+    "max_concurrency": 0,
+    "max_identity_concurrency": 0,
+    "max_queue": 0
+  },
+  "overrides": {
+    "max_concurrency": 64,
+    "max_queue": 128
+  },
+  "effective": {
+    "retention_seconds": 604800,
+    "sweep_interval_seconds": 3600,
+    "min_free_bytes": 0,
+    "min_free_inodes": 0,
+    "max_concurrency": 64,
+    "max_identity_concurrency": 0,
+    "max_queue": 128,
+    "admitted": 1520,
+    "waited": 12,
+    "wait_us": 48200,
+    "allocation_rejected": 0,
+    "running": 2,
+    "queued": 0,
+    "rejected": 0,
+    "canceled": 1
+  }
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+admin = AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. 缩短保留期前先干跑预演会影响多少闲置工作区
+preview = admin.preview_cleanup(retention_seconds=3 * 86400)
+print("eligible for cleanup:", preview["eligible"], "active:", preview["active"])
+
+# 2. 动态收紧并发上限与排队容量
+updated = admin.update_settings(max_concurrency=64, max_identity_concurrency=4, max_queue=128)
+print("effective max_concurrency:", updated["effective"]["max_concurrency"])
+
+# 3. 传 None 清除动态覆盖，回退到 runboxd.env 默认值
+admin.update_settings(max_identity_concurrency=None)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+const preview = await admin.previewCleanup(3 * 86400)
+console.log('eligible:', preview.eligible, 'active:', preview.active)
+
+const updated = await admin.updateSettings({
+  max_concurrency: 64,
+  max_identity_concurrency: 4,
+  max_queue: 128,
+})
+console.log('effective:', updated.effective)
+
+// 传 null 清除该项覆盖并恢复默认配置
+await admin.updateSettings({ max_identity_concurrency: null })
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, _ := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+
+	preview, err := admin.PreviewCleanup(ctx, 3*86400)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("eligible:", preview.Eligible, "active:", preview.Active)
+
+	maxConc, maxQueue := 64, 128
+	settings, err := admin.UpdateSettings(ctx, map[string]*int{
+		"max_concurrency": &maxConc,
+		"max_queue":       &maxQueue,
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("running:", settings.Effective.Running)
+
+	// 传 nil 指针清除覆盖项
+	_, _ = admin.UpdateSettings(ctx, map[string]*int{"max_queue": nil})
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099/admin/v1"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN")
+
+# 1. 查看当前准入设置与磁盘剩余空间
+curl -fsS "$url/settings" "${auth[@]}"
+
+# 2. 预演将保留时长缩短为 3 天（259200 秒）的影响范围
+curl -fsS -X POST "$url/settings/preview" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"retention_seconds":259200}'
+
+# 3. 更新并发配置（设为 null 的字段恢复 runboxd.env 默认值）
+curl -fsS -X PATCH "$url/settings" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"max_concurrency":64,"max_queue":128,"max_identity_concurrency":null}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5.2.4 三级分层资源策略接口
+
+除了全局准入，Runbox 支持按**全局默认（`default`） -> 命名空间/业务空间（`namespace`） -> 单个工作区身份（`identity`）**三级层次配置细粒度资源预算、网络策略与默认容器档位。
+
+| 方法 | 路径 | 所需权限 | 作用层级 |
+| --- | --- | --- | --- |
+| `GET` / `PATCH` | `/admin/v1/policies/default` | `GET` 需 `monitor.read` 或 `policies.write`；`PATCH` 需 `policies.write`（要求无命名空间限制的全局密钥） | 全局默认策略层 |
+| `GET` / `PATCH` | `/admin/v1/namespaces/{namespace}/policy` | 同上（密钥需覆盖该 `` `{namespace}` ``） | 业务空间 / 命名空间策略层 |
+| `GET` / `PATCH` | `/admin/v1/identities/{hash}/policy` | 同上（`` `{hash}` `` 为 64 位小写十六进制 SHA-256 身份哈希） | 单个工作区身份策略层 |
+
+### 继承与覆盖规则
+
+- 下层未设置的字段自动继承上层（`gateway -> default -> namespace -> identity`）。响应体中的 `sources` 字典会明确标注每个生效字段来自哪一层。
+- 发送 `PATCH` 时只传需要变更的字段：传入具体整数（包括 `0`）表示在当前层显式设定该值；传入 `null` 表示删除当前层的覆盖项，重新继承父层数值。
+
+### 全部 18 个资源策略字段参考表
+
+| 字段名 | 合法取值范围 | 含义说明 |
+| --- | --- | --- |
+| `max_identity_concurrency` | `0..4096` | 单个工作区允许同时运行的命令数（`0` 表示不限制）。 |
+| `max_timeout_seconds` | `0..9223372036` | 单条命令最大超时秒数上限（`0` 表示沿用节点 `RUNBOX_MAX_TIMEOUT`）。 |
+| `max_stdout_bytes` | `0` 或 `1024..2147483647` | 单次命令标准输出最大捕获字节数。 |
+| `max_upload_bytes` | `` `>= 0` `` | 单次文件上传或 Git 补丁最大字节数。 |
+| `memory_high_bytes` | `0` 或 `` `>= 4096` `` | cgroup v2 内存软限流高水位字节数。 |
+| `memory_max_bytes` | `0` 或 `` `>= 4096` `` | cgroup v2 内存硬上限字节数（超出触发容器内 OOM Kill）。 |
+| `memory_swap_max_bytes` | `` `>= 0` `` | Swap 上限字节数；显式设为 `0` 表示禁用 Swap。 |
+| `cpu_millis` | `0` 或 `10..2147483647` | CPU 毫核配额（例如 `1000` 代表 1 核，`2500` 代表 2.5 核）。 |
+| `cpu_weight` | `0..10000` | cgroup v2 CPU 竞争相对权重。 |
+| `pids_max` | `0..2147483647` | 最大进程与线程总数上限。 |
+| `max_session_idle_seconds` | `0..9223372036` | 有状态解释器会话的最大空闲存活秒数。 |
+| `max_session_lifetime_seconds` | `0..9223372036` | 有状态解释器会话的最大总生命周期秒数。 |
+| `network_mode` | `0`、`1`、`2`、`3` | 网络访问策略：`0` 完全开放；`1` 完全禁网；`2` 白名单模式；`3` 仅允许公网（拦截内网私网段与元数据地址）。 |
+| `network_ingress_bytes_per_second` | `0..10000000000` | 入向带宽速率上限（字节/秒）。 |
+| `network_egress_bytes_per_second` | `0..10000000000` | 出向带宽速率上限（字节/秒）。 |
+| `isolation_mode` | `0`、`1`、`2` | 默认容器隔离档位：`0` 为 `shared`，`1` 为 `dedicated`，`2` 为 `ephemeral`。 |
+| `container_runtime` | `0`、`1` | 默认容器 OCI 运行时：`0` 为 `runc`，`1` 为 `runsc`（gVisor）。 |
+| `idle_ttl_seconds` | `0` 或 `5..86400` | `dedicated` 专属容器空闲进入休眠前的等待秒数。 |
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient, Identity
+from runbox.admin import ContainerRuntime, IsolationMode, NetworkMode
+
+admin = AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. 设置全局默认策略：每个身份最多 4 并发
+admin.update_policy({"max_identity_concurrency": 4})
+
+# 2. 设置 untrusted 命名空间策略：默认走 gVisor ephemeral 容器并禁网
+admin.update_policy(
+    {
+        "isolation_mode": IsolationMode.EPHEMERAL,
+        "container_runtime": ContainerRuntime.RUNSC,
+        "network_mode": NetworkMode.DENY,
+        "max_timeout_seconds": 30,
+    },
+    namespace="untrusted",
+)
+
+# 3. 为特定 VIP 用户身份单独放宽超时，并传 None 恢复某字段继承
+vip_hash = Identity("vip-user", namespace="untrusted").canonical_key()
+policy = admin.update_policy({"max_timeout_seconds": 180, "network_mode": None}, identity_hash=vip_hash)
+print("effective:", policy["effective"], "sources:", policy["sources"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient, NetworkMode, PolicyIsolation, PolicyRuntime, canonicalKey } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+// 1. 更新全局默认策略
+await admin.updatePolicy('default', { max_identity_concurrency: 4 })
+
+// 2. 更新命名空间策略
+await admin.updatePolicy(
+  { namespace: 'untrusted' },
+  {
+    isolation_mode: PolicyIsolation.Ephemeral,
+    container_runtime: PolicyRuntime.Runsc,
+    network_mode: NetworkMode.Deny,
+    max_timeout_seconds: 30,
+  },
+)
+
+// 3. 查询或覆盖单个身份策略（需该身份已创建过记录）
+const hash = canonicalKey({ identity: 'vip-user', namespace: 'untrusted' })
+const view = await admin.getPolicy({ identityHash: hash })
+console.log(view.effective, view.sources)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func ptr(v int64) *int64 { return &v }
+
+func main() {
+	ctx := context.Background()
+	admin, _ := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+
+	// 1. 更新全局默认策略（PolicyTarget{} 为空代表 default）
+	_, err := admin.UpdatePolicy(ctx, runbox.PolicyTarget{}, runbox.PolicyPatch{
+		"max_identity_concurrency": ptr(4),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 2. 更新命名空间策略
+	pol, err := admin.UpdatePolicy(ctx, runbox.PolicyTarget{Namespace: "untrusted"}, runbox.PolicyPatch{
+		"isolation_mode":    ptr(runbox.PolicyIsolationEphemeral),
+		"container_runtime": ptr(runbox.PolicyRuntimeRunsc),
+		"network_mode":      ptr(runbox.NetworkDeny),
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("sources:", pol.Sources)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099/admin/v1"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN")
+
+# 1. 查看与更新全局默认策略
+curl -fsS "$url/policies/default" "${auth[@]}"
+curl -fsS -X PATCH "$url/policies/default" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"max_identity_concurrency":4,"idle_ttl_seconds":900}'
+
+# 2. 更新指定业务空间/命名空间策略
+curl -fsS -X PATCH "$url/namespaces/bi/policy" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"isolation_mode":1,"max_timeout_seconds":300,"max_upload_bytes":104857600}'
+
+# 3. 更新单个 64 位身份哈希的策略（传 null 清除该层覆盖）
+curl -fsS -X PATCH "$url/identities/$IDENTITY_HASH/policy" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"max_timeout_seconds":null}'
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5.2.5 运行监控、事件流与审计接口
+
+这组接口提供实时工作负载观测、三态容器池统计、卡死任务强制止损以及全量变更审计追溯。
+
+| 方法 | 路径与参数 | 所需权限 | 说明 |
+| --- | --- | --- | --- |
+| `GET` | `/admin/v1/overview?namespace=...` | `monitor.read` | 查看在途命令数、排队数、活跃身份数、后台任务数；未限定 `namespace` 时同时返回宿主机网关、磁盘与容器池统计（`node.pool`）。 |
+| `GET` | `/admin/v1/events?namespace=...` | `monitor.read` 或 `nodes.read` | `text/event-stream` SSE 实时推送流（每 3 秒推送一次 `event: overview` 或集群 `event: cluster` 快照）。 |
+| `GET` | `/admin/v1/namespaces?namespace=...` | `monitor.read` | 按命名空间汇总身份总数、在途与排队任务数以及资源采样，返回 `{"namespaces": [...]}`。 |
+| `GET` | `/admin/v1/identities?namespace=...&after=...&limit=100` | `monitor.read` | 游标分页列出已注册的工作区身份哈希、所属节点与最后活跃时间（`limit` 取值 `1..500`，默认 `100`；下一页将返回的 `next` 作为 `after` 传入）。 |
+| `GET` | `/admin/v1/tasks?namespace=...` | `monitor.read` | 列出当前正在运行的命令与后台任务，返回 `{"tasks": [...]}`。 |
+| `POST` | `/admin/v1/tasks/{id}/stop` | `tasks.stop` | 强制取消指定在途任务并写入审计日志。单机任务 `` `{id}` `` 为 32 位十六进制号，集群模式下格式为 `` `<node_id>.<identity_hash>.<job_id>` ``（直接取自 `GET /admin/v1/tasks` 的 `id` 字段）。 |
+| `GET` | `/admin/v1/audit` | `audit.read` | 按时间倒序返回调用方授权范围内的全部管理面操作审计事件，返回 `{"events": [...]}`。 |
+
+### `GET /admin/v1/overview` 响应示例（含容器池统计）
+
+```json
+{
+  "running": 3,
+  "queued": 0,
+  "active_identities": 2,
+  "running_jobs": 1,
+  "observed_at": "2026-04-12T10:15:00Z",
+  "node": {
+    "gateway": {
+      "admitted": 4210,
+      "rejected": 0,
+      "waited": 5,
+      "wait_us": 19400
+    },
+    "volume": {
+      "available": true,
+      "bytes_free": 85899345920,
+      "bytes_total": 107374182400,
+      "inodes_free": 6200000,
+      "inodes_total": 6553600,
+      "allocation_blocked": false
+    },
+    "rejected": 0,
+    "canceled": 2,
+    "allocation_rejected": 0,
+    "upload_bytes": 15728640,
+    "download_bytes": 4194304,
+    "pool": {
+      "docker_available": true,
+      "gvisor_available": true,
+      "image": "xy200303/runbox:v0.6.0",
+      "image_ready": true,
+      "shared_ready": 2,
+      "dedicated_active": 4,
+      "ephemeral_active": 1,
+      "warm_standby": 2,
+      "warm_target": 2
+    }
+  }
+}
+```
+
+其中 `node.pool` 直观展示了宿主机三态容器池状态：`shared_ready` 为就绪的共享空间容器数，`dedicated_active` 为当前唤醒中的单工作区独享容器数，`ephemeral_active` 为运行中的一次性容器数，`warm_standby` / `warm_target` 为无状态预热池当前就绪数与目标容量。
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+admin = AdminClient("http://127.0.0.1:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. 查看节点运行总览与容器池统计
+ov = admin.overview()
+print("running:", ov["running"], "pool:", ov.get("node", {}).get("pool"))
+
+# 2. 查看命名空间与游标分页遍历身份
+print("namespaces:", admin.list_namespaces())
+page = admin.list_identities(namespace="bi", limit=50)
+print("identities:", len(page["identities"]), "next cursor:", page.get("next"))
+
+# 3. 巡检在途任务并按需强制终止
+for task in admin.list_tasks():
+    print("task:", task["id"], task["status"])
+    # admin.stop_task(task["id"])
+
+# 4. 读取最近的管理面变更审计记录
+for ev in admin.list_audit()[:5]:
+    print(ev["created_at"], ev["actor"], ev["action"], ev["target"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+const ov = await admin.overview()
+console.log('running:', ov.running, 'pool:', ov.node?.pool)
+
+const namespaces = await admin.listNamespaces()
+const page = await admin.listIdentities({ namespace: 'bi', limit: 50 })
+console.log('namespaces:', namespaces.length, 'identities:', page.identities.length)
+
+const tasks = await admin.listTasks()
+for (const t of tasks) {
+  console.log('active task:', t.id)
+  // await admin.stopTask(t.id)
+}
+
+const events = await admin.listAudit()
+console.log('recent audit events:', events.slice(0, 5))
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, _ := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+
+	ov, err := admin.Overview(ctx, nil)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("running:", ov.Running, "jobs:", ov.RunningJobs)
+
+	ns := "bi"
+	page, _ := admin.ListIdentities(ctx, runbox.IdentityQuery{Namespace: &ns, Limit: 50})
+	fmt.Println("bi identities:", len(page.Identities))
+
+	tasks, _ := admin.ListTasks(ctx, nil)
+	for _, t := range tasks {
+		fmt.Println("task:", t.ID)
+		// _, _ = admin.StopTask(ctx, t.ID)
+	}
+
+	audit, _ := admin.ListAudit(ctx)
+	fmt.Println("audit count:", len(audit))
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="http://127.0.0.1:8099/admin/v1"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN")
+
+# 1. 获取运行总览与实时 SSE 事件流
+curl -fsS "$url/overview" "${auth[@]}"
+curl -fsSN "$url/events" "${auth[@]}"
+
+# 2. 查询命名空间、分页列出身份与查看审计日志
+curl -fsS "$url/namespaces" "${auth[@]}"
+curl -fsS "$url/identities?namespace=bi&limit=100" "${auth[@]}"
+curl -fsS "$url/audit" "${auth[@]}"
+
+# 3. 列出在途任务并强制终止指定任务
+curl -fsS "$url/tasks" "${auth[@]}"
+curl -fsS -X POST "$url/tasks/$TASK_ID/stop" "${auth[@]}"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5.2.6 集群纳管与工作区热迁移接口
+
+当主节点开启集群模式（配置了 `RUNBOX_ADVERTISE_URL` 或执行过 `runbox cluster init`）时，管理面会自动挂载入群凭证管理、从节点生命周期调度与点对点（P2P）在线工作区热迁移接口。
+
+| 方法 | 路径 | 所需权限 | 成功状态码 | 说明 |
+| --- | --- | --- | --- | --- |
+| `GET` | `/admin/v1/cluster/join` | `nodes.read` | `200 OK` | 查看主节点入群地址、入群开关（`enabled`）及审批模式（`approval`: `auto` 或 `manual`）。 |
+| `PATCH` | `/admin/v1/cluster/join` | `join.configure` | `200 OK` | 修改入群开关或审批模式：`{"enabled": true, "approval": "manual"}`。 |
+| `POST` | `/admin/v1/cluster/join/reveal` | `join.reveal` | `200 OK` | 查看当前生效的从节点入群密钥明文 `{"token_id": "...", "join_token": "rbj_..."}`。 |
+| `POST` | `/admin/v1/cluster/join/rotate` | `join.rotate` | `200 OK` | 轮换入群密钥；旧 `rbj_...` 立即无法用于新机器入群，已入群的从节点不受影响。 |
+| `GET` | `/admin/v1/nodes` | `nodes.read` | `200 OK` | 列出集群所有主从节点的健康状态、心跳、工作区绑定数（`assignments`）、磁盘与容器池统计。 |
+| `POST` | `/admin/v1/nodes/{id}/approve` | `nodes.write` | `204 No Content` | 在 `manual` 人工审批模式下，批准处于 `pending` 状态的从节点正式开始接流。 |
+| `POST` | `/admin/v1/nodes/{id}/drain` | `nodes.write` | `204 No Content` | 将节点置为排空状态（`schedulable: false`），不再分配新身份，等待存量操作平稳结束。 |
+| `POST` | `/admin/v1/nodes/{id}/resume` | `nodes.write` | `204 No Content` | 解除排空状态，恢复该节点参与新工作区调度。 |
+| `POST` | `/admin/v1/nodes/{id}/migrate` | `nodes.write` | `200 OK` | 将源节点 `` `{id}` `` 上的持久化工作区在线打包直传至目标节点，并原子切换集群路由归属。 |
+| `DELETE` | `/admin/v1/nodes/{id}` | `nodes.write` | `204 No Content` | 移除一台已排空（`drain`）且名下无残留工作区绑定的从节点。 |
+
+### 在线工作区热迁移请求与响应（`POST /admin/v1/nodes/{id}/migrate`）
+
+下线宿主机维护前，先调用 `drain` 排空源节点，再调用 `migrate` 把存量工作区无损搬迁到其他就绪节点：
+
+请求体（`application/json`）：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `target_node_id` | `string` | SDK 必填 / 原始 HTTP 可选 | 目标节点 ID（如 `"node_worker_02"`）。直接调用 HTTP 接口留空时，主节点会自动挑选一台容量充足的就绪节点。 |
+| `namespace` | `string` | 否 | 仅迁移指定业务空间/命名空间下的工作区。 |
+| `identity_hash` | `string` | 否 | 仅迁移单个 64 位 SHA-256 身份哈希对应的工作区。 |
+
+响应体（`200 OK`）：
+
+```json
+{
+  "source_node_id": "node_worker_01",
+  "target_node_id": "node_worker_02",
+  "moved": 18,
+  "bytes": 134217728
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient
+
+admin = AdminClient("https://box-server.example.com:8099", token=os.environ["RUNBOX_TOKEN"])
+
+# 1. 查看与配置从节点入群策略，提取 Join Token
+admin.update_join(enabled=True, approval="manual")
+secret = admin.reveal_join()
+print("Worker join token:", secret["join_token"])
+
+# 2. 查看节点列表并审批待准入节点
+for node in admin.list_nodes():
+    print(node["node_id"], node["status"], "workspaces:", node["assignments"])
+    if node["status"] == "pending":
+        admin.approve_node(node["node_id"])
+
+# 3. 排空节点、在线热迁移工作区并下线移除旧节点
+admin.drain_node("node_worker_01")
+res = admin.migrate_workspaces(
+    "node_worker_01",
+    target_node_id="node_worker_02",
+    namespace="bi",
+)
+print(f"Moved {res['moved']} workspaces ({res['bytes']} bytes)")
+# 全部工作区迁空后即可安全移除节点:
+# admin.remove_node("node_worker_01")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'https://box-server.example.com:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+await admin.updateJoin({ enabled: true, approval: 'manual' })
+const { join_token } = await admin.revealJoin()
+console.log('Join token:', join_token)
+
+const nodes = await admin.listNodes()
+for (const n of nodes) {
+  if (n.status === 'pending') await admin.approveNode(n.node_id)
+}
+
+await admin.drainNode('node_worker_01')
+const res = await admin.migrateWorkspaces('node_worker_01', {
+  target_node_id: 'node_worker_02',
+  namespace: 'bi',
+})
+console.log(`Moved ${res.moved} workspaces (${res.bytes} bytes)`)
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	admin, _ := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "https://box-server.example.com:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+
+	secret, err := admin.RevealJoin(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Join token:", secret.Token)
+
+	nodes, _ := admin.ListNodes(ctx)
+	for _, n := range nodes {
+		if n.Status == "pending" {
+			_ = admin.ApproveNode(ctx, n.ID)
+		}
+	}
+
+	_ = admin.DrainNode(ctx, "node_worker_01")
+	res, err := admin.MigrateWorkspaces(ctx, "node_worker_01", runbox.WorkspaceMigration{
+		TargetNodeID: "node_worker_02",
+		Namespace:    "bi",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("Moved %d workspaces (%d bytes)\n", res.Moved, res.Bytes)
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+url="https://box-server.example.com:8099/admin/v1"
+auth=(-H "Authorization: Bearer $RUNBOX_TOKEN")
+
+# 1. 查询、修改入群审批模式、读取与轮换入群口令
+curl -fsS "$url/cluster/join" "${auth[@]}"
+curl -fsS -X PATCH "$url/cluster/join" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"enabled":true,"approval":"auto"}'
+curl -fsS -X POST "$url/cluster/join/reveal" "${auth[@]}"
+curl -fsS -X POST "$url/cluster/join/rotate" "${auth[@]}"
+
+# 2. 查看节点、排空源节点、热迁移工作区并下线移除
+curl -fsS "$url/nodes" "${auth[@]}"
+curl -fsS -X POST "$url/nodes/node_worker_01/drain" "${auth[@]}"
+
+curl -fsS -X POST "$url/nodes/node_worker_01/migrate" "${auth[@]}" \
+  -H "Content-Type: application/json" \
+  -d '{"target_node_id":"node_worker_02"}'
+
+curl -fsS -X DELETE "$url/nodes/node_worker_01" "${auth[@]}"
+```
+
+</Tab>
+</Tabs>
+
+---
+
+## 5.2.7 控制台浏览器会话接口
+
+当 `RUNBOX_ADMIN_UI_ENABLED=true`（默认开启）时，内置的 `/admin/` 网页管理后台通过这组同源会话接口将用户输入的管理密钥兑换为短期 `HttpOnly` Cookie，从而避免在浏览器 `localStorage` 中持久化明文密钥。后端服务自动化集成时请直接使用上方的 Bearer Token，无需调用本节接口。
+
+| 方法 | 路径 | 认证与必填请求头 | 成功状态码 | 说明 |
+| --- | --- | --- | --- | --- |
+| `POST` | `/admin/v1/session` | `` `Authorization: Bearer <token>` `` + 同源 `Origin` 头 | `200 OK` | 登录建立 15 分钟浏览器会话（每 IP 每分钟限流 10 次，超限返回 `429 login_rate_limited`），通过 `Set-Cookie` 种下会话 Cookie 并返回 `csrf_token`。 |
+| `GET` | `/admin/v1/session` | 会话 Cookie（`__Host-runbox` 或 `runbox_session`） | `200 OK` | 校验当前浏览器会话并返回节点角色、权限清单、命名空间范围与 `csrf_token`。 |
+| `DELETE` | `/admin/v1/session` | 会话 Cookie + 同源 `Origin` 头 + `X-CSRF-Token` 头 | `204 No Content` | 销毁服务端会话缓存并立即清除浏览器 Cookie。 |
+
+### `AdminSession` 响应示例
+
+```json
+{
+  "role": "server",
+  "cluster": false,
+  "version": "0.6.0",
+  "token_id": "master",
+  "permissions": [
+    "execute", "files.read", "files.write", "workspace.delete", "metrics.read",
+    "tokens.read", "tokens.write", "audit.read", "monitor.read", "policies.write",
+    "settings.read", "settings.write", "tasks.stop", "nodes.read", "nodes.write",
+    "join.reveal", "join.configure", "join.rotate"
+  ],
+  "csrf_token": "9e4a1f2c8b7d6e5f4a3b2c1d0e9f8a7b",
+  "expires_at": "2026-04-12T10:35:00Z"
+}
+```
+
+### 多语言调用示例
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
+<Tab value="Python">
+
+```python
+import json
+import os
+import urllib3
+
+origin = "http://127.0.0.1:8099"
+http = urllib3.PoolManager()
+
+# 1. 同源登录获取 Cookie 与 CSRF 令牌
+login = http.request(
+    "POST",
+    f"{origin}/admin/v1/session",
+    headers={"Origin": origin, "Authorization": f"Bearer {os.environ['RUNBOX_TOKEN']}"},
+)
+cookie = login.headers["Set-Cookie"].split(";", 1)[0]
+session_info = json.loads(login.data)
+csrf = session_info["csrf_token"]
+
+# 2. 携带 Cookie 查询当前会话
+me = http.request("GET", f"{origin}/admin/v1/session", headers={"Cookie": cookie})
+print("logged in role:", json.loads(me.data)["role"])
+
+# 3. 携带 Cookie + Origin + X-CSRF-Token 安全登出
+http.request(
+    "DELETE",
+    f"{origin}/admin/v1/session",
+    headers={"Origin": origin, "Cookie": cookie, "X-CSRF-Token": csrf},
+)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+const origin = 'http://127.0.0.1:8099'
+
+// 1. 登录换取 HttpOnly Cookie 与 CSRF Token
+const loginRes = await fetch(`${origin}/admin/v1/session`, {
+  method: 'POST',
+  headers: {
+    Origin: origin,
+    Authorization: `Bearer ${process.env.RUNBOX_TOKEN}`,
+  },
+})
+const cookie = loginRes.headers.getSetCookie()[0].split(';')[0]
+const { csrf_token } = await loginRes.json()
+
+// 2. 读取当前会话信息
+const cur = await fetch(`${origin}/admin/v1/session`, { headers: { Cookie: cookie } })
+console.log('session:', await cur.json())
+
+// 3. 携带 X-CSRF-Token 退出登录
+await fetch(`${origin}/admin/v1/session`, {
+  method: 'DELETE',
+  headers: { Origin: origin, Cookie: cookie, 'X-CSRF-Token': csrf_token },
+})
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+)
+
+func main() {
+	origin := "http://127.0.0.1:8099"
+	jar, _ := cookiejar.New(nil)
+	hc := &http.Client{Jar: jar}
+
+	// 1. 登录建立会话
+	req, _ := http.NewRequest(http.MethodPost, origin+"/admin/v1/session", nil)
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("RUNBOX_TOKEN"))
+	resp, err := hc.Do(req)
+	if err != nil {
+		panic(err)
+	}
+	var sess struct {
+		Role      string `json:"role"`
+		CSRFToken string `json:"csrf_token"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&sess)
+	resp.Body.Close()
+	fmt.Println("role:", sess.Role)
+
+	// 2. 携带 X-CSRF-Token 注销会话
+	outReq, _ := http.NewRequest(http.MethodDelete, origin+"/admin/v1/session", nil)
+	outReq.Header.Set("Origin", origin)
+	outReq.Header.Set("X-CSRF-Token", sess.CSRFToken)
+	outResp, _ := hc.Do(outReq)
+	outResp.Body.Close()
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+origin="http://127.0.0.1:8099"
+
+# 1. 登录并保存 Cookie 到 session.cookies，提取 csrf_token
+csrf=$(curl -fsS -c session.cookies -X POST "$origin/admin/v1/session" \
+  -H "Origin: $origin" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" | jq -r .csrf_token)
+
+# 2. 使用 Cookie 检查当前登录状态
+curl -fsS -b session.cookies "$origin/admin/v1/session"
+
+# 3. 携带同源 Origin 与 X-CSRF-Token 登出
+curl -fsS -b session.cookies -X DELETE "$origin/admin/v1/session" \
+  -H "Origin: $origin" \
+  -H "X-CSRF-Token: $csrf"
+```
+
+</Tab>
+</Tabs>

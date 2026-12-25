@@ -1,0 +1,10 @@
+{
+  "title": "1. Overview & Architecture",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "quickstart",
+    "architecture",
+    "clients"
+  ]
+}

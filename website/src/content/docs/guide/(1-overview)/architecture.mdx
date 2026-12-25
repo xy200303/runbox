@@ -1,0 +1,163 @@
+---
+title: "1.2 系统架构"
+description: 2 分钟搞懂业务空间、用户身份与单端口双通道架构，再跟着一份 LaTeX 报告看清三态容器池、集群选路、资源控制与热迁移恢复。
+---
+
+假设你在开发一个能自动出报告的 AI 助手。用户 Alice 在网页里说：“帮我把这份中文财务分析编译成 PDF。”大模型能写出 LaTeX 或 Python 代码，但你的后端还需要一个装好编译器的 Linux 环境来保存文件、运行命令、取回生成的 PDF。Runbox 负责提供并管理这个执行环境。
+
+你的业务后端负责登录鉴权和调用大模型，Agent 决定每一步跑什么代码，Runbox 接收请求并在对应用户的隔离目录中执行，返回退出码、输出日志与产物文件。整套接口在单台服务器和多机集群上完全一致。
+
+## 1.2.1 核心抽象模型
+
+上手 Runbox 只需要记住三个概念：
+
+1. **`RUNBOX_TOKEN`（业务空间）**：一把密钥代表一个业务空间。不同后端服务共用同一把密钥即可共享沙箱池；为某个业务签发专属的 `rb_<space>_...` 密钥，就会自动绑定独立的宿主机目录（`workspace_dir`）、容器镜像与 CPU/内存配额，调用端不需要传任何额外的分组请求头。
+2. **`Identity`（用户身份）**：同一个业务空间内，每个终端用户或项目通过 `identity`（及可选 `namespace`）拥有自己的持久工作目录。系统为每个身份分配独立的 Linux UID（`20000–62000`）和 `0700` 目录权限，下次带着同一个 `identity` 回来，上次生成的文件原封不动。
+3. **单端口 `:8099` 双通道**：宿主机守护进程 `runboxd` 只监听 `:8099` 一个端口，同时承载 `/v1/*` 沙箱接口、`/mcp` 与 `/admin/` 网页管理台。内部数据流一分为二：文件读写与预签名直传直接落宿主机磁盘，不经过容器，也不会唤醒休眠中的容器；代码执行、会话、终端与 `/mcp` 通过挂载的 `0700` `exec.sock`（Linux）或 Docker Engine `vsock` 多路复用流（Windows / macOS）直达容器内 `runbox-exec`，容器本身零端口暴露。
+
+## 1.2.2 单机双通道与三态容器池
+
+从一台机器起步时，SDK 直接连接宿主机 `:8099`，无需任何选路步骤。你可以先[在本地跑通快速开始](/guide/quickstart)，日后扩容到多台机器也不用改业务调用代码。
+
+<Standalone lang="zh" />
+
+宿主机 `runboxd` 内置三态容器池，你可以按业务空间配置默认档位，也可以在单次 SDK 请求中临时切换：
+
+| 隔离档位 | 运行机制 | 休眠与文件持久性 | 适用场景 |
+| --- | --- | --- | --- |
+| `shared`（默认） | 常驻多租户热容器，各身份以独立 Linux UID 与 `0700` 子目录隔离 | 容器常驻不冷启，文件持久保存在宿主机工作区 | 内部 AI 助手、文档排版、高频低延迟短命令 |
+| `dedicated` | 为单个 `identity` 按需启动专属容器 | 空闲超过 `idle_ttl_seconds` 自动销毁容器释放内存，下次跑命令自动挂载原目录唤醒（Wake-on-Traffic）；休眠期间读写文件直接走宿主机磁盘 | 需要单用户独立进程树与独立内存上限的交互式编程环境 |
+| `ephemeral` | 单次执行独占断网容器（`--network=none`），支持 gVisor `runsc` 与后台空白预热池 | 命令或会话一结束立即销毁容器；默认仍挂载该身份工作区，开启 `stateless` 后使用一次性空白目录 | 在线代码评测、执行外部用户提交的不可信脚本 |
+
+## 1.2.3 分布式选路与直连拓扑
+
+当单机磁盘或 CPU/内存装不下所有活跃用户时，可以把多台装有 `runboxd` 的机器组成集群。多机环境下最核心的问题是：Alice 上次在 B 节点生成了文件，今天的请求怎么准确回到 B？下图中左侧负责选路与管理，右侧负责在本地磁盘和容器池中干活。
+
+<Architecture lang="zh" />
+
+- **业务后端**使用 `Client`，始终只传主节点地址、`RUNBOX_TOKEN` 与用户 `identity`。
+- **Server（主节点）**记录每个身份归属哪台计算节点。单主部署默认使用内置 SQLite 与进程内存缓存，零外部数据库依赖，且主节点本机默认也参与容器调度；需要多主无状态高可用时再切换为 PostgreSQL 与 Redis。首次访问某个身份时分配节点，后续访问返回原节点地址与短期 Worker JWT。
+- **Worker（计算节点）**在各自宿主机的 `:8099` 端口直接读写本地工作区磁盘，并通过 `exec.sock`（或 `vsock`）驱动本机三态容器池。文件字节流、命令实时输出与 WebSocket 终端都在客户端与归属 Worker 之间点对点直连传输，不经过主节点中转。
+- **Admin（管理台与管理 API）**默认挂载在主节点 `:8099/admin/`。运维人员用主 `RUNBOX_TOKEN` 登录网页（或通过 `AdminClient` 调用 `/admin/v1/*`）即可签发业务空间密钥、调整并发与资源策略、审批新节点，或一键触发节点间工作区在线热迁移。
+
+### 单机与集群部署对比
+
+| 对比项 | 单机（`server`） | 多机集群（`server` + `worker`） |
+| --- | --- | --- |
+| SDK 连接方式 | 直接请求单机 `:8099` | 先向主节点 `:8099` 解析归属路由，再自动缓存票据直连目标 Worker `:8099` |
+| 工作区文件位置 | 本机持久卷或业务空间指定的 `workspace_dir` | 归属宿主机的本地持久卷 |
+| 状态与元数据存储 | 内置 SQLite（可选 PostgreSQL） | 单主默认内置 SQLite；多主高可用切换 PostgreSQL |
+| 路由与限流缓存 | 进程内内存（可选 Redis） | 单主默认进程内内存；多主高可用切换 Redis |
+| 适用阶段 | 单台机器容量足以承载业务 | 工作区总量或并发容器超出单机上限，需要横向扩容与节点在线热迁移 |
+
+`minimal`、`toolbox`、`full` 选择的是容器镜像里预装什么工具链；`server` 与 `worker` 选择的是宿主机进程在集群里承担什么角色。下面的 PDF 编译示例用到中文 XeLaTeX，对应空间或节点需使用 `full` 镜像。
+
+## 1.2.4 端到端请求生命周期
+
+<ExecutionFlow lang="zh" />
+
+上传源文件、运行编译器和下载 PDF 是三次独立的请求，每次请求都会经过权限校验与资源准入检查。
+
+### 确定目标工作区
+
+假设 Alice 在 Acme 公司任职。你的网站后端验证完她的登录会话后，传入命名空间 `namespace="acme"` 与身份 `identity="alice"`。单租户应用可以直接省略 `namespace`。
+
+| 调用方服务 | 命名空间（`namespace`） | 身份（`identity`） | 访问到的工作区 |
+| --- | --- | --- | --- |
+| 报告生成服务（密钥 A，授权含 `acme`） | `acme` | `alice` | 写入 `acme/alice` 专属目录中的 `report.tex` |
+| 文件下载服务（密钥 B，只读授权 `acme`） | `acme` | `alice` | 读取同一个目录下的 `out/report.pdf` |
+| 另一家租户的请求 | `beta` | `alice` | 完全独立的另一个目录 |
+| 不带命名空间的单租户应用 | 省略 | `alice` | 第三个独立目录 |
+
+密钥决定“能不能调、进哪个业务空间”，身份决定“打开空间里的哪间工作室”。后端必须根据已登录的用户会话生成 `identity`，不能直接采信前端传来的任意字符串。Runbox 对身份与命名空间做确定性 SHA-256 计算得出目录名，因此轮换密钥不会改变目录路径。详见[身份与工作区](/guide/identity)。
+
+### 定位归属计算节点
+
+以两台计算节点为例。Alice 第一次发请求时，主节点从已批准、健康且具备所需特性的机器中选出一台（例如节点 B），持久化记录归属关系，并把节点 B 的地址与最长 15 分钟的短期 JWT 返回给后端 SDK。
+
+SDK 在内存中缓存这条路由，随后的文件上传、编译执行和 PDF 下载都直接连向节点 B 的 `:8099` 端口。票据临近过期时 SDK 自动续期；如果某次调用开启了无状态 `ephemeral` 一次性沙箱（返回 `one_shot` 路由），SDK 会在单次调用结束后自动丢弃该一次性票据。后续扩容加入节点 C 时，新用户可以分流到 C，而 Alice 的历史文件依然稳稳留在 B。
+
+<CallFlow kind="cluster" lang="zh" />
+
+图中第 1、2 步只在首次访问或票据续期时发生；第 8 步是 Worker 独立运行的周期性心跳，用于上报容器池负载、拉取最新资源策略并续期数据卷租约。
+
+### 把源文件传给 Worker
+
+小文件或代码文本可以直接通过 SDK 写入。如果用户在网页端要上传几百兆的原始数据集或高清素材，且浏览器能通过 HTTPS 访问节点 B，可以使用[预签名直传](/guide/transfers)。
+
+比如 Alice 要上传一份 500 MiB 的附件，业务后端验证权限后向节点 B 申请一条限定单次 `PUT`、限定文件路径与字节上限的预签名 URL，把这条 URL 返回给浏览器。浏览器直接把 500 MiB 字节流发往节点 B 的裸盘通道，既不占用业务后端带宽，也不暴露后端持有的 `RUNBOX_TOKEN` 或 Worker JWT。
+
+### 运行编译器并检查退出码
+
+节点 B 校验执行权限与当前并发配额后，以 Alice 专属的 Linux UID 在容器内工作目录启动编译进程。下面用[初始化好的 `Client`](/guide/clients) 执行 XeLaTeX：
+
+```python
+result = sandbox.exec(
+    "mkdir -p out && "
+    "xelatex -no-shell-escape -halt-on-error "
+    "-interaction=nonstopmode -output-directory=out report.tex",
+    timeout=120,
+)
+if result["exit_code"] == 0:
+    sandbox.download_path("out/report.pdf", "report.pdf")
+else:
+    print(result["stdout"])
+```
+
+HTTP 状态码 `200` 代表沙箱顺利跑完了这条命令并拿回了结果；至于 LaTeX 代码本身有没有语法错误，要看返回的 `exit_code` 是否为 `0`。遇到漏写大括号等编译错误时，`exit_code` 非零，Agent 可以直接读取 `stdout` 或编译产物目录里的诊断信息，改好 `report.tex` 再重新编译。包含目录与交叉引用的多轮编译见 [LaTeX 编译指南](/guide/latex)。
+
+### 下载产物与跳过目录扫描
+
+`download_path("out/report.pdf", "report.pdf")` 直接从宿主机裸盘流式读取 PDF，你也可以用 `open_path` / `iter_path` 把字节流直接转发给浏览器的 HTTP 响应。除非被覆盖、手动删除或超过保留期自动清理，这份 PDF 会一直留在 Alice 的工作区里。
+
+默认情况下，命令执行结束后 Runbox 会自动扫描 `out/` 目录并在响应的 `files` 字段列出生成的文件。对于不需要产物清单的高频短命令，传入 `skip_outputs=True` 可跳过目录扫描。在 `out/` 已累积 10,000 个文件的基准测试（单机热容器、无并发争抢、连续采样取中位数）中，开启 `skip_outputs=True` 后短命令端到端耗时中位数从 `104.61 ms` 降至 `2.79 ms`，完整测试环境与数据见[实测与选型](/validation)。
+
+## 1.2.5 执行协议与长耗时模型
+
+除了同步等待结果的普通命令，Runbox 在同一套工作区与权限模型上还提供流式输出、后台任务、有状态解释器、交互终端与 MCP 接口：
+
+| 业务场景 | 推荐接口 | 运行行为与注意事项 |
+| --- | --- | --- |
+| 几十秒内跑完拿结果 | 普通命令（`exec` / `Run`） | 一次性返回退出码、输出与 `out/` 文件列表；客户端断连会取消进程 |
+| 前端实时滚动打印编译/训练日志 | 流式命令（`exec_stream` / `Stream`） | 以 NDJSON 逐块推送实时输出，直到收到 `exit` 事件 |
+| 用户关掉网页后任务还要在后台继续跑 | 后台任务（`start_job` + `job_output`） | 后端保存返回的 `job_id`，随时按字节 `offset` 增量拉取日志；守护进程重启会清空内存任务状态 |
+| Agent 多轮分析同一批内存 DataFrame 变量 | 解释器会话（`create_session`） | 支持 `python`、`node`、`shell`，同一会话内保留内存变量并串行执行，用完主动关闭 |
+| 在网页提供真实的交互式命令行窗口 | WebSocket 终端（`terminal` / `OpenTerminal`） | 分配 PTY 伪终端，双向传输按键输入、窗口尺寸调整与终端输出 |
+| 让支持 MCP 的大模型直接自主调工具 | 官方 MCP（`/mcp`） | 标准 Streamable HTTP MCP 服务端，自动暴露命令、文件与代码编辑工具，详见 [Agent 接入](/guide/agent) |
+
+## 1.2.6 并发准入与资源配额边界
+
+多个用户同时调用时，不同 `identity` 拥有各自的 Linux UID 与目录；同一个 `identity` 也可以并行上传文件或跑多条命令（若两个并发任务改写同一个文件，由业务端自行分目录如 `build/101/` 与 `build/102/`）。
+
+在生产环境中，**网关并发准入**与**容器内核配额**分别保护不同层面：
+
+- **并发准入（Admission）**：控制“同时放多少个请求进来”。默认 `max_concurrency=0` 不限制并行数，`max_queue=0` 不排队。在 [Admin 控制台](/guide/operations)开启单节点或单身份并发上限后，超出并发且队列已满的请求会立即收到 HTTP `409`（错误码 `busy`），防止突发流量压垮下游。
+- **容器资源配额（Cgroups & Runtime）**：控制“进来的进程最多吃多少硬件资源”。即使只有一条编译命令，也可能瞬间吃满内存或 fork 大量进程。通过业务空间配额或三级资源策略（全局 / `namespace` / `identity`），可以硬性限制容器的 CPU 核数、内存上限、进程数（PIDs）以及进出站网络模式；运行不可信代码时再叠加 `ephemeral` 断网容器与 gVisor `runsc`，详见[部署与安全加固](/guide/deploy)。
+
+## 1.2.7 故障恢复与在线迁移语义
+
+| 故障或运维场景 | 工作区文件与运行中进程会怎样 | 业务端与运维处理方式 |
+| --- | --- | --- |
+| 用户关掉浏览器或客户端超时断开 | 已落盘文件完好保留；普通同步命令取消，已启动的后台任务继续运行 | 凭 `job_id` 查询后台任务；不确定命令是否写盘成功时，先列目录核对再决定是否重试 |
+| 宿主机 `runboxd` 重启（数据卷未丢） | 所有工作区文件与 Linux UID 映射完整保留；内存中的解释器会话、终端与后台任务结束 | 重新发起连接，按需重建解释器会话 |
+| 计划内机器下线维护或负载均衡 | 源节点排空在途执行后，将工作区打包点对点流式传给目标节点，主节点原子切换归属路由 | 在 `/admin/` 点击“热迁移”或执行 `sudo runbox relocate --from <源节点>` |
+| 某台 Worker 突然断电失联 | 文件仍保存在该 Worker 本地磁盘上；主节点绝不会把老用户静默指派到其他节点的空目录 | 优先恢复原机器上线；确认机器报废需换机恢复时，先隔离旧节点写权限再恢复备份卷 |
+| 宿主机磁盘损坏导致数据卷丢失 | 主节点只存归属映射，无法凭空还原用户文件 | 从定时备份整体恢复工作区目录、卷标记与数据库中的 UID 映射记录 |
+
+日常运维请同时备份各计算节点的工作区数据目录（默认 `<RUNBOX_ROOT>/workspaces` 及各自定义空间目录）与主节点的 SQLite（`<RUNBOX_ROOT>/state/runbox.db`）或 PostgreSQL 数据库。详细步骤见[多机集群与在线热迁移](/guide/cluster)和[常见故障排查](/guide/troubleshooting)。
+
+## 1.2.8 代码模块划分
+
+如果你想阅读或二次开发 Runbox 源码，可以顺着请求进入系统的路径浏览仓库目录：
+
+| 模块职责 | 仓库目录 |
+| --- | --- |
+| 三个轻量二进制入口（宿主机守护进程、运维 CLI、容器内执行器） | `cmd/runboxd`、`cmd/runbox`、`cmd/runbox-exec` |
+| 宿主机守护进程启动装配与单端口 `:8099` 统一路由 | `internal/daemon/bootstrap`、`internal/daemon/router`、`internal/daemon/middleware` |
+| 业务空间鉴权、资源策略、三态容器池、裸盘文件传输与集群调度 | `internal/daemon/module/{auth,policy,pool,transfer,cluster}` |
+| 容器内无状态执行器（零数据库依赖，监听 `exec.sock` 或 `vsock`） | `internal/executor/{bootstrap,router,controller,service,proc}` |
+| 交互式安装配置向导（Charm TUI）与三端系统服务管理 | `internal/cli`、`internal/cli/platform/{linux,darwin,windows}` |
+| 共享配置解析、Docker 引擎客户端、并发准入与 `0700` 工作区文件池 | `internal/shared/{config,protocol,caller,admission,docker,workspace,httpx}` |
+| 嵌入式 React 管理台、三语言官方 SDK、容器镜像与安装包构建脚本 | `admin`、`sdk/{python,node,go}`、`deploy/{docker,linux,darwin,windows}`、`scripts/pkgbuild` |
+
+[浏览 GitHub 源码仓库](https://github.com/xy200303/runbox) · [查看仓库架构设计文档](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)

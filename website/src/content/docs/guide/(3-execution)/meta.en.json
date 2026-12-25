@@ -1,0 +1,11 @@
+{
+  "title": "3. Execution & File Channels",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "agent",
+    "files",
+    "transfers",
+    "latex"
+  ]
+}

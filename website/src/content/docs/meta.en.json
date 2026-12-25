@@ -1,9 +1,10 @@
 {
   "pages": [
-    "---Getting started---", "guide/quickstart", "guide/architecture", "guide/clients", "guide/tokens", "guide/identity",
-    "---Developer guides---", "guide/files", "guide/transfers", "guide/agent", "guide/latex",
-    "---API & CLI reference---", "guide/api", "guide/admin-api", "guide/cli-config",
-    "---Operations---", "guide/deploy", "guide/operations", "guide/cluster", "guide/troubleshooting",
-    "---Evaluation---", "validation"
+    "guide/(1-overview)",
+    "guide/(2-isolation)",
+    "guide/(3-execution)",
+    "guide/(4-operations)",
+    "guide/(5-reference)",
+    "(6-evaluation)"
   ]
 }

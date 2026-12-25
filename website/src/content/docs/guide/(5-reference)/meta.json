@@ -1,0 +1,10 @@
+{
+  "title": "5. 接口与配置规范",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "api",
+    "admin-api",
+    "cli-config"
+  ]
+}

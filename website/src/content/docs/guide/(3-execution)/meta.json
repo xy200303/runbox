@@ -1,0 +1,11 @@
+{
+  "title": "3. 执行与文件通道",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "agent",
+    "files",
+    "transfers",
+    "latex"
+  ]
+}

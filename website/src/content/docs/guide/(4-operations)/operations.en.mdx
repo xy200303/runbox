@@ -1,0 +1,293 @@
+---
+title: "4.2 Admin Console & Governance"
+description: Sign in to :8099/admin/, master every metric and control across all four console pages, and automate quotas, retention previews, and audit trails via AdminClient.
+---
+
+## 4.2.1 Console Authentication & Session Security
+
+<CallFlow kind="admin" lang="en" />
+
+`runboxd` serves the `/admin/` Web Console and `/admin/v1/*` management API on the same `:8099` port as `/v1/*` and `/mcp` out of the box (or on an isolated loopback/internal interface when `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` is configured). There is no separate admin password to maintain—print the Server host's Master `RUNBOX_TOKEN` and open `http://<host>:8099/admin/`:
+
+```bash
+# Linux / macOS
+sudo runbox token --raw
+
+# Windows PowerShell
+runbox token --raw
+```
+
+When you sign in from a browser, `runboxd` exchanges the Master `RUNBOX_TOKEN` for a short-lived same-origin `HttpOnly` session cookie and enforces CSRF token plus `Origin` / `Host` verification on every mutating call. Over HTTPS, the cookie upgrades automatically to `__Host-runbox` with the `Secure` attribute.
+
+Two built-in boundaries make production hardening straightforward:
+
+- **Strict separation between business tokens and admin access**: Space-bound tokens (`rb_<space>_...`) can only call `/v1/*` and `/mcp` data-plane endpoints and are rejected on `/admin/` and `/admin/v1/*`.
+- **Headless API-only mode**: If your internal control plane talks directly to `/admin/v1/*` and you want to disable the browser UI, set `RUNBOX_ADMIN_UI_ENABLED=false` in `runboxd.env`.
+
+## 4.2.2 Governance Views & Operational Controls
+
+All four pages apply changes live in SQLite (or PostgreSQL in HA clusters) and take effect immediately on new requests without restarting `runboxd`.
+
+### Overview
+
+The Overview page summarizes real-time workload pressure, gateway admission health, container pool readiness, and host disk headroom (optionally filtered by business space):
+
+- **Live Workloads & Gateway Admission**: Displays active foreground executions (`running`), waiting requests (`queued`), background jobs (`running_jobs`), and `active_identities`, alongside cumulative gateway counters for `admitted`, `waited`, and `rejected` requests. Rising `rejected` counts indicate either burst traffic exceeding concurrency + queue limits or triggered disk protection watermarks.
+- **3-Tier Container Pool Counters (`pool`)**: Shows ready multi-tenant containers (`shared_ready`), running space/identity containers (`dedicated_active`), active one-shot sandboxes (`ephemeral_active`), and pre-booted standby capacity (`warm_standby / warm_target`), plus local Docker health, image readiness, and gVisor (`runsc`) availability.
+- **Disk Bytes & Inode Watermarks (`volume`)**: Tracks `bytes_free / bytes_total` and `inodes_free / inodes_total` on `RUNBOX_ROOT`. Whenever free space or free inodes drop below your configured thresholds, `allocation_blocked` flips to `true` to block new identity allocations before the host disk fills up.
+
+### Spaces & Tokens
+
+Every `rb_<space>_...` credential defines an isolated business space (see [Spaces & Tokens](/en/guide/tokens) for the full data model):
+
+- **Visual Space Provisioning**: Create an isolated space token (the raw secret is displayed once) with an optional custom host `WorkspaceDir` (for example `/mnt/nvme/bi` to pin analytics tenants onto a dedicated SSD) and default isolation mode (`shared`, `dedicated`, or `ephemeral`).
+- **Per-Space Container Envelope**: Configure a dedicated container toggle (`isolated`), image tier (`full`, `toolbox`, `minimal`, or a custom private registry image), `cpus`, `memory_mb`, `pids`, `--network=none` toggle, OCI `runtime` (`runc` or `runsc`), `idle_ttl_seconds` before sleeping idle containers, default command timeout, max upload size, and workspace retention TTL.
+- **Live Editing, Zero-Downtime Rotation & Revocation**: Edit quotas in-place at any time, click **Rotate** to issue a replacement secret without recreating workspaces, or click **Revoke** to invalidate a credential immediately and monitor worker revocation acknowledgments across a cluster.
+
+### Workloads & Policies
+
+This page governs active executions, host-level admission protection, and hierarchical tenant quotas:
+
+- **Inspect & Stop Active Tasks**: Filter active tasks by space/namespace (standalone task IDs look like `<job>`; cluster task IDs look like `<node>.<subject>.<job>`) and click **Stop** to terminate runaway processes immediately.
+- **Gateway Concurrency & Disk Safety Thresholds (`settings`)**: Tune node-wide concurrency (`max_concurrency`), per-identity concurrency (`max_identity_concurrency`), queue depth (`max_queue`), Linux disk safety thresholds (`min_free_bytes`, `min_free_inodes`), workspace `retention_seconds`, and `sweep_interval_seconds`.
+- **Retention Cleanup Preview**: Before shortening `retention_seconds`, run a live preview to see exactly how many idle workspaces are `eligible` for deletion versus how many `active` workspaces remain protected.
+- **Hierarchical `default -> namespace -> identity` Policies**: Resource policies inherit cleanly from global `default` down to a `namespace` (business space) and finally an individual `identity` (64-character SHA-256 `identity_hash`). Override `cpu_millis`, `memory_high_bytes`, `memory_max_bytes`, `pids_max`, `max_upload_bytes`, `max_stdout_bytes`, `max_timeout_seconds`, session lifetimes, `network_mode` (open, deny, allowlist, public), and ingress/egress bandwidth limits at any tier; set a field to `null` (`None` in Python) to clear an override and inherit from the parent tier again.
+
+### Cluster Nodes
+
+On a cluster Server, the Nodes page orchestrates your fleet of execution hosts (see [Multi-Host Cluster & Live Migration](/en/guide/cluster)):
+
+- **One-Line `runbox join` Generator**: Toggle worker admission (`enabled`) and approval mode (automatic or manual approval), reveal or rotate the `rbj_...` join token, and copy a ready-to-run `runbox join` command.
+- **Master Local Scheduling Toggle**: Enable or pause container placement on the Server host itself (equivalent to `sudo runbox schedule on|off`).
+- **Drain, Resume & Online Workspace Migration**: Click **Drain** before host maintenance to stop new placements, click **Migrate** to stream existing workspaces directly to another healthy node (all workspaces, one namespace, or one identity), and click **Resume** when maintenance finishes.
+
+## 4.2.3 Programmatic Governance & Auditing
+
+SaaS platforms and internal developer portals can automate monitoring, policy enforcement, and compliance auditing with `AdminClient` using the Master `RUNBOX_TOKEN`.
+
+The examples below run a complete operational loop: inspect live `overview` metrics, preview a 7-day retention sweep before updating concurrency and disk watermarks, apply a `namespace` resource policy on `bi-reports`, and read the latest entries from `/admin/v1/audit`:
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]}>
+<Tab value="Python">
+
+```python
+import os
+from runbox import AdminClient, NetworkMode
+
+with AdminClient("http://127.0.0.1:8099", os.environ["RUNBOX_TOKEN"]) as admin:
+    # 1. Inspect live workload and container pool counters
+    ov = admin.overview()
+    print(f"running={ov['running']} queued={ov['queued']} identities={ov['active_identities']}")
+
+    # 2. Preview a 7-day retention sweep first, then update gateway limits and disk watermarks
+    seven_days = 7 * 86400
+    preview = admin.preview_cleanup(retention_seconds=seven_days)
+    print(f"cleanup preview: eligible={preview['eligible']} active={preview['active']}")
+
+    admin.update_settings(
+        max_concurrency=32,
+        max_identity_concurrency=4,
+        max_queue=64,
+        min_free_bytes=10 * 1024 * 1024 * 1024,  # Require at least 10 GiB free on disk
+        retention_seconds=seven_days,
+    )
+
+    # 3. Set a namespace policy for bi-reports (2 vCPUs, 4 GiB max RAM, no outbound network)
+    #    Pass None for any field to remove its override and inherit the parent policy
+    policy = admin.update_policy(
+        {
+            "cpu_millis": 2000,
+            "memory_max_bytes": 4 * 1024 * 1024 * 1024,
+            "pids_max": 256,
+            "max_timeout_seconds": 120,
+            "network_mode": NetworkMode.DENY,
+        },
+        namespace="bi-reports",
+    )
+    print("effective namespace policy:", policy["effective"])
+
+    # 4. Read the latest management audit log entries
+    for event in admin.list_audit()[:5]:
+        print(event["created_at"], event["actor"], event["action"], event["target"])
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+import { AdminClient, NetworkMode } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+})
+
+// 1. Query real-time overview metrics
+const ov = await admin.overview()
+console.log(`running=${ov.running} queued=${ov.queued} identities=${ov.active_identities}`)
+
+// 2. Preview a 7-day retention cleanup before applying concurrency and disk thresholds
+const sevenDays = 7 * 86400
+const preview = await admin.previewCleanup(sevenDays)
+console.log(`cleanup preview: eligible=${preview.eligible} active=${preview.active}`)
+
+await admin.updateSettings({
+  max_concurrency: 32,
+  max_identity_concurrency: 4,
+  max_queue: 64,
+  min_free_bytes: 10 * 1024 * 1024 * 1024,
+  retention_seconds: sevenDays,
+})
+
+// 3. Apply a namespace policy (pass 'default' to update global defaults; set a field to null to inherit)
+const policy = await admin.updatePolicy(
+  { namespace: 'bi-reports' },
+  {
+    cpu_millis: 2000,
+    memory_max_bytes: 4 * 1024 * 1024 * 1024,
+    pids_max: 256,
+    max_timeout_seconds: 120,
+    network_mode: NetworkMode.Deny,
+  },
+)
+console.log('effective namespace policy:', policy.effective)
+
+// 4. Inspect the 5 most recent audit trail events
+const events = await admin.listAudit()
+for (const ev of events.slice(0, 5)) {
+  console.log(ev.created_at, ev.actor, ev.action, ev.target)
+}
+```
+
+</Tab>
+<Tab value="Go">
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func intPtr(v int) *int     { return &v }
+func i64Ptr(v int64) *int64 { return &v }
+
+func main() {
+	ctx := context.Background()
+	admin, err := runbox.NewAdminClient(runbox.AdminClientOptions{
+		BaseURL: "http://127.0.0.1:8099",
+		Token:   os.Getenv("RUNBOX_TOKEN"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// 1. Fetch live overview counters
+	ov, err := admin.Overview(ctx, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("running=%d queued=%d identities=%d\n", ov.Running, ov.Queued, ov.ActiveIdentities)
+
+	// 2. Preview a 7-day retention cleanup, then update concurrency and disk thresholds
+	sevenDays := 7 * 86400
+	preview, err := admin.PreviewCleanup(ctx, sevenDays)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("cleanup preview: eligible=%d active=%d\n", preview.Eligible, preview.Active)
+
+	if _, err := admin.UpdateSettings(ctx, map[string]*int{
+		"max_concurrency":          intPtr(32),
+		"max_identity_concurrency": intPtr(4),
+		"max_queue":                intPtr(64),
+		"min_free_bytes":           intPtr(10 * 1024 * 1024 * 1024),
+		"retention_seconds":        intPtr(sevenDays),
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	// 3. Configure the bi-reports namespace policy (pass runbox.PolicyTarget{} for global default)
+	policy, err := admin.UpdatePolicy(
+		ctx,
+		runbox.PolicyTarget{Namespace: "bi-reports"},
+		runbox.PolicyPatch{
+			"cpu_millis":          i64Ptr(2000),
+			"memory_max_bytes":    i64Ptr(4 * 1024 * 1024 * 1024),
+			"pids_max":            i64Ptr(256),
+			"max_timeout_seconds": i64Ptr(120),
+			"network_mode":        i64Ptr(runbox.NetworkDeny),
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("effective cpu_millis:", policy.Effective["cpu_millis"])
+
+	// 4. Read the audit trail
+	events, err := admin.ListAudit(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i := 0; i < len(events) && i < 5; i++ {
+		ev := events[i]
+		fmt.Println(ev.CreatedAt.Format("2006-01-02T15:04:05Z"), ev.Actor, ev.Action, ev.Target)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+export MASTER_TOKEN="$(sudo runbox token --raw)"
+export ADMIN_URL="http://127.0.0.1:8099"
+
+# 1. Fetch live overview counters
+curl -fsS "${ADMIN_URL}/admin/v1/overview" \
+  -H "Authorization: Bearer ${MASTER_TOKEN}"
+
+# 2. Preview how many idle workspaces a 7-day (604800s) retention TTL would sweep
+curl -fsS -X POST "${ADMIN_URL}/admin/v1/settings/preview" \
+  -H "Authorization: Bearer ${MASTER_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{"retention_seconds": 604800}'
+
+# 3. Update concurrency, queue depth, free-disk floor, and retention TTL
+curl -fsS -X PATCH "${ADMIN_URL}/admin/v1/settings" \
+  -H "Authorization: Bearer ${MASTER_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "max_concurrency": 32,
+    "max_identity_concurrency": 4,
+    "max_queue": 64,
+    "min_free_bytes": 10737418240,
+    "retention_seconds": 604800
+  }'
+
+# 4. Set CPU, RAM, and network-deny policy on namespace bi-reports (use /admin/v1/policies/default for global defaults)
+curl -fsS -X PATCH "${ADMIN_URL}/admin/v1/namespaces/bi-reports/policy" \
+  -H "Authorization: Bearer ${MASTER_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "cpu_millis": 2000,
+    "memory_max_bytes": 4294967296,
+    "pids_max": 256,
+    "max_timeout_seconds": 120,
+    "network_mode": 1
+  }'
+
+# 5. Fetch the management audit log
+curl -fsS "${ADMIN_URL}/admin/v1/audit" \
+  -H "Authorization: Bearer ${MASTER_TOKEN}"
+```
+
+</Tab>
+</Tabs>
+
+You can also fetch the live OpenAPI 3.1 schema directly from `GET /admin/v1/openapi.json`. For complete request/response schemas across every management endpoint, see the [Admin API Reference](/en/guide/admin-api).

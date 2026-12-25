@@ -1,0 +1,271 @@
+---
+title: "1.1 Quick Start"
+description: Install Runbox on Linux, macOS, or Windows in one command, verify daemon health, and run an end-to-end code execution and file download workflow in Python, Node.js, Go, or cURL.
+---
+
+Your AI agent or backend application needs a safe Linux environment to write code, run shell commands, and generate PDFs or charts—and when the same user comes back later, their files should still be there. Runbox is that self-hosted sandbox service running on your own servers.
+
+All you need is a host with Docker (Docker Engine, Docker Desktop, OrbStack, or Colima). Once installed, a single port `:8099` serves both the sandbox API and the `/admin/` Web Console.
+
+## 1.1.1 Host Service Installation
+
+The installer detects your OS and CPU architecture (`amd64` / `arm64`), verifies SHA-256 checksums, registers the background system service, and launches the interactive setup wizard.
+
+<Tabs items={["Linux / macOS", "Windows PowerShell"]} groupId="runbox-os" persist>
+<Tab value="Linux / macOS">
+
+```bash
+# Global (GitHub Release — supports .deb / .rpm on Linux and .tar.gz on macOS)
+curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
+
+# Mainland China mirror (Gitee chunked CDN)
+curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
+```
+
+</Tab>
+<Tab value="Windows PowerShell">
+
+```powershell
+# Global (GitHub Release — supports Windows x64 and ARM64 .zip)
+irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
+
+# Mainland China mirror (Gitee chunked CDN)
+irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
+```
+
+</Tab>
+</Tabs>
+
+For CI scripts or automated server provisioning (such as `cloud-init`), pass unattended flags to skip interactive prompts:
+
+```bash
+# Unattended Linux / macOS install (add --with-docker on fresh Linux hosts to install Docker Engine automatically)
+sudo sh install.sh -y --port 8099 --image full
+```
+
+```powershell
+# Unattended Windows PowerShell install
+.\install.ps1 -NonInteractive -Port 8099 -Image full
+```
+
+Re-running the exact same installer command on an existing Runbox host performs a lossless in-place upgrade—preserving `runboxd.env`, all issued tokens, ports, and user workspaces while reusing any registry mirrors configured in your local Docker daemon.
+
+## 1.1.2 Health Verification & Master Token
+
+Setup generates a Master `RUNBOX_TOKEN` in `runboxd.env`. Keep your terminal open, export the token, and inspect daemon and container pool health:
+
+<Tabs items={["Linux / macOS", "Windows PowerShell"]} groupId="runbox-os" persist>
+<Tab value="Linux / macOS">
+
+```bash
+export RUNBOX_TOKEN="$(sudo runbox token --raw)"
+sudo runbox status
+curl -fsS http://127.0.0.1:8099/ready
+```
+
+</Tab>
+<Tab value="Windows PowerShell">
+
+```powershell
+$env:RUNBOX_TOKEN = (runbox token --raw)
+runbox status
+irm http://127.0.0.1:8099/ready
+```
+
+</Tab>
+</Tabs>
+
+When `/ready` responds with `{"status":"ready"}`, the sandbox pool is ready to accept work. You can also open `http://127.0.0.1:8099/admin/` in your browser and sign in with the Master `RUNBOX_TOKEN` to inspect live container pools, disk space, and active tasks.
+
+## 1.1.3 Minimal Execution & File Workflow
+
+Here we act on behalf of user `alice`: write a Python script `report.py` into her workspace, execute it inside the Linux container to produce `out/summary.csv`, read `stdout`, and download the generated CSV file to local disk.
+
+<Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-sdk" persist>
+<Tab value="Python">
+
+```bash
+python -m pip install runbox-sdk
+```
+
+```python
+import os
+from runbox import Client
+
+sandbox = Client(
+    base_url="http://127.0.0.1:8099",
+    token=os.environ["RUNBOX_TOKEN"],
+    identity="alice",
+)
+
+# 1. Write a Python script into alice's persistent workspace
+sandbox.write_text(
+    "report.py",
+    "import os\n"
+    "os.makedirs('out', exist_ok=True)\n"
+    "rows = [('plan', 'users'), ('pro', 128), ('team', 42)]\n"
+    "with open('out/summary.csv', 'w', encoding='utf-8') as f:\n"
+    "    f.write('\\n'.join(f'{k},{v}' for k, v in rows) + '\\n')\n"
+    "print('total_users =', 128 + 42)\n",
+)
+
+# 2. Run the script inside the sandbox container and verify exit_code
+result = sandbox.exec("python3 report.py")
+if result["exit_code"] != 0:
+    raise RuntimeError(result["stdout"])
+print(result["stdout"])  # total_users = 170
+
+# 3. Download the generated artifact to local disk
+sandbox.download_path("out/summary.csv", "summary.csv")
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```bash
+npm install runbox-sdk
+```
+
+```js
+import { Client } from 'runbox-sdk'
+
+const sandbox = new Client({
+  baseUrl: 'http://127.0.0.1:8099',
+  token: process.env.RUNBOX_TOKEN,
+  identity: 'alice',
+})
+
+// 1. Write a script into alice's persistent workspace
+await sandbox.writeText(
+  'report.py',
+  [
+    'import os',
+    "os.makedirs('out', exist_ok=True)",
+    "with open('out/summary.csv', 'w', encoding='utf-8') as f:",
+    "    f.write('plan,users\\npro,128\\nteam,42\\n')",
+    "print('total_users =', 128 + 42)",
+  ].join('\n'),
+)
+
+// 2. Execute the command and inspect stdout
+const result = await sandbox.exec('python3 report.py')
+if (result.exit_code !== 0) {
+  throw new Error(result.stdout)
+}
+console.log(result.stdout) // total_users = 170
+
+// 3. Download the generated file to local disk
+await sandbox.downloadPath('out/summary.csv', 'summary.csv')
+```
+
+</Tab>
+<Tab value="Go">
+
+```bash
+go get github.com/xy200303/runbox/sdk/go@latest
+```
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/xy200303/runbox/sdk/go/runbox"
+)
+
+func main() {
+	ctx := context.Background()
+	sandbox, err := runbox.NewClient(runbox.ClientOptions{
+		BaseURL:  "http://127.0.0.1:8099",
+		Token:    os.Getenv("RUNBOX_TOKEN"),
+		Identity: runbox.NewIdentity("alice"),
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	// 1. Write a script into alice's persistent workspace
+	script := "import os\n" +
+		"os.makedirs('out', exist_ok=True)\n" +
+		"open('out/summary.csv', 'w').write('plan,users\\npro,128\\nteam,42\\n')\n" +
+		"print('total_users =', 128 + 42)\n"
+	if err := sandbox.WriteText(ctx, "report.py", script); err != nil {
+		panic(err)
+	}
+
+	// 2. Execute the command and check ExitCode
+	result, err := sandbox.Run(ctx, runbox.ExecRequest{Command: "python3 report.py"})
+	if err != nil {
+		panic(err)
+	}
+	if result.ExitCode != 0 {
+		panic(result.Stdout)
+	}
+	fmt.Print(result.Stdout) // total_users = 170
+
+	// 3. Stream the generated artifact to a local file
+	if _, err := sandbox.DownloadToFile(ctx, runbox.Identity{}, "out/summary.csv", "summary.csv"); err != nil {
+		panic(err)
+	}
+}
+```
+
+</Tab>
+<Tab value="cURL">
+
+```bash
+# 1. Write a script into alice's persistent workspace
+curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=report.py" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: text/plain; charset=utf-8" \
+  --data-binary $'import os\nos.makedirs("out", exist_ok=True)\nopen("out/summary.csv", "w").write("plan,users\\npro,128\\nteam,42\\n")\nprint("total_users =", 128 + 42)\n'
+
+# 2. Run the script and receive exit_code, stdout, and discovered out/ files
+curl -fsS http://127.0.0.1:8099/v1/exec \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3 report.py"}'
+
+# 3. Download the generated file directly over the host disk channel
+curl -fsS "http://127.0.0.1:8099/v1/path?path=out/summary.csv" \
+  -H "Authorization: Bearer $RUNBOX_TOKEN" \
+  -H "X-Runbox-Identity: alice" \
+  -o summary.csv
+```
+
+</Tab>
+</Tabs>
+
+Every subsequent call with the same `RUNBOX_TOKEN` and `identity="alice"` lands back in that exact directory. To fetch an entire folder or multiple paths as a single tar stream, call `download_archive(["out"], "out.tar")` (or `GET /v1/archive?path=out`).
+
+## 1.1.4 Image Tiers & Isolation Selection
+
+Runbox ships three official sandbox image tiers. Switch your host default anytime with `sudo runbox pull <tier> --save`, or assign a specific image per business space:
+
+| Image tier | Pinned tag | Included toolchain & best fit |
+| --- | --- | --- |
+| `minimal` | `v0.6.0-minimal` | Python 3, Node.js, core CLI utilities, and PDF text extraction for fast lightweight tasks |
+| `toolbox` | `v0.6.0-toolbox` | Adds Git, GCC/Make, native build tools, and test runners for compiling and linting |
+| `full` | `v0.6.0` | Adds Chinese XeLaTeX, LibreOffice, and scientific Python (Pandas, Matplotlib) for reports and charts |
+
+Each host's container pool also offers three isolation tiers, selectable per space policy or per SDK call with zero code rewrite:
+
+| Isolation tier | Container lifecycle | When to use |
+| --- | --- | --- |
+| `shared` (default) | Warm resident container; users isolated via dedicated Linux UIDs and `0700` roots | Trusted/internal AI agents, report builders, and high-throughput short commands with zero cold start |
+| `dedicated` | One private container per `identity`, reaped when idle and woken automatically on traffic | Interactive dev environments needing per-user process/memory isolation |
+| `ephemeral` | One-shot `--network=none` container (with warm standby pool and optional gVisor `runsc`), destroyed immediately after use | Online judges and untrusted user-submitted code |
+
+## 1.1.5 Reading Roadmap
+
+- [How Runbox works](/en/guide/architecture): understand spaces, identities, the unified `:8099` dual channel, and multi-host cluster routing in 2 minutes.
+- [SDKs: Client & AdminClient](/en/guide/clients): connection pooling, typed errors, and the complete Python / Node.js / Go method matrix.
+- [Spaces & RUNBOX_TOKENs](/en/guide/tokens): isolate multiple backend services on one host with dedicated directories, containers, and quotas.
+- [Files & archives](/en/guide/files): stream large uploads, range downloads, line-based text edits, and tar archives.
+- [Agent integration](/en/guide/agent): streaming output, stateful interpreter sessions, background jobs, WebSocket terminals, and official MCP.
+- [Sandbox HTTP API](/en/guide/api), [Admin HTTP API](/en/guide/admin-api), and [CLI & configuration](/en/guide/cli-config): look up every endpoint, flag, and environment variable.

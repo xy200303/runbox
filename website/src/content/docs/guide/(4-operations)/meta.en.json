@@ -1,0 +1,11 @@
+{
+  "title": "4. Deployment & Operations",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "deploy",
+    "operations",
+    "cluster",
+    "troubleshooting"
+  ]
+}

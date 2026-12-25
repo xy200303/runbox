@@ -1,0 +1,10 @@
+{
+  "title": "1. 概览与架构",
+  "defaultOpen": true,
+  "collapsible": true,
+  "pages": [
+    "quickstart",
+    "architecture",
+    "clients"
+  ]
+}

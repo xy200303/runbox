@@ -1,0 +1,305 @@
+---
+title: "4.1 Deployment & Hardening"
+description: Native background service installation across Linux, macOS, and Windows, zero-port container transport, image pre-warming, backup and restore, gVisor setup, and production reverse proxies.
+---
+
+Runbox runs natively as a host background daemon (`runboxd`) on Linux, macOS, and Windows machines equipped with Docker. File reads, uploads, tar archives, and browser presigned transfers execute directly on the host filesystem without waking sleeping containers, while commands and stateful sessions run inside zero-port sandbox containers.
+
+## 4.1.1 Host Daemons & Zero-Port Transport
+
+Traditional container sandboxes either publish a host TCP port for every container or pay the latency penalty of spawning `docker exec` per command. Runbox separates the host daemon (`runboxd`) from the lightweight in-container agent (`runbox-exec`) so sandbox containers never publish any TCP ports (`-p` is never used):
+
+- **Direct Unix Domain Socket on Linux**: `runboxd` creates a `0700` host socket directory per container (under `/run/runbox/pods/` by default), bind-mounts it into the container, and talks directly to `exec.sock` over a local Unix socket.
+- **Persistent Hijacked `vsock` Stream on macOS & Windows**: On macOS (Docker Desktop, OrbStack, Colima) and Windows (Docker Desktop), Linux containers run inside a lightweight VM. `runboxd` opens a persistent hijacked `vsock` stream over the local Docker Engine socket or named pipe (`\\.\pipe\docker_engine`), multiplexing HTTP and streaming output directly to `exec.sock` inside the VM with zero exposed ports.
+
+## 4.1.2 Cross-Platform & Unattended Install
+
+Re-running the install script or running `runbox upgrade` on any platform automatically detects your existing installation, preserves `runboxd.env`, all business space tokens, and local workspaces, and performs a lossless in-place upgrade.
+
+| Platform & Arch | Binary Paths | Configuration (`runboxd.env`) | Default Data Root (`RUNBOX_ROOT`) | Service Manager & Logs |
+| --- | --- | --- | --- | --- |
+| Linux (`amd64` / `arm64`) | `/usr/bin/runbox` · `/usr/bin/runboxd` | `/etc/runbox/runboxd.env` | `/var/lib/runbox` | `systemd` (`runboxd.service`) · `journalctl -u runboxd.service` |
+| macOS (`amd64` / `arm64`, system `sudo`) | `/usr/local/bin/runbox` · `/usr/local/bin/runboxd` | `/etc/runbox/runboxd.env` | `/var/lib/runbox` | `launchd` (`dev.xyun.runboxd`) · `/Library/Logs/Runbox/runboxd.log` |
+| macOS (non-root user) | `~/.local/bin/runbox` · `~/.local/bin/runboxd` | `~/Library/Application Support/Runbox/runboxd.env` | `~/Library/Application Support/Runbox` | `launchd` (User LaunchAgent) · `~/Library/Logs/Runbox/runboxd.log` |
+| Windows (`amd64` / `arm64`, Administrator) | `C:\Program Files\Runbox\runbox.exe` · `runboxd.exe` | `C:\ProgramData\Runbox\runboxd.env` | `C:\ProgramData\Runbox` | Windows Service (`RunboxDaemon`) · `C:\ProgramData\Runbox\logs\runboxd.log` |
+
+Use the unified `runbox` CLI across all three operating systems to manage the daemon lifecycle (prefix with `sudo` on Linux and system-level macOS; run in an elevated PowerShell window on Windows):
+
+```bash
+runbox status          # Inspect daemon health, 3-tier container pool, and cluster nodes
+runbox doctor          # Verify Docker connectivity, registry mirrors, gVisor, and storage root
+runbox logs -n 100 -f  # Print the last 100 log lines and follow live output
+runbox restart         # Restart the background service (also supports start / stop)
+runbox upgrade         # Perform an in-place upgrade of binaries and the matching pool image
+```
+
+For CI pipelines, Ansible playbooks, or Terraform provisioning, pass unattended flags to skip the interactive TUI wizard:
+
+<Tabs items={["Linux / macOS (install.sh)", "Windows (install.ps1)"]}>
+<Tab value="Linux / macOS (install.sh)">
+
+```bash
+# Download the installer (use gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh in mainland China)
+curl -fL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh
+
+# Scenario A: Unattended standalone Server (data API on :8099, Admin isolated on 127.0.0.1:8100, auto-install Docker)
+sudo sh install.sh -y \
+  --with-docker \
+  --port :8099 \
+  --admin-port 127.0.0.1:8100 \
+  --image toolbox
+
+# Scenario B: Unattended Cluster Worker provisioning (add --mirror cn --china-mirror in mainland China)
+sudo sh install.sh -y \
+  --with-docker \
+  --role worker \
+  --controller https://server1.example.com:8099 \
+  --join-token 'rbj_your_join_token' \
+  --advertise https://worker2.example.com:8099
+```
+
+</Tab>
+<Tab value="Windows (install.ps1)">
+
+```powershell
+# Download the Windows installer (use gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 in mainland China)
+irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1
+
+# Scenario A: Unattended standalone Server (Admin isolated on 127.0.0.1:8100)
+.\install.ps1 -NonInteractive `
+  -Port ":8099" `
+  -AdminPort "127.0.0.1:8100" `
+  -Image "toolbox"
+
+# Scenario B: Unattended Cluster Worker node
+.\install.ps1 -NonInteractive `
+  -Role "worker" `
+  -Controller "https://server1.example.com:8099" `
+  -JoinToken "rbj_your_join_token" `
+  -Advertise "https://worker-win.example.com:8099"
+```
+
+</Tab>
+</Tabs>
+
+## 4.1.3 Registry Mirrors & Standby Pre-Warming
+
+Runbox ships three official sandbox image tiers. You can set a host-wide default image and override it per [business space](/en/guide/tokens) with any tier or custom private image:
+
+| Variant | Pinned Tag | Built-In Toolchain & Ideal Workloads |
+| --- | --- | --- |
+| `minimal` | `xy200303/runbox:v0.6.0-minimal` | Python 3, Node.js, Git, `rg`, `fd`, `grep`, `diff`, `patch`, and PDF extraction for lightweight agent scripts and text tasks |
+| `toolbox` | `xy200303/runbox:v0.6.0-toolbox` | `minimal` plus C/C++ compilers, system headers, `pytest`, `Black`, TypeScript, and Prettier for code grading and CI checks |
+| `full` | `xy200303/runbox:v0.6.0` | `toolbox` plus LibreOffice, Pandoc, scientific Python libraries, CJK fonts, XeLaTeX, and `latexmk` for document rendering and analytics |
+
+When pulling images, `runboxd` and `runbox pull` always ask the local Docker daemon to pull the canonical image reference first, automatically reusing any `registry-mirrors` or private mirror credentials configured in Docker. Fallback mirrors in `RUNBOX_IMAGE_MIRRORS` are tried only if the primary pull fails or stalls for 35 seconds.
+
+On hosts in mainland China, `runbox mirror` non-destructively merges fast Docker Hub mirrors into `/etc/docker/daemon.json` while preserving existing keys such as `runtimes`:
+
+```bash
+# Merge mainland China registry-mirrors into daemon.json and reload Docker (pass --env-only to skip daemon.json)
+sudo runbox mirror --reload
+
+# Pre-pull the selected image tier and save RUNBOX_POOL_IMAGE into runboxd.env
+sudo runbox pull full --save
+sudo runbox restart
+```
+
+To eliminate cold-boot wait times on one-shot `ephemeral` calls, `runboxd` keeps 1 pre-booted standby container warm by default. Tune the warm standby pool size (`0..64`) and dedicated container sleep TTL in `runboxd.env`:
+
+```ini
+# Number of pre-booted standby ephemeral containers (default 1, range 0..64)
+RUNBOX_WARM_POOL_SIZE=4
+
+# Idle sleep duration before recycling an inactive dedicated container (default 10m)
+RUNBOX_DEDICATED_IDLE_TTL=15m
+```
+
+## 4.1.4 Storage Layout & Backup Procedures
+
+Each host stores persistent data under `RUNBOX_ROOT`, while individual business spaces can also mount dedicated external disks via `runbox token create <space> --dir /mnt/nvme/bi`:
+
+```text
+/var/lib/runbox/
+├── .runbox-volume                 Unique volume UUID (anchor for cluster workspace placement)
+├── workspaces/<identity-key>/     Default space per-identity workspaces (0700 mode under 0711 parent)
+├── spaces/<space-name>/<key>/     Isolated business space workspaces when no custom --dir is set
+└── state/
+    └── runbox.db                  SQLite WAL database (identity UID mappings, space tokens, policies, audit log)
+```
+
+Because each identity workspace is owned by a dedicated numeric UID allocated from `RUNBOX_UID_MIN..RUNBOX_UID_MAX` (`20000..62000` by default), filesystem archives must preserve numeric ownership (`--numeric-owner`) as well as `.runbox-volume`.
+
+**Cold Backup & Restore (recommended during maintenance windows)**:
+
+```bash
+# 1. Stop runboxd cleanly so active writes flush and SQLite WAL checkpoints cleanly
+sudo runbox stop
+
+# 2. Archive config and RUNBOX_ROOT preserving numeric UIDs/GIDs (include any external --dir mounts)
+sudo tar --numeric-owner -czpf /backup/runbox-$(date +%F).tar.gz \
+  /etc/runbox/runboxd.env \
+  /var/lib/runbox
+
+# 3. Start runboxd back up
+sudo runbox start
+```
+
+To restore onto a replacement host, install the same Runbox version, run `sudo runbox stop`, extract with `sudo tar --numeric-owner -xzpf /backup/runbox-YYYY-MM-DD.tar.gz -C /`, and run `sudo runbox start && sudo runbox doctor`.
+
+**Online Snapshot Backup**: If you cannot pause the service, take a consistent SQLite copy first via `sqlite3 /var/lib/runbox/state/runbox.db ".backup '/backup/runbox.db'"`, and pair it with an atomic LVM, ZFS, or cloud block-volume snapshot of `workspaces/` and `spaces/`. Never copy `runbox.db` alone with `cp` while `runboxd` is writing to its `-wal` journal.
+
+## 4.1.5 Container Capabilities & gVisor
+
+Every sandbox container enforces four defensive boundaries out of the box:
+
+1. **Read-Only Root Filesystem**: Containers start with `read_only: true`, a size-bounded `/tmp` `tmpfs` (`rw,exec,nosuid,size=512m`), and `no-new-privileges:true` to block `setuid` privilege escalation.
+2. **Minimal Linux Capabilities**: `cap_drop: [ALL]` strips all kernel capabilities first, adding back only `CHOWN`, `FOWNER`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, and `KILL` so `runbox-exec` can drop privileges to tenant UIDs and terminate timed-out child trees.
+3. **Per-Identity UIDs & `0700` Directories**: Each identity receives an isolated UID (`20000..62000`) and a `0700` host directory. Even inside a multi-tenant `shared` container, user processes run under their own UID and cannot list or traverse sibling workspaces.
+4. **Network Isolation**: Stateless `ephemeral` containers run with `--network=none` by default, and any persistent business space can disable outbound networking via `--network-none` or resource policies.
+
+For untrusted third-party code on Linux hosts, add **gVisor (`runsc`)** user-space kernel isolation. Pass `--host-uds=create` in `runtimeArgs` so `runbox-exec` can bind `exec.sock` inside its host-mounted socket directory:
+
+```bash
+# 1. Install the official runsc binary for your CPU architecture (x86_64 or aarch64)
+ARCH="$(uname -m)"
+URL="https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}"
+curl -fL "${URL}/runsc" -o /usr/local/bin/runsc
+curl -fL "${URL}/runsc.sha512" -o /tmp/runsc.sha512
+(cd /usr/local/bin && sha512sum -c /tmp/runsc.sha512 || true)
+chmod 0755 /usr/local/bin/runsc
+rm -f /tmp/runsc.sha512
+```
+
+Register `runsc` in `/etc/docker/daemon.json` (merge the `runtimes` object if `registry-mirrors` already exists):
+
+```json
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/local/bin/runsc",
+      "runtimeArgs": [
+        "--host-uds=create"
+      ]
+    }
+  }
+}
+```
+
+Reload Docker and verify detection with `runbox doctor`:
+
+```bash
+sudo systemctl reload docker
+sudo runbox doctor
+```
+
+Once `runbox doctor` reports `gVisor: ✓ runsc available`, `ephemeral` containers automatically prefer `runsc`. You can also opt a specific business space into gVisor via `--runtime runsc` or switch the entire pool via `RUNBOX_POOL_RUNTIME=runsc` in `runboxd.env`.
+
+## 4.1.6 Reverse Proxies & Port Separation
+
+By default, `:8099` serves both data-plane endpoints (`/v1/*`, `/mcp`) and management endpoints (`/admin/`, `/admin/v1/*`). Before placing Runbox behind a public or application-facing HTTPS reverse proxy, apply two production controls:
+
+1. **Isolate the Admin Surface (Recommended)**: Set `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` in `runboxd.env` and run `sudo runbox restart`. Port `:8099` then serves zero `/admin*` routes, while operators reach `127.0.0.1:8100` over an internal VPN or `ssh -L 8100:127.0.0.1:8100`. If you keep single-port mode, block `/admin*` explicitly at the edge proxy.
+2. **Preserve Streaming & WebSocket Semantics**: Forward WebSocket upgrades on `/v1/terminal`, disable proxy buffering on `/v1/exec/stream` and `/v1/archive` so output streams immediately, and raise request body limits to match your maximum upload size.
+
+<Tabs items={["Nginx", "Caddy"]}>
+<Tab value="Nginx">
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name sandbox.example.com;
+
+    ssl_certificate     /etc/ssl/certs/sandbox.example.com.pem;
+    ssl_certificate_key /etc/ssl/private/sandbox.example.com.key;
+
+    # Match or exceed your signed transfer max_bytes and RUNBOX_MAX_UPLOAD_BYTES
+    client_max_body_size 512m;
+
+    # Defense in depth: block /admin* on the external vhost even if single-port mode is active
+    location ^~ /admin {
+        return 404;
+    }
+
+    # Interactive WebSocket PTY terminal (/v1/terminal)
+    location = /v1/terminal {
+        proxy_pass http://127.0.0.1:8099;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # Unbuffered command streams, tar archives, and direct file transfers
+    location ~ ^/v1/(exec/stream|archive|path|transfer)$ {
+        proxy_pass http://127.0.0.1:8099;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
+    }
+
+    # Standard sandbox APIs (/v1/*, /mcp, /health, /ready)
+    location / {
+        proxy_pass http://127.0.0.1:8099;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 360s;
+    }
+}
+```
+
+</Tab>
+<Tab value="Caddy">
+
+```text
+sandbox.example.com {
+    # Align maximum upload size with RUNBOX_MAX_UPLOAD_BYTES and space limits
+    request_body {
+        max_size 512MB
+    }
+
+    # Block external access to /admin and /admin/*
+    @admin path /admin /admin/*
+    respond @admin 404
+
+    # Caddy forwards WebSocket upgrades on /v1/terminal automatically;
+    # flush_interval -1 disables response buffering for /v1/exec/stream and /v1/archive
+    reverse_proxy 127.0.0.1:8099 {
+        flush_interval -1
+        header_up Host {http.request.host}
+        transport http {
+            read_timeout 1h
+            write_timeout 1h
+        }
+    }
+}
+```
+
+</Tab>
+</Tabs>
+
+If you expose `/admin/` on a separate internal-only vhost, preserve the original `Host` and `Origin` headers (`proxy_set_header Host $http_host;`) so same-origin CSRF checks on `/admin/` succeed.
