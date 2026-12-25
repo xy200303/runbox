@@ -84,43 +84,31 @@ func detectMirrorAndLatestVersion(ctx context.Context, mirrorMode, preferLang st
 	ghRepo := firstNonEmpty(os.Getenv("RUNBOX_GITHUB_REPO"), defaultGitHubRepo)
 	gtRepo := firstNonEmpty(os.Getenv("RUNBOX_GITEE_REPO"), defaultGiteeRepo)
 
-	fetchGitee := func() (string, error) {
+	fetchLatestTag := func(apiURL string) (string, error) {
 		c := &http.Client{Timeout: 4 * time.Second}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://gitee.com/%s/raw/packages/latest.txt", gtRepo), nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 		resp, e := c.Do(req)
 		if e != nil {
 			return "", e
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("gitee HTTP %d", resp.StatusCode)
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		v := strings.TrimSpace(string(raw))
-		if v == "" {
-			return "", errors.New("empty latest.txt")
-		}
-		return "v" + strings.TrimPrefix(v, "v"), nil
-	}
-
-	fetchGitHub := func() (string, error) {
-		c := &http.Client{Timeout: 4 * time.Second}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", ghRepo), nil)
-		resp, e := c.Do(req)
-		if e != nil {
-			return "", e
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("github HTTP %d", resp.StatusCode)
+			return "", fmt.Errorf("release API HTTP %d", resp.StatusCode)
 		}
 		var payload struct {
 			TagName string `json:"tag_name"`
 		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&payload); err != nil || payload.TagName == "" {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&payload); err != nil || strings.TrimSpace(payload.TagName) == "" {
 			return "", errors.New("missing tag_name")
 		}
 		return "v" + strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v"), nil
+	}
+
+	fetchGitee := func() (string, error) {
+		return fetchLatestTag(fmt.Sprintf("https://gitee.com/api/v5/repos/%s/releases/latest", gtRepo))
+	}
+	fetchGitHub := func() (string, error) {
+		return fetchLatestTag(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", ghRepo))
 	}
 
 	switch mode {
@@ -154,48 +142,37 @@ func detectMirrorAndLatestVersion(ctx context.Context, mirrorMode, preferLang st
 	return "", "", errors.New("could not query latest Runbox release from Gitee or GitHub")
 }
 
-func downloadAssetFromGiteeChunks(ctx context.Context, tag, assetName, destPath string, stdout io.Writer) error {
-	gtRepo := firstNonEmpty(os.Getenv("RUNBOX_GITEE_REPO"), defaultGiteeRepo)
-	baseURL := fmt.Sprintf("https://gitee.com/%s/raw/packages/%s", gtRepo, tag)
+func downloadAssetFromReleaseBase(ctx context.Context, baseReleaseURL, assetName, destPath string, stdout io.Writer) error {
+	expectedSHA := ""
 	metaClient := &http.Client{Timeout: 10 * time.Second}
-
-	getSmall := func(u string) (string, error) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-		resp, err := metaClient.Do(req)
-		if err != nil {
-			return "", err
+	if sReq, sErr := http.NewRequestWithContext(ctx, http.MethodGet, baseReleaseURL+"/SHA256SUMS", nil); sErr == nil {
+		if sResp, dErr := metaClient.Do(sReq); dErr == nil {
+			if sResp.StatusCode == http.StatusOK {
+				raw, _ := io.ReadAll(io.LimitReader(sResp.Body, 64<<10))
+				for _, line := range strings.Split(string(raw), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 2 && fields[1] == assetName {
+						expectedSHA = strings.ToLower(fields[0])
+						break
+					}
+				}
+			}
+			sResp.Body.Close()
 		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("HTTP %d", resp.StatusCode)
-		}
-		b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-		return string(b), err
 	}
 
-	partsTxt, err := getSmall(baseURL + "/" + assetName + ".parts")
+	c := &http.Client{Timeout: 10 * time.Minute}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseReleaseURL+"/"+assetName, nil)
 	if err != nil {
 		return err
 	}
-	var parts []string
-	for _, line := range strings.Split(partsTxt, "\n") {
-		if p := strings.TrimSpace(line); p != "" {
-			parts = append(parts, p)
-		}
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
 	}
-	if len(parts) == 0 {
-		return errors.New("empty .parts manifest")
-	}
-
-	expectedSHA := ""
-	if sumsTxt, sErr := getSmall(baseURL + "/SHA256SUMS"); sErr == nil {
-		for _, line := range strings.Split(sumsTxt, "\n") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && fields[1] == assetName {
-				expectedSHA = strings.ToLower(fields[0])
-				break
-			}
-		}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("release download HTTP %d", resp.StatusCode)
 	}
 
 	out, err := os.Create(destPath)
@@ -206,78 +183,6 @@ func downloadAssetFromGiteeChunks(ctx context.Context, tag, assetName, destPath 
 
 	hasher := sha256.New()
 	writer := io.MultiWriter(out, hasher)
-	dlClient := &http.Client{Timeout: 5 * time.Minute}
-
-	forceTTY := os.Getenv("RUNBOX_INSTALL_TTY") != ""
-	onProg, finish := newByteProgressPrinter(stdout, assetName, forceTTY)
-	defer finish()
-
-	var totalEst int64 = int64(len(parts)) * (7 << 20)
-	var downloaded int64
-
-	for i, part := range parts {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/"+part, nil)
-		resp, err := dlClient.Do(req)
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			return fmt.Errorf("chunk %s returned HTTP %d", part, resp.StatusCode)
-		}
-		if i == len(parts)-1 && resp.ContentLength > 0 {
-			totalEst = downloaded + resp.ContentLength
-		}
-		buf := make([]byte, 64<<10)
-		for {
-			n, rErr := resp.Body.Read(buf)
-			if n > 0 {
-				if _, wErr := writer.Write(buf[:n]); wErr != nil {
-					resp.Body.Close()
-					return wErr
-				}
-				downloaded += int64(n)
-				onProg(downloaded, totalEst)
-			}
-			if rErr == io.EOF {
-				break
-			}
-			if rErr != nil {
-				resp.Body.Close()
-				return rErr
-			}
-		}
-		resp.Body.Close()
-	}
-	onProg(downloaded, downloaded)
-
-	if expectedSHA != "" {
-		actual := hex.EncodeToString(hasher.Sum(nil))
-		if actual != expectedSHA {
-			return fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", assetName, expectedSHA, actual)
-		}
-	}
-	return nil
-}
-
-func downloadAssetFromGitHub(ctx context.Context, tag, assetName, destPath string, stdout io.Writer) error {
-	ghRepo := firstNonEmpty(os.Getenv("RUNBOX_GITHUB_REPO"), defaultGitHubRepo)
-	dlURL := fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", ghRepo, tag, assetName)
-	c := &http.Client{Timeout: 10 * time.Minute}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
-	resp, err := c.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("github release HTTP %d", resp.StatusCode)
-	}
-	out, err := os.Create(destPath)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
 
 	forceTTY := os.Getenv("RUNBOX_INSTALL_TTY") != ""
 	onProg, finish := newByteProgressPrinter(stdout, assetName, forceTTY)
@@ -289,7 +194,7 @@ func downloadAssetFromGitHub(ctx context.Context, tag, assetName, destPath strin
 	for {
 		n, rErr := resp.Body.Read(buf)
 		if n > 0 {
-			if _, wErr := out.Write(buf[:n]); wErr != nil {
+			if _, wErr := writer.Write(buf[:n]); wErr != nil {
 				return wErr
 			}
 			downloaded += int64(n)
@@ -302,20 +207,31 @@ func downloadAssetFromGitHub(ctx context.Context, tag, assetName, destPath strin
 			return rErr
 		}
 	}
+	if expectedSHA != "" {
+		actual := hex.EncodeToString(hasher.Sum(nil))
+		if actual != expectedSHA {
+			return fmt.Errorf("SHA-256 mismatch for %s: expected %s, got %s", assetName, expectedSHA, actual)
+		}
+	}
 	return nil
 }
 
 func downloadReleaseAsset(ctx context.Context, mirrorMode, tag, assetName, destPath string, stdout io.Writer) error {
+	gtRepo := firstNonEmpty(os.Getenv("RUNBOX_GITEE_REPO"), defaultGiteeRepo)
+	ghRepo := firstNonEmpty(os.Getenv("RUNBOX_GITHUB_REPO"), defaultGitHubRepo)
+	gtBase := fmt.Sprintf("https://gitee.com/%s/releases/download/%s", gtRepo, tag)
+	ghBase := fmt.Sprintf("https://github.com/%s/releases/download/%s", ghRepo, tag)
+
 	if mirrorMode == "cn" {
-		if err := downloadAssetFromGiteeChunks(ctx, tag, assetName, destPath, stdout); err == nil {
+		if err := downloadAssetFromReleaseBase(ctx, gtBase, assetName, destPath, stdout); err == nil {
 			return nil
 		}
-		return downloadAssetFromGitHub(ctx, tag, assetName, destPath, stdout)
+		return downloadAssetFromReleaseBase(ctx, ghBase, assetName, destPath, stdout)
 	}
-	if err := downloadAssetFromGitHub(ctx, tag, assetName, destPath, stdout); err == nil {
+	if err := downloadAssetFromReleaseBase(ctx, ghBase, assetName, destPath, stdout); err == nil {
 		return nil
 	}
-	return downloadAssetFromGiteeChunks(ctx, tag, assetName, destPath, stdout)
+	return downloadAssetFromReleaseBase(ctx, gtBase, assetName, destPath, stdout)
 }
 
 func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {

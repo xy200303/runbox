@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runbox Unix (Linux .deb/.rpm + macOS Intel/Apple Silicon .tar.gz) installer
-# and in-place upgrader with mainland China Gitee CDN chunks, SHA-256 checks,
+# and in-place upgrader with mainland China Gitee Release CDN, SHA-256 checks,
 # automatic existing-installation detection, and Charm TUI setup wizard.
 #
 # Mainland China one-line install or upgrade (Linux & macOS):
@@ -238,7 +238,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 detect_mirror_and_version() {
   step "$(tr_msg "[1/4] 检测网络下载源与最新发行版" "[1/4] Checking download mirror and latest release")"
   if [ "$MIRROR_MODE" = "auto" ]; then
-    if gitee_ver="$(curl -fsSL --connect-timeout 3 --max-time 5 "https://gitee.com/${GITEE_REPO}/raw/packages/latest.txt" 2>/dev/null | tr -d ' \t\r\n')" && [ -n "$gitee_ver" ]; then
+    if gitee_ver="$(curl -fsSL --connect-timeout 3 --max-time 5 "https://gitee.com/api/v5/repos/${GITEE_REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)" && [ -n "$gitee_ver" ]; then
       MIRROR_MODE="cn"
       [ -z "$VERSION" ] && VERSION="$gitee_ver"
     elif gh_ver="$(curl -fsSL --connect-timeout 3 --max-time 5 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)" && [ -n "$gh_ver" ]; then
@@ -248,7 +248,7 @@ detect_mirror_and_version() {
       MIRROR_MODE="cn"
     fi
   elif [ "$MIRROR_MODE" = "cn" ] && [ -z "$VERSION" ]; then
-    gitee_ver="$(curl -fsSL --connect-timeout 4 --max-time 6 "https://gitee.com/${GITEE_REPO}/raw/packages/latest.txt" 2>/dev/null | tr -d ' \t\r\n' || true)"
+    gitee_ver="$(curl -fsSL --connect-timeout 4 --max-time 6 "https://gitee.com/api/v5/repos/${GITEE_REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
     [ -n "$gitee_ver" ] && VERSION="$gitee_ver"
   elif [ "$MIRROR_MODE" = "global" ] && [ -z "$VERSION" ]; then
     gh_ver="$(curl -fsSL --connect-timeout 4 --max-time 6 "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
@@ -432,49 +432,20 @@ verify_sha256_if_available() {
   return 0
 }
 
-download_from_gitee_chunks() {
-  pkg_name="$1"
-  pkg_kind="$2"
-  dest_path="$3"
-  base_url="https://gitee.com/${GITEE_REPO}/raw/packages/${TAG}"
-  parts_file="${TMP_DIR}/${pkg_name}.parts"
+download_from_release_base() {
+  release_base="$1"
+  pkg_name="$2"
+  pkg_kind="$3"
+  dest_path="$4"
+  pkg_url="${release_base}/${pkg_name}"
   sums_file="${TMP_DIR}/SHA256SUMS"
+  rm -f "$sums_file"
 
-  curl -fsSL --connect-timeout 6 --max-time 12 "${base_url}/${pkg_name}.parts" -o "$parts_file" 2>/dev/null || return 1
-  curl -fsSL --connect-timeout 6 --max-time 12 "${base_url}/SHA256SUMS" -o "$sums_file" 2>/dev/null || true
-
-  total_parts="$(grep -c '[^[:space:]]' "$parts_file" || true)"
-  [ "$total_parts" -gt 0 ] || return 1
-
-  : > "$dest_path"
-  idx=0
-  while IFS= read -r part_name; do
-    part_name="$(printf '%s' "$part_name" | tr -d ' \t\r\n')"
-    [ -n "$part_name" ] || continue
-    idx=$((idx + 1))
-    say "  ${C_DIM}[${idx}/${total_parts}] ${part_name}${C_RESET}"
-    part_tmp="${TMP_DIR}/${part_name}"
-    if ! curl -fL --progress-bar --connect-timeout 8 --speed-limit 10240 --speed-time 20 --retry 2 \
-      -o "$part_tmp" "${base_url}/${part_name}" 2>"$PROGRESS_OUT"; then
-      return 1
-    fi
-    cat "$part_tmp" >> "$dest_path"
-    rm -f "$part_tmp"
-  done < "$parts_file"
-
-  verify_sha256_if_available "$sums_file" "$dest_path" "$pkg_name" || return 1
-  verify_pkg_file "$dest_path" "$pkg_kind" || return 1
-  return 0
-}
-
-download_from_github_release() {
-  pkg_name="$1"
-  pkg_kind="$2"
-  dest_path="$3"
-  gh_url="https://github.com/${REPO}/releases/download/${TAG}/${pkg_name}"
-  say "  ${C_DIM}${gh_url}${C_RESET}"
+  say "  ${C_DIM}${pkg_url}${C_RESET}"
   curl -fL --progress-bar --connect-timeout 8 --speed-limit 10240 --speed-time 20 --retry 2 \
-    -o "$dest_path" "$gh_url" 2>"$PROGRESS_OUT" || return 1
+    -o "$dest_path" "$pkg_url" 2>"$PROGRESS_OUT" || return 1
+  curl -fsSL --connect-timeout 6 --max-time 12 "${release_base}/SHA256SUMS" -o "$sums_file" 2>/dev/null || true
+  verify_sha256_if_available "$sums_file" "$dest_path" "$pkg_name" || return 1
   verify_pkg_file "$dest_path" "$pkg_kind" || return 1
   return 0
 }
@@ -483,23 +454,25 @@ download_package() {
   pkg_name="$1"
   pkg_kind="$2"
   dest_path="${TMP_DIR}/${pkg_name}"
+  gitee_base="https://gitee.com/${GITEE_REPO}/releases/download/${TAG}"
+  github_base="https://github.com/${REPO}/releases/download/${TAG}"
 
   step "$(tr_msg "[3/4] 下载发行包 ${pkg_name}" "[3/4] Downloading package ${pkg_name}")"
   if [ "$MIRROR_MODE" = "cn" ]; then
-    if download_from_gitee_chunks "$pkg_name" "$pkg_kind" "$dest_path"; then
-      ok "$(tr_msg "安装包下载并 SHA-256 校验通过" "Package downloaded and SHA-256 verified")"
+    if download_from_release_base "$gitee_base" "$pkg_name" "$pkg_kind" "$dest_path"; then
+      ok "$(tr_msg "安装包下载并校验通过" "Package downloaded and verified")"
       return 0
     fi
-    warn "$(tr_msg "Gitee 分片源暂不可用，自动切换 GitHub Release..." "Gitee mirror unavailable; falling back to GitHub Release...")"
-    if download_from_github_release "$pkg_name" "$pkg_kind" "$dest_path"; then
+    warn "$(tr_msg "Gitee Release 暂不可用，自动切换 GitHub Release..." "Gitee Release unavailable; falling back to GitHub Release...")"
+    if download_from_release_base "$github_base" "$pkg_name" "$pkg_kind" "$dest_path"; then
       return 0
     fi
   else
-    if download_from_github_release "$pkg_name" "$pkg_kind" "$dest_path"; then
+    if download_from_release_base "$github_base" "$pkg_name" "$pkg_kind" "$dest_path"; then
       return 0
     fi
-    warn "$(tr_msg "GitHub 下载超时，自动切换 Gitee 国内源..." "GitHub download failed; falling back to Gitee mirror...")"
-    if download_from_gitee_chunks "$pkg_name" "$pkg_kind" "$dest_path"; then
+    warn "$(tr_msg "GitHub 下载超时，自动切换 Gitee Release 国内源..." "GitHub download failed; falling back to Gitee Release...")"
+    if download_from_release_base "$gitee_base" "$pkg_name" "$pkg_kind" "$dest_path"; then
       MIRROR_MODE="cn"
       return 0
     fi

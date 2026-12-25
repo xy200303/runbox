@@ -4,10 +4,10 @@
   Runbox Windows host installer and lossless in-place upgrader (x64 & ARM64).
 
 .DESCRIPTION
-  Downloads Runbox from the Gitee mainland China CDN mirror (SHA-256 verified
-  7 MiB chunks) or GitHub Release, detects existing installations for lossless
-  upgrades, registers PATH and Windows Service (RunboxDaemon), checks Docker
-  Desktop, and launches the Charm TUI setup wizard.
+  Downloads Runbox directly from the Gitee Release mainland China CDN or GitHub
+  Release (SHA-256 verified full archive), detects existing installations for
+  lossless upgrades, registers PATH and Windows Service (RunboxDaemon), checks
+  Docker Desktop, and launches the Charm TUI setup wizard.
 
 .EXAMPLE
   # Mainland China one-line install or upgrade (PowerShell):
@@ -101,26 +101,26 @@ $UseWizard = (-not $NonInteractive) -and ($Interactive -or $Reconfigure -or (-no
 Write-Step "[1/4] 检测网络下载源与最新发行版 / Checking mirror and latest version"
 if ($Mirror -eq "auto") {
   try {
-    $gtVer = (Invoke-RestMethod -Uri "https://gitee.com/$GiteeRepo/raw/packages/latest.txt" -TimeoutSec 4).ToString().Trim()
-    if ($gtVer) {
+    $gtRel = Invoke-RestMethod -Uri "https://gitee.com/api/v5/repos/$GiteeRepo/releases/latest" -TimeoutSec 4
+    if ($gtRel.tag_name) {
       $Mirror = "cn"
-      if (-not $Version) { $Version = $gtVer }
+      if (-not $Version) { $Version = $gtRel.tag_name.ToString().Trim() }
     }
   } catch {
     try {
       $ghRel = Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases/latest" -TimeoutSec 4
       if ($ghRel.tag_name) {
         $Mirror = "global"
-        if (-not $Version) { $Version = $ghRel.tag_name }
+        if (-not $Version) { $Version = $ghRel.tag_name.ToString().Trim() }
       }
     } catch {
       $Mirror = "cn"
     }
   }
 } elseif ($Mirror -eq "cn" -and (-not $Version)) {
-  try { $Version = (Invoke-RestMethod -Uri "https://gitee.com/$GiteeRepo/raw/packages/latest.txt" -TimeoutSec 5).ToString().Trim() } catch {}
+  try { $Version = (Invoke-RestMethod -Uri "https://gitee.com/api/v5/repos/$GiteeRepo/releases/latest" -TimeoutSec 5).tag_name.ToString().Trim() } catch {}
 } elseif ($Mirror -eq "global" -and (-not $Version)) {
-  try { $Version = (Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases/latest" -TimeoutSec 5).tag_name } catch {}
+  try { $Version = (Invoke-RestMethod -Uri "https://api.github.com/repos/$GitHubRepo/releases/latest" -TimeoutSec 5).tag_name.ToString().Trim() } catch {}
 }
 if (-not $Version) { $Version = $DefaultVersion }
 $VerNum = $Version.Trim().TrimStart("v")
@@ -206,29 +206,11 @@ function Download-FileWithProgress([string]$Url, [string]$OutFile, [string]$Acti
 }
 
 function Download-RunboxZip([string]$ZipName, [string]$DestZip, [string]$TempDir) {
-  $tryGitee = {
-    $base = "https://gitee.com/$GiteeRepo/raw/packages/$Tag"
-    $partsTxt = (Invoke-RestMethod -Uri "$base/$ZipName.parts" -TimeoutSec 10).ToString()
-    $parts = $partsTxt -split "`r?`n" | Where-Object { $_.Trim() -ne "" }
-    if ($parts.Count -eq 0) { throw "Empty parts manifest" }
+  $downloadFromBase = {
+    param([string]$BaseUrl)
+    Download-FileWithProgress -Url "$BaseUrl/$ZipName" -OutFile $DestZip -Activity "下载发行包 $ZipName"
     $sumsTxt = ""
-    try { $sumsTxt = (Invoke-RestMethod -Uri "$base/SHA256SUMS" -TimeoutSec 10).ToString() } catch {}
-
-    $outStream = [System.IO.File]::Create($DestZip)
-    try {
-      $idx = 0
-      foreach ($p in $parts) {
-        $idx++
-        $pFile = Join-Path $TempDir $p.Trim()
-        Download-FileWithProgress -Url "$base/$($p.Trim())" -OutFile $pFile -Activity "下载分片 [$idx/$($parts.Count)] $($p.Trim())"
-        $bytes = [System.IO.File]::ReadAllBytes($pFile)
-        $outStream.Write($bytes, 0, $bytes.Length)
-        Remove-Item -Force $pFile -ErrorAction SilentlyContinue
-      }
-    } finally {
-      $outStream.Dispose()
-    }
-
+    try { $sumsTxt = (Invoke-RestMethod -Uri "$BaseUrl/SHA256SUMS" -TimeoutSec 10).ToString() } catch {}
     if ($sumsTxt) {
       foreach ($line in ($sumsTxt -split "`r?`n")) {
         $tokens = $line.Trim() -split "\s+"
@@ -242,15 +224,13 @@ function Download-RunboxZip([string]$ZipName, [string]$DestZip, [string]$TempDir
     }
   }
 
-  $tryGitHub = {
-    $ghUrl = "https://github.com/$GitHubRepo/releases/download/$Tag/$ZipName"
-    Download-FileWithProgress -Url $ghUrl -OutFile $DestZip -Activity "Downloading $ZipName"
-  }
+  $giteeBase  = "https://gitee.com/$GiteeRepo/releases/download/$Tag"
+  $githubBase = "https://github.com/$GitHubRepo/releases/download/$Tag"
 
   if ($Mirror -eq "cn") {
-    try { & $tryGitee; return } catch { Write-Note "Gitee 分片源暂不可用，自动回退 GitHub Release: $_"; & $tryGitHub }
+    try { & $downloadFromBase $giteeBase; return } catch { Write-Note "Gitee Release 暂不可用，自动回退 GitHub Release: $_"; & $downloadFromBase $githubBase }
   } else {
-    try { & $tryGitHub; return } catch { Write-Note "GitHub 下载超时，自动切换 Gitee 国内源..."; & $tryGitee }
+    try { & $downloadFromBase $githubBase; return } catch { Write-Note "GitHub 下载超时，自动切换 Gitee Release 国内源..."; & $downloadFromBase $giteeBase }
   }
 }
 

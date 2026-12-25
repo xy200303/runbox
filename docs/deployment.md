@@ -40,7 +40,7 @@ Build all 8 packages across Linux (`.deb`, `.rpm`), macOS (`.tar.gz`), and Windo
 
 ```bash
 make package
-# Outputs dist/packages/* and dist/gitee-packages/
+# Outputs dist/packages/* (including SHA256SUMS)
 ```
 
 Use `sudo runbox doctor` to inspect Docker connectivity, gVisor (`runsc`) availability and image status, `sudo runbox pull minimal --save` to switch the default pool image variant, and `sudo runbox relocate --from <node_id>` to live-migrate workspaces to another host.

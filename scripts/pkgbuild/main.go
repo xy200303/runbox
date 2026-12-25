@@ -46,8 +46,6 @@ type pkgEntry struct {
 func main() {
 	version := flag.String("version", "0.6.0", "release version (e.g. 0.6.0)")
 	outDir := flag.String("out", "dist/packages", "output directory for release packages")
-	mirrorOut := flag.String("mirror-out", "", "optional directory to write 7 MiB chunked Gitee raw mirror tree")
-	pushOrphan := flag.String("push-orphan", "", "optional git remote URL to force-push mirror-out as orphan branch 'packages'")
 	archs := flag.String("archs", "amd64,arm64", "comma-separated Go architectures")
 	platforms := flag.String("platforms", "linux,darwin,windows", "comma-separated target OS platforms")
 	repoRoot := flag.String("root", ".", "repository root directory")
@@ -173,21 +171,11 @@ func main() {
 		}
 	}
 
-	if strings.TrimSpace(*mirrorOut) != "" {
-		if err := WriteMirrorTree(*mirrorOut, ver, installShPath, builtPackages, 7<<20); err != nil {
-			fatalf("write mirror tree: %v", err)
-		}
-		if len(installPs1Raw) > 0 {
-			_ = os.WriteFile(filepath.Join(*mirrorOut, "install.ps1"), installPs1Raw, 0o644)
-		}
-		fmt.Printf("Built chunked mirror tree in %s\n", *mirrorOut)
-		if strings.TrimSpace(*pushOrphan) != "" {
-			if err := PushOrphanPackagesBranch(*mirrorOut, ver, strings.TrimSpace(*pushOrphan)); err != nil {
-				fatalf("push orphan packages branch: %v", err)
-			}
-			fmt.Printf("Published orphan branch 'packages' to %s\n", *pushOrphan)
-		}
+	sumsPath := filepath.Join(*outDir, "SHA256SUMS")
+	if err := WriteChecksums(sumsPath, builtPackages); err != nil {
+		fatalf("write SHA256SUMS: %v", err)
 	}
+	fmt.Printf("Built %s\n", sumsPath)
 }
 
 // WriteDarwinTarGz packages macOS Intel/Apple Silicon host binaries and launchd config.
@@ -280,30 +268,8 @@ func WriteWindowsZip(outPath string, runboxExe, runboxdExe, envCfg, installPs1 [
 	return os.WriteFile(outPath, buf.Bytes(), 0o644)
 }
 
-// WriteMirrorTree splits built .deb/.rpm packages into <= chunkBytes pieces
-// (7 MiB by default, staying below Gitee's 10 MB anonymous raw CDN ceiling)
-// alongside SHA256SUMS, per-package .parts lists, latest.txt and install.sh.
-func WriteMirrorTree(mirrorRoot, ver, installScriptPath string, packagePaths []string, chunkBytes int) error {
-	if chunkBytes <= 0 {
-		chunkBytes = 7 << 20
-	}
-	tag := "v" + strings.TrimPrefix(ver, "v")
-	verDir := filepath.Join(mirrorRoot, tag)
-	if err := os.RemoveAll(mirrorRoot); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(verDir, 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(mirrorRoot, "latest.txt"), []byte(tag+"\n"), 0o644); err != nil {
-		return err
-	}
-	if installRaw, err := readLF(installScriptPath); err == nil {
-		if err := os.WriteFile(filepath.Join(mirrorRoot, "install.sh"), installRaw, 0o755); err != nil {
-			return err
-		}
-	}
-
+// WriteChecksums writes a standard SHA256SUMS manifest for all built release packages.
+func WriteChecksums(sumsPath string, packagePaths []string) error {
 	sorted := append([]string(nil), packagePaths...)
 	sort.Strings(sorted)
 	var sumLines []string
@@ -312,63 +278,10 @@ func WriteMirrorTree(mirrorRoot, ver, installScriptPath string, packagePaths []s
 		if err != nil {
 			return err
 		}
-		base := filepath.Base(pkgPath)
 		digest := sha256.Sum256(data)
-		sumLines = append(sumLines, fmt.Sprintf("%s  %s", hex.EncodeToString(digest[:]), base))
-
-		var partNames []string
-		for idx, offset := 0, 0; offset < len(data); idx, offset = idx+1, offset+chunkBytes {
-			end := offset + chunkBytes
-			if end > len(data) {
-				end = len(data)
-			}
-			partName := fmt.Sprintf("%s.part%02d", base, idx)
-			if err := os.WriteFile(filepath.Join(verDir, partName), data[offset:end], 0o644); err != nil {
-				return err
-			}
-			partNames = append(partNames, partName)
-		}
-		partsList := strings.Join(partNames, "\n") + "\n"
-		if err := os.WriteFile(filepath.Join(verDir, base+".parts"), []byte(partsList), 0o644); err != nil {
-			return err
-		}
+		sumLines = append(sumLines, fmt.Sprintf("%s  %s", hex.EncodeToString(digest[:]), filepath.Base(pkgPath)))
 	}
-	sumsContent := strings.Join(sumLines, "\n") + "\n"
-	return os.WriteFile(filepath.Join(verDir, "SHA256SUMS"), []byte(sumsContent), 0o644)
-}
-
-// PushOrphanPackagesBranch publishes mirrorRoot as a single-commit orphan branch
-// named "packages" so release binaries never bloat main branch git history.
-func PushOrphanPackagesBranch(mirrorRoot, ver, remoteURL string) error {
-	gitDir := filepath.Join(mirrorRoot, ".git")
-	defer os.RemoveAll(gitDir)
-
-	runGit := func(args ...string) error {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = mirrorRoot
-		var out bytes.Buffer
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("git %s: %w (%s)", args[0], err, strings.TrimSpace(out.String()))
-		}
-		return nil
-	}
-	steps := [][]string{
-		{"init"},
-		{"checkout", "-b", "packages"},
-		{"config", "user.name", "runbox-release"},
-		{"config", "user.email", "release@runbox.xyun.dev"},
-		{"add", "-A"},
-		{"commit", "-m", "chore(packages): publish v" + strings.TrimPrefix(ver, "v") + " installer packages"},
-		{"push", "--force", remoteURL, "packages:packages"},
-	}
-	for _, s := range steps {
-		if err := runGit(s...); err != nil {
-			return err
-		}
-	}
-	return nil
+	return os.WriteFile(sumsPath, []byte(strings.Join(sumLines, "\n")+"\n"), 0o644)
 }
 
 func fatalf(format string, args ...any) {

@@ -32,7 +32,7 @@ Runbox 是一个可自托管的 AI Agent 代码沙箱，支持 Linux、macOS 与
 **Linux（`.deb` / `.rpm`）与 macOS（Intel / Apple Silicon）**：
 
 ```bash
-# 国内高速源（Gitee 分片镜像）
+# 国内高速源（Gitee Release CDN）
 curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.sh -o install.sh && sudo sh install.sh
 
 # 海外源（GitHub）

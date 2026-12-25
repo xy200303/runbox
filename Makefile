@@ -25,7 +25,7 @@ build: admin-build
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(EXEC_BINARY) ./cmd/runbox-exec
 
 package: admin-build
-	$(GO) run ./scripts/pkgbuild --version $(VERSION) --out dist/packages --mirror-out dist/gitee-packages
+	$(GO) run ./scripts/pkgbuild --version $(VERSION) --out dist/packages
 
 test:
 	$(GO) test ./...
