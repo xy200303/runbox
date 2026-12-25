@@ -38,7 +38,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$DefaultVersion = "v0.6.2"
+$DefaultVersion = "v0.6.3"
 $GitHubRepo = if ($env:RUNBOX_GITHUB_REPO) { $env:RUNBOX_GITHUB_REPO } else { "xy200303/runbox" }
 $GiteeRepo  = if ($env:RUNBOX_GITEE_REPO)  { $env:RUNBOX_GITEE_REPO }  else { "xiaoyun2003/runbox" }
 

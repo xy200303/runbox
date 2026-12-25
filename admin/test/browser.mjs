@@ -63,7 +63,7 @@ try {
   const dlg = page.getByRole('dialog').last()
   const heading = async (name) => page.getByRole('heading', { name, exact: true }).first().waitFor()
   await page.goto(base)
-  await heading('登录 Runbox Admin')
+  await heading('登录 Runbox 管理台')
   await page.evaluate(() => document.fonts.ready)
   await screen('login')
   await page.locator('#credential').fill(admin)
