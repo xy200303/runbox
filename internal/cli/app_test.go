@@ -368,6 +368,9 @@ func TestHuhV2SingleRailThemeAndTimelineAlignment(t *testing.T) {
 	if strings.Contains(rawView, "117;113;249") || strings.Contains(rawView, "247;128;226") {
 		t.Fatalf("unexpected legacy Charm neon purple/pink ANSI sequence in huh/v2 view:\n%q", rawView)
 	}
+	if strings.Contains(rawView, "15;23;42") || strings.Contains(rawView, "241;245;249") {
+		t.Fatalf("unexpected hardcoded dark/light RGB ink foreground in huh/v2 view (breaks Windows ConPTY):\n%q", rawView)
+	}
 
 	plainView := stripANSI(rawView)
 	lines := strings.Split(strings.TrimRight(plainView, "\n"), "\n")
@@ -388,10 +391,10 @@ func TestHuhV2SingleRailThemeAndTimelineAlignment(t *testing.T) {
 	}
 
 	// 2. Verify timeline stepper + active prompt share the exact same column-2 rail and column-5 content start.
-	pal := paletteFor(true)
+	pal := nativePalette()
 	styledUI := uiStyles{
 		title:  lipgloss.NewStyle().Foreground(pal.brand).Bold(true),
-		ink:    lipgloss.NewStyle().Foreground(pal.ink).Bold(true),
+		ink:    lipgloss.NewStyle().Bold(true),
 		label:  lipgloss.NewStyle().Foreground(pal.muted),
 		rail:   lipgloss.NewStyle().Foreground(pal.rail),
 		ok:     lipgloss.NewStyle().Foreground(pal.success).Bold(true),

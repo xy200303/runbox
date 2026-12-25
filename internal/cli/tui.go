@@ -16,38 +16,33 @@ import (
 	"github.com/xy200303/runbox/internal/shared/docker"
 )
 
+// ansiPalette defines a terminal-native ANSI Base16 semantic palette.
+// Primary text (ink) intentionally leaves foreground unset (using the terminal's
+// own native foreground color + Bold), while accents use standard ANSI 16-color
+// slots (Cyan=6, Green=2, Yellow=3, Red=1, Gray=8) that every terminal theme
+// (Windows Terminal, VS Code, macOS Terminal, iTerm2, Linux, SSH) already
+// calibrates against its own background—eliminating OSC 11 probing lag and
+// preventing black-on-black text when huh/v2 defaults hasDarkBg to false on Windows.
 type uiPalette struct {
 	brand   color.Color
-	ink     color.Color
 	muted   color.Color
 	subtle  color.Color
 	rail    color.Color
-	surface color.Color
 	success color.Color
 	warn    color.Color
 	danger  color.Color
 }
 
-func paletteFor(isDark bool) uiPalette {
-	ld := lipgloss.LightDark(isDark)
+func nativePalette() uiPalette {
 	return uiPalette{
-		brand:   ld(lipgloss.Color("#1C50F6"), lipgloss.Color("#5B8CFF")),
-		ink:     ld(lipgloss.Color("#0F172A"), lipgloss.Color("#F1F5F9")),
-		muted:   ld(lipgloss.Color("#475569"), lipgloss.Color("#94A3B8")),
-		subtle:  ld(lipgloss.Color("#94A3B8"), lipgloss.Color("#64748B")),
-		rail:    ld(lipgloss.Color("#CBD5E1"), lipgloss.Color("#334155")),
-		surface: ld(lipgloss.Color("#E2E8F0"), lipgloss.Color("#1E293B")),
-		success: ld(lipgloss.Color("#059669"), lipgloss.Color("#34D399")),
-		warn:    ld(lipgloss.Color("#D97706"), lipgloss.Color("#FBBF24")),
-		danger:  ld(lipgloss.Color("#DC2626"), lipgloss.Color("#F87171")),
+		brand:   lipgloss.Cyan,        // ANSI 6: crisp sky-blue/cyan on both dark & light themes
+		muted:   lipgloss.BrightBlack, // ANSI 8: terminal-calibrated secondary gray
+		subtle:  lipgloss.BrightBlack, // ANSI 8: subtle hints & key help
+		rail:    lipgloss.BrightBlack, // ANSI 8: timeline rail border
+		success: lipgloss.Green,       // ANSI 2: calibrated green
+		warn:    lipgloss.Yellow,      // ANSI 3: calibrated yellow/amber
+		danger:  lipgloss.Red,         // ANSI 1: calibrated red
 	}
-}
-
-func detectDarkBackground(w io.Writer) bool {
-	if outFile, ok := w.(*os.File); ok && isTerminalWriter(w) && isTerminalReader(os.Stdin) {
-		return lipgloss.HasDarkBackground(os.Stdin, outFile)
-	}
-	return true
 }
 
 type uiStyles struct {
@@ -65,7 +60,7 @@ type uiStyles struct {
 }
 
 func newUIStyles(w io.Writer) uiStyles {
-	pal := paletteFor(detectDarkBackground(w))
+	pal := nativePalette()
 	if !isTerminalWriter(w) || os.Getenv("NO_COLOR") != "" || strings.EqualFold(os.Getenv("TERM"), "dumb") {
 		plain := lipgloss.NewStyle()
 		return uiStyles{
@@ -90,7 +85,7 @@ func newUIStyles(w io.Writer) uiStyles {
 			BorderForeground(pal.rail).
 			Padding(0, 2),
 		title:  lipgloss.NewStyle().Foreground(pal.brand).Bold(true),
-		ink:    lipgloss.NewStyle().Foreground(pal.ink).Bold(true),
+		ink:    lipgloss.NewStyle().Bold(true),
 		label:  lipgloss.NewStyle().Foreground(pal.muted),
 		rail:   lipgloss.NewStyle().Foreground(pal.rail),
 		ok:     lipgloss.NewStyle().Foreground(pal.success).Bold(true),
@@ -206,13 +201,15 @@ func isInteractiveTTY(in io.Reader, out io.Writer) bool {
 	return isTerminalReader(in) && isTerminalWriter(out)
 }
 
-// runboxHuhTheme builds a crisp, monochrome-plus-single-accent charm.land/huh/v2 theme
-// inherited from ThemeBase (eliminating Charm's default neon purple/pink) and aligned
-// directly onto column 2's single-axis timeline rail (`"  │  "`).
+// runboxHuhTheme builds a terminal-native ANSI Base16 charm.land/huh/v2 theme
+// aligned onto column 2's single-axis timeline rail (`"  │  "`).
+// By inheriting the terminal's native foreground for primary text and using
+// ANSI Base16 semantic accents, it stays high-contrast on both dark and light
+// terminals even when Windows ConPTY / SSH does not emit tea.BackgroundColorMsg.
 func runboxHuhTheme() huh.Theme {
 	return huh.ThemeFunc(func(isDark bool) *huh.Styles {
 		t := huh.ThemeBase(isDark)
-		pal := paletteFor(isDark)
+		pal := nativePalette()
 		railBorder := lipgloss.Border{Left: "│"}
 
 		// Put the left timeline rail on Form.Base so the field title, options/input,
@@ -227,8 +224,8 @@ func runboxHuhTheme() huh.Theme {
 
 		t.Focused.Base = lipgloss.NewStyle()
 		t.Focused.Card = lipgloss.NewStyle()
-		t.Focused.Title = lipgloss.NewStyle().Foreground(pal.ink).Bold(true)
-		t.Focused.NoteTitle = lipgloss.NewStyle().Foreground(pal.ink).Bold(true).MarginBottom(1)
+		t.Focused.Title = lipgloss.NewStyle().Bold(true)
+		t.Focused.NoteTitle = lipgloss.NewStyle().Bold(true).MarginBottom(1)
 		t.Focused.Description = lipgloss.NewStyle().Foreground(pal.muted)
 		t.Focused.ErrorIndicator = lipgloss.NewStyle().Foreground(pal.danger).SetString(" *")
 		t.Focused.ErrorMessage = lipgloss.NewStyle().Foreground(pal.danger).SetString("× ")
@@ -236,9 +233,9 @@ func runboxHuhTheme() huh.Theme {
 		t.Focused.SelectSelector = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("› ")
 		t.Focused.NextIndicator = lipgloss.NewStyle().Foreground(pal.brand).MarginLeft(1).SetString("→")
 		t.Focused.PrevIndicator = lipgloss.NewStyle().Foreground(pal.brand).MarginRight(1).SetString("←")
-		t.Focused.Option = lipgloss.NewStyle().Foreground(pal.muted)
-		t.Focused.SelectedOption = lipgloss.NewStyle().Foreground(pal.ink).Bold(true)
-		t.Focused.UnselectedOption = lipgloss.NewStyle().Foreground(pal.muted)
+		t.Focused.Option = lipgloss.NewStyle()
+		t.Focused.SelectedOption = lipgloss.NewStyle().Foreground(pal.brand).Bold(true)
+		t.Focused.UnselectedOption = lipgloss.NewStyle()
 
 		t.Focused.MultiSelectSelector = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("› ")
 		t.Focused.SelectedPrefix = lipgloss.NewStyle().Foreground(pal.brand).Bold(true).SetString("[✓] ")
@@ -246,13 +243,13 @@ func runboxHuhTheme() huh.Theme {
 
 		t.Focused.TextInput.Prompt = lipgloss.NewStyle().Foreground(pal.brand).Bold(true)
 		t.Focused.TextInput.Cursor = lipgloss.NewStyle().Foreground(pal.brand)
-		t.Focused.TextInput.CursorText = lipgloss.NewStyle().Foreground(pal.ink)
-		t.Focused.TextInput.Text = lipgloss.NewStyle().Foreground(pal.ink)
+		t.Focused.TextInput.CursorText = lipgloss.NewStyle().Bold(true)
+		t.Focused.TextInput.Text = lipgloss.NewStyle()
 		t.Focused.TextInput.Placeholder = lipgloss.NewStyle().Foreground(pal.subtle)
 
 		btnBase := lipgloss.NewStyle().Padding(0, 2).MarginRight(1)
-		t.Focused.FocusedButton = btnBase.Background(pal.brand).Foreground(lipgloss.Color("#FFFFFF")).Bold(true)
-		t.Focused.BlurredButton = btnBase.Background(pal.surface).Foreground(pal.muted)
+		t.Focused.FocusedButton = btnBase.Background(lipgloss.Color("#0284C7")).Foreground(lipgloss.Color("#FFFFFF")).Bold(true)
+		t.Focused.BlurredButton = btnBase.Foreground(pal.muted)
 		t.Focused.Next = t.Focused.FocusedButton
 
 		t.Blurred = t.Focused
