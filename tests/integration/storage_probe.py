@@ -75,7 +75,9 @@ def rejected(options):
 BROWSER = "https://app.example"
 
 
-def issue(method, path="incoming/data", limit=64, token=BUSINESS, expected=201, **options):
+def issue(method, path="incoming/data", limit=64, token=None, expected=201, **options):
+    if token is None:
+        token = BUSINESS
     request = dict(method=method, path=path, max_bytes=limit, origin=BROWSER, ttl_seconds=30)
     result, _ = call("POST", "/v1/transfers", expected, token, data={**request, **options})
     if expected != 201:
