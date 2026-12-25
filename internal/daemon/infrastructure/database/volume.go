@@ -58,8 +58,8 @@ func OpenBackend(root, driver, dsn string) (*Store, error) {
 	fresh := os.IsNotExist(err)
 	flags := os.O_RDWR
 	if fresh {
-		for _, dir := range []string{state, work} {
-			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		for _, dir := range []string{state, work, filepath.Join(root, "spaces")} {
+			if !isEmptyOrMissingDir(dir) {
 				return nil, errors.New("unrecognized data volume: use a fresh root or restore its original marker")
 			}
 		}
@@ -111,7 +111,7 @@ func OpenBackend(root, driver, dsn string) (*Store, error) {
 		mode os.FileMode
 	}{{root, 0755}, {state, 0700}, {work, 0711}} {
 		if fresh && dir.path != root {
-			if err := os.Mkdir(dir.path, dir.mode); err != nil {
+			if err := os.MkdirAll(dir.path, dir.mode); err != nil {
 				return nil, err
 			}
 		}
@@ -162,3 +162,15 @@ func OpenBackend(root, driver, dsn string) (*Store, error) {
 }
 
 func (s *Store) VolumeID() string { return s.volumeID }
+
+func isEmptyOrMissingDir(path string) bool {
+	st, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return true
+	}
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) == 0
+}

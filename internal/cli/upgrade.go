@@ -284,7 +284,7 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	cmp := compareSemver(version, targetTag)
-	role := firstNonEmpty(existing["RUNBOX_ROLE"], "standalone")
+	role := normalizeRoleLabel(existing["RUNBOX_ROLE"], existing["RUNBOX_ADVERTISE_URL"])
 	addr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
 
 	if *checkOnly {
@@ -347,6 +347,7 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	_ = os.Chmod(tmpDir, 0o755)
 	defer os.RemoveAll(tmpDir)
 
 	pkgPath := filepath.Join(tmpDir, assetName)

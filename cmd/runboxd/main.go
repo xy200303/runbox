@@ -53,6 +53,11 @@ func main() {
 	os.Unsetenv("RUNBOX_JOIN_TOKEN")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "runboxd:", err)
+		if strings.TrimSpace(*envFile) == "" {
+			if _, sErr := os.Stat("/etc/runbox/runboxd.env"); sErr == nil {
+				fmt.Fprintln(os.Stderr, "hint: manage the host service via 'sudo runbox start|status|logs', or pass '--env-file /etc/runbox/runboxd.env'")
+			}
+		}
 		os.Exit(2)
 	}
 	if version != "dev" {

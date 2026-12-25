@@ -218,6 +218,23 @@ type wizardSelections struct {
 	mergeDaemon   bool
 }
 
+func normalizeRoleLabel(rawRole, advertiseURL string) string {
+	r := strings.ToLower(strings.TrimSpace(rawRole))
+	switch r {
+	case "worker":
+		return "worker"
+	case "primary":
+		return "server (cluster)"
+	case "", "standalone", "server":
+		if strings.TrimSpace(advertiseURL) != "" {
+			return "server (cluster)"
+		}
+		return "server"
+	default:
+		return r
+	}
+}
+
 func currentModeChoice(existing map[string]string) string {
 	r := strings.ToLower(strings.TrimSpace(existing["RUNBOX_ROLE"]))
 	if r == "worker" {
@@ -319,7 +336,7 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	if *alreadyInstalled {
 		action := "exit"
-		curRole := firstNonEmpty(existing["RUNBOX_ROLE"], "server")
+		curRole := normalizeRoleLabel(existing["RUNBOX_ROLE"], existing["RUNBOX_ADVERTISE_URL"])
 		curAddr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
 		installedRows := [][2]string{
 			{p.tr("当前角色", "Current role"), curRole},
@@ -1600,7 +1617,7 @@ func serviceControl(action, envFile string, stdout io.Writer, waitReady bool) er
 	fileEnv := readEnvFile(envFile)
 	dataURL := normalizeLocalURL(firstNonEmpty(os.Getenv("RUNBOX_URL"), fileEnv["RUNBOX_ADDR"]), "http://127.0.0.1:8099")
 	c := &http.Client{Timeout: 2 * time.Second}
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if resp, err := c.Get(dataURL + "/health"); err == nil {
 			resp.Body.Close()
@@ -1610,7 +1627,7 @@ func serviceControl(action, envFile string, stdout io.Writer, waitReady bool) er
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return nil
+	return fmt.Errorf("runboxd did not respond at %s/health within 10s (run 'runbox logs -n 30' to inspect)", dataURL)
 }
 
 func cmdLogs(args []string, stdout io.Writer) error {

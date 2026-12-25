@@ -193,9 +193,6 @@ func pullViaNativeDockerCLI(ctx context.Context, dockerBin string, dkr *docker.D
 			cmd := exec.CommandContext(ctx, dockerBin, "pull", cand)
 			cmd.Stdout = outStream
 			cmd.Stderr = outStream
-			if isTerminalReader(os.Stdin) {
-				cmd.Stdin = os.Stdin
-			}
 			if err := cmd.Run(); err != nil {
 				errs = append(errs, fmt.Sprintf("docker pull %s: %v", cand, err))
 				continue

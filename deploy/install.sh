@@ -10,7 +10,7 @@
 #   curl -fL --progress-bar https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh -o install.sh && sudo sh install.sh
 set -eu
 
-DEFAULT_VERSION="v0.6.0"
+DEFAULT_VERSION="v0.6.1"
 REPO="${RUNBOX_GITHUB_REPO:-xy200303/runbox}"
 GITEE_REPO="${RUNBOX_GITEE_REPO:-xiaoyun2003/runbox}"
 TTY_PATH="${RUNBOX_INSTALL_TTY:-/dev/tty}"
@@ -233,6 +233,7 @@ elif [ "$INTERACTIVE" = "auto" ] && [ "$EXPLICIT_CONFIG" = "false" ] && tty_read
 fi
 
 TMP_DIR="$(mktemp -d)"
+chmod 0755 "$TMP_DIR" 2>/dev/null || true
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
 detect_mirror_and_version() {
@@ -283,11 +284,11 @@ if [ -n "$EXISTING_BIN" ] && [ -n "$INSTALLED_VER" ] && [ -f "$ENV_FILE" ]; then
     elif [ "$USE_WIZARD" = "true" ] && [ "$RECONFIGURE" != "true" ]; then
       # Launch Charm TUI "already installed" menu directly without redundant 21 MB download!
       # shellcheck disable=SC2086
-      RUNBOX_INSTALL_TTY="$TTY_PATH" "$EXISTING_BIN" setup --already-installed --env-file "$ENV_FILE" $PORT_ARGS >"$TTY_PATH" 2>&1
+      RUNBOX_INSTALL_TTY="$TTY_PATH" "$EXISTING_BIN" setup --already-installed --env-file "$ENV_FILE" $PORT_ARGS <"$TTY_PATH" >"$TTY_PATH" 2>&1
       exit 0
     elif [ "$RECONFIGURE" = "true" ]; then
       # shellcheck disable=SC2086
-      RUNBOX_INSTALL_TTY="$TTY_PATH" "$EXISTING_BIN" setup --env-file "$ENV_FILE" $PORT_ARGS >"$TTY_PATH" 2>&1
+      RUNBOX_INSTALL_TTY="$TTY_PATH" "$EXISTING_BIN" setup --env-file "$ENV_FILE" $PORT_ARGS <"$TTY_PATH" >"$TTY_PATH" 2>&1
       exit 0
     else
       ok "$(tr_msg "已安装最新版本 Runbox v${INSTALLED_VER}，无需重复升级（传入 --force 可强制重装）。" "Runbox v${INSTALLED_VER} is already up to date (pass --force to reinstall).")"
@@ -502,7 +503,10 @@ if [ -z "${RUNBOX_BIN:-}" ]; then
     download_package "$PKG_FILE" "deb"
     step "$(tr_msg "[4/4] 通过 apt 安装系统服务包" "[4/4] Installing .deb package via apt")"
     DEBIAN_FRONTEND=noninteractive apt-get update -qq || true
-    DEBIAN_FRONTEND=noninteractive apt-get install -y "${TMP_DIR}/${PKG_FILE}"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+      -o Dpkg::Options::=--force-confdef \
+      -o Dpkg::Options::=--force-confold \
+      "${TMP_DIR}/${PKG_FILE}"
     RUNBOX_BIN="/usr/bin/runbox"
   elif command -v dnf >/dev/null 2>&1; then
     PKG_FILE="runbox-${VER_NUM}-1.${RPM_ARCH}.rpm"
@@ -583,7 +587,7 @@ if [ "$USE_WIZARD" = "true" ]; then
     LANG_ARGS="--lang ${SAVED_LANG}"
   fi
   # shellcheck disable=SC2086
-  RUNBOX_INSTALL_TTY="$TTY_PATH" "$RUNBOX_BIN" setup --env-file "$ENV_FILE" $LANG_ARGS $PORT_ARGS $MIRROR_ARGS >"$TTY_PATH" 2>&1
+  RUNBOX_INSTALL_TTY="$TTY_PATH" "$RUNBOX_BIN" setup --env-file "$ENV_FILE" $LANG_ARGS $PORT_ARGS $MIRROR_ARGS <"$TTY_PATH" >"$TTY_PATH" 2>&1
   "$RUNBOX_BIN" doctor --env-file "$ENV_FILE" >"$TTY_PATH" 2>&1 || true
   exit 0
 fi

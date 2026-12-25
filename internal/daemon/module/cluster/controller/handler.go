@@ -88,6 +88,9 @@ func (h *Handler) RegisterAdminRoutes(api *gin.RouterGroup) {
 					return nil, err
 				}
 				join.CanReveal = join.CanReveal && actor.Has(authcontract.JoinReveal)
+				if nodes == nil {
+					nodes = []sandbox.NodeStatus{}
+				}
 				return gin.H{"nodes": nodes, "join": join}, nil
 			})
 		}
@@ -109,6 +112,9 @@ func (h *Handler) RegisterAdminRoutes(api *gin.RouterGroup) {
 		if err != nil {
 			httpx.Fail(c, h.log, err)
 			return
+		}
+		if rows == nil {
+			rows = []sandbox.NodeStatus{}
 		}
 		httpx.WriteJSON(c, http.StatusOK, gin.H{"nodes": rows})
 	})

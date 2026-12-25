@@ -133,7 +133,7 @@ func (h *Handler) monitorFilter(c *gin.Context) (monitorScope, bool) {
 }
 
 func (h *Handler) localTasks(allows func(string) bool) []sandbox.TaskInfo {
-	var tasks []sandbox.TaskInfo
+	tasks := []sandbox.TaskInfo{}
 	if h.host != nil {
 		tasks = append(tasks, h.host.Tasks(allows)...)
 	}
@@ -202,8 +202,14 @@ func (h *Handler) clusterWorkloads(c *gin.Context, scope monitorScope, kind stri
 	case "overview":
 		httpx.WriteJSON(c, http.StatusOK, rows.Overview)
 	case "tasks":
+		if rows.Tasks == nil {
+			rows.Tasks = []sandbox.TaskInfo{}
+		}
 		httpx.WriteJSON(c, http.StatusOK, gin.H{"tasks": rows.Tasks, "partial": rows.Overview.Partial})
 	case "namespaces":
+		if rows.Namespaces == nil {
+			rows.Namespaces = []sandbox.NamespaceInfo{}
+		}
 		httpx.WriteJSON(c, http.StatusOK, gin.H{"namespaces": rows.Namespaces, "partial": rows.Overview.Partial})
 	}
 	return true
@@ -416,6 +422,9 @@ func (h *Handler) listAudit(c *gin.Context) {
 	if err != nil {
 		httpx.Fail(c, h.log, err)
 		return
+	}
+	if events == nil {
+		events = []contract.AuditEvent{}
 	}
 	httpx.WriteJSON(c, http.StatusOK, gin.H{"events": events})
 }

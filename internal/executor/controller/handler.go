@@ -192,6 +192,9 @@ func (h *Handler) HandleExecTasks(c *gin.Context) {
 		}
 		return ns == nsFilter
 	})
+	if tasks == nil {
+		tasks = []sandbox.TaskInfo{}
+	}
 	httpx.WriteJSON(c, http.StatusOK, gin.H{"tasks": tasks})
 }
 

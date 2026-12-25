@@ -156,6 +156,9 @@ func (h *Handler) listTokens(c *gin.Context) {
 			return
 		}
 	}
+	if tokens == nil {
+		tokens = []contract.Token{}
+	}
 	httpx.WriteJSON(c, http.StatusOK, gin.H{"tokens": tokens})
 }
 

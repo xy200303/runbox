@@ -100,7 +100,12 @@ func (*Adapter) InstallPackage(pkgPath, format, _ string, stdout io.Writer) erro
 	var cmd *exec.Cmd
 	switch format {
 	case "deb":
-		cmd = exec.Command("apt-get", "install", "-y", pkgPath)
+		cmd = exec.Command(
+			"apt-get", "install", "-y",
+			"-o", "Dpkg::Options::=--force-confdef",
+			"-o", "Dpkg::Options::=--force-confold",
+			pkgPath,
+		)
 		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive", "RUNBOX_SKIP_POSTINST_START=1")
 	case "rpm":
 		if _, err := exec.LookPath("dnf"); err == nil {

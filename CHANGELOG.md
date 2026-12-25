@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 — 2026-12-26
+
+- Adopt a terminal-native **ANSI Base16 semantic palette** in `runbox` CLI (`runbox setup`, `runbox status`, `runbox doctor`, `runbox token`) so prompt titles, selected options, and inputs stay crisp and high-contrast across both dark and light terminals—including Windows ConPTY, PowerShell, VS Code Terminal, and SSH sessions without OSC 11 background probing.
+- Stream **Docker's native multi-layer pull progress bars** directly in `runbox pull`, `runbox setup`, and `runbox upgrade` (passing the host terminal TTY through to system `docker pull` when available and rendering multi-line per-layer progress over the Docker Engine socket otherwise, while preserving automatic registry mirror fallback).
+- Simplify mainland China package distribution in `deploy/install.sh`, `deploy/install.ps1`, and `runbox upgrade` to stream full single-file packages and `SHA256SUMS` directly from Gitee Release CDN (`foruda.gitee.com`), removing the multi-part `packages` branch chunking layer.
+- Harden Linux `.deb`/`.rpm` package installation and upgrades: allow fresh volume initialization on empty pre-created `/var/lib/runbox/{state,workspaces}` skeleton directories, preserve `/etc/runbox/runboxd.env` non-interactively via `dpkg --force-confdef/--force-confold`, bind `/dev/tty` stdin during piped `curl ... | sudo sh` installs, and verify `/health` readiness on `runbox start`/`restart`.
+- Restructure the [official bilingual documentation](https://runbox.xyun.dev) into a 6-chapter collapsible monograph hierarchy (`1.` -> `1.1` -> `1.1.1`) across 36 pages with complete Sandbox Data API, Management Admin API, CLI/configuration references, and 4-language (`Python`, `Node.js`, `Go`, `cURL`) examples.
+
 ## 0.6.0 — 2026-12-25
 
 - Consolidate Runbox onto a **single port (`:8099`)** and **one Master `RUNBOX_TOKEN`**: `:8099` serves `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console together by default (retaining optional `RUNBOX_ADMIN_ADDR` for physical port separation). Remove `RUNBOX_ADMIN_TOKEN`, `admin.sock`, `admin.bootstrap`, `RUNBOX_RESTORE_TOKEN`, `RUNBOX_JOIN_KEY`, and the 4th `controller` role in favor of two clean roles: **`server`** (single-host or cluster master) and **`worker`** (cluster compute node).

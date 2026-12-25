@@ -1,5 +1,5 @@
 export const repo = 'https://github.com/xy200303/runbox'
-export const version = '0.6.0'
+export const version = '0.6.1'
 export const origin = 'https://runbox.xyun.dev'
 export const report = '/reports/runbox_benchmark_report.pdf'
 export const sources = '/reports/runbox_benchmark_sources.zip'

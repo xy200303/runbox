@@ -86,3 +86,37 @@ func TestRejectUnmarkedStateWithoutTouchingData(t *testing.T) {
 		t.Fatal("unexpected marker")
 	}
 }
+
+func TestFreshVolumeAllowsPrecreatedEmptyPackageDirs(t *testing.T) {
+	// Simulates .deb/.rpm postinst creating empty /var/lib/runbox/{state,workspaces}
+	// directories before runboxd starts for the first time.
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "state"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "workspaces"), 0711); err != nil {
+		t.Fatal(err)
+	}
+	st, err := OpenVolume(root)
+	if err != nil {
+		t.Fatalf("expected fresh volume initialization on empty precreated dirs, got: %v", err)
+	}
+	if st.VolumeID() == "" {
+		_ = st.Close()
+		t.Fatal("expected non-empty volume ID")
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-empty unmarked workspaces/ must still be rejected without touching files.
+	root2 := t.TempDir()
+	wsDir := filepath.Join(root2, "workspaces", "existing_ws")
+	if err := os.MkdirAll(wsDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := OpenVolume(root2); err == nil {
+		_ = bad.Close()
+		t.Fatal("expected non-empty unmarked workspaces/ to be rejected")
+	}
+}
