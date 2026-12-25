@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from runbox import Client, Identity, RunboxError
+from runbox import Client, Identity, Isolation, RunboxError
 
 
 class RouteTests(unittest.TestCase):
@@ -52,3 +52,36 @@ class RouteTests(unittest.TestCase):
                 with patch.object(client, "_json", return_value=route):
                     with self.assertRaises(RunboxError):
                         client.resolve()
+
+    def test_primary_origin_and_stateless_one_shot(self):
+        with Client("https://control.test", "business", "alice", cluster=True) as client:
+            calls = []
+
+            def fake_json(method, path, payload=None, **_kwargs):
+                calls.append(payload)
+                n = len(calls)
+                iso = (payload or {}).get("isolation", "shared")
+                st = bool((payload or {}).get("stateless", False))
+                return dict(
+                    node_id="node_primary_0123456789ab",
+                    endpoint="https://control.test",
+                    isolation=iso,
+                    one_shot=(iso == Isolation.EPHEMERAL or st),
+                    stateless=st,
+                    access_token=f"tok-{n}",
+                    expires_in=900,
+                )
+
+            with patch.object(client, "_json", side_effect=fake_json):
+                dedicated = client.with_isolation(Isolation.DEDICATED)
+                r1 = dedicated.resolve()
+                r2 = dedicated.resolve()
+                self.assertEqual(r1["access_token"], r2["access_token"])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0], {"isolation": "dedicated"})
+
+                ephemeral = client.with_isolation(Isolation.EPHEMERAL, stateless=True)
+                e1 = ephemeral.resolve()
+                e2 = ephemeral.resolve()
+                self.assertNotEqual(e1["access_token"], e2["access_token"])
+                self.assertEqual(len(calls), 3)

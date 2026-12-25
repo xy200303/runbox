@@ -28,7 +28,12 @@ type access struct {
 
 func (r *Runner) acquire(ctx context.Context, caller identity.Caller, create bool) (access, error) {
 	key := caller.Key()
-	permit, err := r.settings.Admission().AcquireFor(ctx, key, caller.Namespace())
+	if r.stateless {
+		if err := r.checkSingleTenant(key); err != nil {
+			return access{}, err
+		}
+	}
+	permit, err := r.admission.AcquireFor(ctx, key, caller.Namespace())
 	if err != nil {
 		return access{}, err
 	}
@@ -36,11 +41,14 @@ func (r *Runner) acquire(ctx context.Context, caller identity.Caller, create boo
 		permit.Release()
 		return access{}, sandbox.Conflict("busy", "workspace is being removed or runner is shutting down")
 	}
+	r.lastActivityNano.Store(time.Now().UnixNano())
 	if !create {
 		if _, ok := r.roots.Load(key); !ok {
-			r.work.unpin(key)
-			permit.Release()
-			return access{}, sandbox.NotFound("workspace not found")
+			if !r.stateless || r.adoptExistingStateless(caller) != nil {
+				r.work.unpin(key)
+				permit.Release()
+				return access{}, sandbox.NotFound("workspace not found")
+			}
 		}
 	}
 	group, err := r.groups.Prepare(key, permit.Budget.Kernel)
@@ -56,7 +64,10 @@ func (r *Runner) acquire(ctx context.Context, caller identity.Caller, create boo
 		return access{}, err
 	}
 	return access{group: group, budget: permit.Budget, dir: r.workspace(key), uid: uid, wait: permit.Wait, release: func() {
-		r.identities.Touch(key)
+		r.lastActivityNano.Store(time.Now().UnixNano())
+		if r.identities != nil {
+			r.identities.Touch(key)
+		}
 		r.work.unpin(key)
 		permit.Release()
 	}}, nil
@@ -72,7 +83,11 @@ func (r *Runner) rootUID(ctx context.Context, caller identity.Caller, create boo
 		entry := &workspaceRoot{ready: make(chan struct{})}
 		value, loaded = r.roots.LoadOrStore(key, entry)
 		if !loaded {
-			_, entry.uid, entry.err = r.prepare(caller, group)
+			if r.stateless {
+				_, entry.uid, entry.err = r.prepareStateless(caller, group)
+			} else {
+				_, entry.uid, entry.err = r.prepare(caller, group)
+			}
 			if entry.err != nil {
 				r.roots.CompareAndDelete(key, entry)
 			}

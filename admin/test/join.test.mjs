@@ -16,11 +16,11 @@ const opts = {
 
 test('trusted image variants, distinct volume and literal credential', () => {
   for (const variant of ['full', 'minimal', 'toolbox']) {
-    const cmd = command(controller, '0.4.1', { ...opts, image: variant }, "alpha'beta")
+    const cmd = command(controller, '0.5.0', { ...opts, image: variant }, "alpha'beta")
     assert.ok(cmd.startsWith("RUNBOX_JOIN_TOKEN='alpha'\\''beta' docker run"))
     assert.ok(
       cmd.endsWith(
-        'xy200303/runbox:v0.4.1' + (variant === 'full' ? '' : '-' + variant) + ' --role=worker'
+        'xy200303/runbox:v0.5.0' + (variant === 'full' ? '' : '-' + variant) + ' --role=worker'
       )
     )
     assert.ok(cmd.includes('worker-37-data:/workspace'))
@@ -37,6 +37,11 @@ test('orchestrator supplies values when they are omitted', () => {
   const exec = command(controller, 'dev', { ...opts, endpoint: '', mode: 'native' })
   assert.ok(exec.endsWith('runboxd --role=worker'))
   assert.doesNotMatch(exec, /docker|RUNBOX_JOIN_TOKEN|RUNBOX_ADVERTISE_URL/)
+  const pkg = command(controller, '0.5.0', { ...opts, mode: 'package' }, "tok'1")
+  assert.ok(pkg.startsWith('runbox join https://controller.example'))
+  assert.ok(pkg.includes("--token 'tok'\\''1'"))
+  assert.ok(pkg.includes('--advertise https://node.example'))
+  assert.ok(pkg.endsWith('--restart'))
 })
 test('reject ambiguous endpoints and invalid deployment arguments', () => {
   for (const value of [

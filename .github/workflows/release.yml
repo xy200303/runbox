@@ -68,6 +68,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: build Linux .deb and .rpm host packages
+        run: |
+          npm --prefix admin ci
+          npm --prefix admin run build
+          go run ./deploy/packaging/pkgbuild --version "${TAG#v}" --out dist/packages
+          cp deploy/install.sh dist/packages/install.sh
       # Release notes come from CHANGELOG.md so the tag page and the repository
       # never disagree. Fall back to the Unreleased section, then to generated
       # notes, so a tag without a changelog entry still produces a release.
@@ -102,7 +117,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTES: ${{ steps.notes.outputs.file }}
         run: |
-          reports=(website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip)
+          reports=(website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip dist/packages/*)
           notes=(--generate-notes)
           if [ -n "$NOTES" ] && [ -s "$NOTES" ]; then
             notes=(--notes-file "$NOTES")

@@ -27,12 +27,14 @@ Go 配置 `Cluster: true`，Node.js 配置 `cluster: true`。写入或命令丢�
 
 ## 加入节点
 
-1. Controller 独占 PostgreSQL、Redis 和持久状态卷。配置 HTTPS 地址、业务和管理 Token，以及首次启动所需的 `RUNBOX_JOIN_KEY`。可选择固定 `RUNBOX_JOIN_TOKEN`。
-2. 打开[Admin](/guide/operations)的集群节点页，生成加入命令。`RUNBOX_CONTROLLER_URL` 指向控制面，`RUNBOX_ADVERTISE_URL` 填写 SDK 可以访问的 Worker HTTPS 源地址。
-3. 每个 Worker 使用独立的持久卷。首次加入通过环境变量传 Join Token。轮换只影响后续注册。人工批准后，健康节点开始接收身份。
+1. **零外部依赖起步（推荐）**：在首台机器安装系统包并设置 `RUNBOX_ROLE=primary`。它默认使用内置 SQLite 与内存缓存，同时兼任本机计算节点（`schedulable=true`，可在 Admin 节点页随时暂停或开启本机调度）。需要部署两个以上无状态主节点做高可用时，再把数据库与缓存切到 PostgreSQL 和 Redis。
+2. 打开 [Admin](/guide/operations) 的集群节点页，选择“系统包服务 (`runbox join`)”生成加入命令。
+3. 在新计算宿主机执行 `sudo runbox join https://primary.example.com:8099 --token rbj_... --advertise https://worker2.example.com:8099 --restart`。批准后节点即可接收新工作区。
 
-## 迁移与恢复
+## 在线热迁移与离线恢复
 
-先排空，暂停原有请求，停止源节点，并确认它已失去写权限。离线迁移或恢复整卷，保留标记、SQLite 和 UID。等待租约到期至少 5 秒，在节点页核对原卷标识和目标地址，签发一次性恢复凭据。目标 Worker 用 `RUNBOX_RESTORE_TOKEN` 替换 Join Token 启动，恢复后移除该变量。核对数据和策略回执后再恢复调度。
+节点维护前可在 Admin 节点页点击“热迁移”，或运行 `sudo runbox relocate --from <source_node_id> --to <target_node_id>`。源宿主机排空目标工作区在途容器后，直接将目录压缩流式传给目标宿主机并原子切换路由。
+
+如果源节点已断电离线，则走整卷恢复流程：先确认源节点失去写权限，离线恢复整卷（保留标记、SQLite 和 UID）。等待租约到期至少 5 秒，在节点页核对原卷标识和目标地址，签发一次性恢复凭据。目标节点用 `RUNBOX_RESTORE_TOKEN` 启动并在首次心跳后移除该变量，核对策略同步后恢复调度。
 
 [完整部署和恢复步骤](https://github.com/xy200303/runbox/blob/main/docs/cluster-v0.4.0.zh-CN.md)

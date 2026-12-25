@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"strings"
 
 	"github.com/xy200303/runbox/internal/auth"
 	"github.com/xy200303/runbox/internal/identity"
@@ -39,7 +40,22 @@ func (s *Server) authorize(purpose, permission string) gin.HandlerFunc {
 				c.Abort()
 				return
 			}
-			if s.worker != nil {
+			if s.execVerifier != nil {
+				h := c.Request.Header
+				q := c.Request.URL.Query()
+				if len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Principal")) != 0 || q.Has("identity") || q.Has("namespace") || q.Has("identity_hash") {
+					s.fail(c, sandbox.Forbidden("cannot override delegated identity"))
+					c.Abort()
+					return
+				}
+				var ctx context.Context
+				ctx, token, _, err = s.execVerifier.Verify(c.Request.Context(), raw)
+				if err == nil {
+					ctx, cancel := context.WithDeadline(ctx, *token.ExpiresAt)
+					defer cancel()
+					c.Request = c.Request.WithContext(ctx)
+				}
+			} else if s.worker != nil {
 				h := c.Request.Header
 				q := c.Request.URL.Query()
 				if len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Principal")) != 0 || q.Has("identity") || q.Has("namespace") || q.Has("identity_hash") {
@@ -49,6 +65,21 @@ func (s *Server) authorize(purpose, permission string) gin.HandlerFunc {
 				}
 				var ctx context.Context
 				ctx, token, err = s.worker.Authorize(c.Request.Context(), raw)
+				if err == nil {
+					ctx, cancel := context.WithDeadline(ctx, *token.ExpiresAt)
+					defer cancel()
+					c.Request = c.Request.WithContext(ctx)
+				}
+			} else if s.localNode != nil && purpose == auth.Business && strings.Count(raw, ".") == 2 {
+				h := c.Request.Header
+				q := c.Request.URL.Query()
+				if len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Principal")) != 0 || q.Has("identity") || q.Has("namespace") || q.Has("identity_hash") {
+					s.fail(c, sandbox.Forbidden("cannot override delegated identity"))
+					c.Abort()
+					return
+				}
+				var ctx context.Context
+				ctx, token, err = s.localNode.Authorize(c.Request.Context(), raw)
 				if err == nil {
 					ctx, cancel := context.WithDeadline(ctx, *token.ExpiresAt)
 					defer cancel()

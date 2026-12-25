@@ -19,13 +19,24 @@
 
 # Runbox
 
-Runbox 是一个可自托管的 **AI Agent 代码沙箱**。只需一个 Docker 容器，智能体就能写脚本、跑测试、编译 PDF，断开连接后再回到同一个 Linux 工作区取回结果。每个身份有独立的 UID、文件和包安装目录。单机可用 SQLite，集群可让 SDK 直连多个 Worker。
+Runbox 是一个可自托管的 **AI Agent 代码沙箱**。宿主机运行 `runboxd` 守护服务，在本地磁盘直接处理高速文件上传下载与浏览器预签名直传，并通过本机 Unix 域套接字（Unix Domain Socket，`exec.sock`）驱动容器内的无状态执行器 `runbox-exec`。每个身份拥有独立 Linux UID、`0700` 私有目录和包安装空间。默认使用 `shared` 常驻容器，也可按策略或单次请求切换为 `dedicated`（每用户独立容器，空闲自动回收，来流量自动唤醒）或 `ephemeral`（一次性断网容器，可选 gVisor `runsc` 与空白预热池）。单机与中小集群直接用内置 SQLite 就能运行，无需额外部署外部数据库。
 
-适合内部编程助手、文档生成和半可信的自动化任务。**各身份共享宿主机内核及容器命名空间。** 如果要运行互不信任的租户提交的代码，请使用额外的强隔离层。[查看安全边界](docs/security.md)
+`shared` 模式适合内部编程助手、文档生成和半可信任务。运行互不信任的代码时，请开启 `ephemeral` 模式并配置 `runsc` 运行时。[查看安全边界](docs/security.md)
 
 [Runbox 的工作原理](https://runbox.xyun.dev/guide/architecture) · 图解单机与集群架构、请求流程和故障恢复。
 
 ## 快速开始
+
+### 方式一：宿主机系统包一键安装（推荐）
+
+准备一台装有 Docker 的 Debian/Ubuntu 或 RHEL/Rocky/Fedora Linux 主机，安装 `runbox` 系统包（含 `runbox` 运维命令与 `runboxd` 服务）。首次启动会自动在 `/etc/runbox/runboxd.env` 生成访问密钥，并在后台拉取 `xy200303/runbox:v0.5.0` 全功能镜像。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox status
+```
+
+### 方式二：单容器直接运行
 
 准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。下面的命令启动 full 镜像，仅监听本机回环地址。请在同一个终端继续操作。
 
@@ -42,8 +53,8 @@ docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
-  -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.1
+  -v runbox-050-data:/workspace \
+  xy200303/runbox:v0.5.0
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -109,15 +120,15 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `
 
 | 版本 | 固定标签 | 适合 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.4.1-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.4.1-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.4.1` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.5.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.5.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.5.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
-三个版本使用相同接口。对应的滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [从源码构建](docs/deployment.md)
+三个版本使用相同接口。对应的滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。宿主机可随时执行 `sudo runbox pull minimal --save` 切换默认池镜像。[工具清单](docs/toolchain.md) · [安装与构建](docs/deployment.md)
 
 ## 运维与扩容
 
-配置私有 `.env` 和全新的 v0.4 数据卷后，执行 `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` 启用[Admin](https://runbox.xyun.dev/guide/operations)。管理 API 使用独立端口和管理 Token。可在线调整资源网关、签发租户凭据、复制加入命令并审批节点。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属 Worker，文件和命令无需经 Controller 转发。
+宿主机 `runboxd` 通过 `:8099` 单端口同时承载本地裸盘文件流与本机 `exec.sock` 执行转发，并在 `127.0.0.1:8100` 提供独立的 [Admin](https://runbox.xyun.dev/guide/operations) 管理端。将主节点设为 `RUNBOX_ROLE=primary` 即可基于内置 SQLite 组建集群，主节点默认同时参与本机调度。新机器执行 `sudo runbox join <primary-url> --token <join-token> --advertise <worker-url> --restart` 加入集群，维护时可用 `runbox relocate` 在宿主机之间在线流式迁移工作区。需要多主双活时可切换 PostgreSQL 与 Redis。[集群部署](https://runbox.xyun.dev/guide/cluster)让 SDK 直连归属宿主机，数据流不经主节点转发。
 
 ## 性能与使用边界
 
@@ -129,6 +140,6 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。通过 `
 
 ## 参与开发
 
-Go 服务入口在 [cmd/runboxd](cmd/runboxd)，执行与存储逻辑在 [internal](internal)，镜像构建文件在 [deploy](deploy)，中英文 Fumapress 官网在 [website](website)。提交 PR 前请运行 `make check`。
+宿主机服务入口在 [cmd/runboxd](cmd/runboxd)，运维命令在 [cmd/runbox](cmd/runbox)，容器内无状态执行器在 [cmd/runbox-exec](cmd/runbox-exec)。容器池、执行与存储逻辑在 [internal](internal)，镜像与 `.deb`/`.rpm` 打包在 [deploy](deploy)，中英文 Fumapress 官网在 [website](website)。提交 PR 前请运行 `make check`。
 
 [架构设计](docs/architecture.md) · [工程文档](docs/README.md) · [贡献指南](CONTRIBUTING.md) · [报告安全问题](SECURITY.md) · [MIT 许可证](LICENSE)

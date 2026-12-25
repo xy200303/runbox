@@ -88,3 +88,58 @@ func TestRejectUnsafeRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestPrimaryOriginIsolationAndOneShotUncached(t *testing.T) {
+	var resolves atomic.Int32
+	transport := routingTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != resolvePath {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		var req ResolveRequest
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+		n := resolves.Add(1)
+		route := Route{
+			Endpoint:    "https://control.test",
+			NodeID:      "node_primary_0123456789ab",
+			Isolation:   req.Isolation,
+			OneShot:     req.Isolation == IsolationEphemeral || req.Stateless,
+			Stateless:   req.Stateless,
+			AccessToken: fmt.Sprintf("tok-%d", n),
+			ExpiresIn:   900,
+		}
+		b, _ := json.Marshal(route)
+		return wireResponse(200, string(b)), nil
+	})
+	base, err := NewClient(ClientOptions{
+		Cluster:    true,
+		BaseURL:    "https://control.test",
+		Token:      "business",
+		Identity:   NewIdentity("alice"),
+		HTTPClient: &http.Client{Transport: transport},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dedicated route on Primary origin is accepted and cached.
+	dedicated := base.WithIsolation(IsolationDedicated)
+	r1, err := dedicated.Resolve(t.Context())
+	if err != nil || r1.Isolation != IsolationDedicated {
+		t.Fatalf("dedicated resolve failed: %v (%+v)", err, r1)
+	}
+	r2, err := dedicated.Resolve(t.Context())
+	if err != nil || r2.AccessToken != r1.AccessToken || resolves.Load() != 1 {
+		t.Fatalf("expected dedicated route cache hit, got resolves=%d", resolves.Load())
+	}
+	// Stateless ephemeral one-shot routes are never cached across calls.
+	stateless := base.WithStatelessEphemeral()
+	s1, err := stateless.Resolve(t.Context())
+	if err != nil || !s1.OneShot || !s1.Stateless {
+		t.Fatalf("stateless resolve failed: %v (%+v)", err, s1)
+	}
+	s2, err := stateless.Resolve(t.Context())
+	if err != nil || s2.AccessToken == s1.AccessToken || resolves.Load() != 3 {
+		t.Fatalf("expected fresh one-shot token, got %s vs %s (resolves=%d)", s1.AccessToken, s2.AccessToken, resolves.Load())
+	}
+}

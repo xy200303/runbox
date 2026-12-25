@@ -16,7 +16,11 @@ func TestClusterRoleBoundaries(t *testing.T) {
 		"RUNBOX_ROLE": "worker", "RUNBOX_CONTROLLER_URL": "https://controller.example",
 		"RUNBOX_ADVERTISE_URL": "https://worker.example", "RUNBOX_JOIN_TOKEN": "join",
 	}
-	for _, opts := range []map[string]string{ctrl, worker} {
+	primarySQLite := map[string]string{
+		"RUNBOX_ROLE": "primary", "RUNBOX_CONTROLLER_URL": "https://primary.example",
+		"RUNBOX_TOKEN": "business",
+	}
+	for _, opts := range []map[string]string{ctrl, worker, primarySQLite} {
 		if _, err := FromEnv(env(opts)); err != nil {
 			t.Fatal(err)
 		}

@@ -1,0 +1,20 @@
+[Unit]
+Description=Runbox Host Container Pool and Fast-File Daemon
+Documentation=https://runbox.xyun.dev
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+EnvironmentFile=-/etc/runbox/runboxd.env
+ExecStart=/usr/bin/runboxd
+Restart=on-failure
+RestartSec=3s
+LimitNOFILE=1048576
+TasksMax=infinity
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

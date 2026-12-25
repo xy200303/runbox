@@ -47,16 +47,28 @@ type snapshot struct {
 	ready              bool
 }
 
+// PoolBridge connects node membership with an optional host Docker container pool.
+type PoolBridge interface {
+	Stats() sandbox.PoolStats
+	Tasks(ctx context.Context, allows func(namespace string) bool) []sandbox.TaskInfo
+	StopTask(ctx context.Context, jobID string, allows func(namespace, key string) bool) (sandbox.TaskInfo, error)
+	PublishPolicy(ctx context.Context, scope resource.Scope, values sandbox.PolicyValues)
+	EvictIdentity(ctx context.Context, key string, uid int, force bool) error
+}
+
 type Worker struct {
 	local               localMember
 	client              http.Client
 	runner              *runner.Runner
+	pool                PoolBridge
 	root, boot, version string
 	features            map[string]bool
 	current             atomic.Pointer[snapshot]
 	leases              sync.Map
 	reports             sync.WaitGroup
 }
+
+func (w *Worker) SetPool(p PoolBridge) { w.pool = p }
 
 func OpenWorker(ctx context.Context, r *runner.Runner, opts config.Config, features map[string]bool) (*Worker, error) {
 	w := &Worker{runner: r, root: opts.Root, features: features, version: opts.Version, boot: rand.Text(),
@@ -143,8 +155,13 @@ func (w *Worker) sync(ctx, lifecycle context.Context, received []Acknowledgement
 	gateway := w.runner.Settings().Admission()
 	limits := gateway.Snapshot()
 	healthy := state != nil && w.runner.Ready(ctx) == nil
+	var poolStats *sandbox.PoolStats
+	if w.pool != nil {
+		ps := w.pool.Stats()
+		poolStats = &ps
+	}
 	req := Heartbeat{ClusterID: w.local.ClusterID, Endpoint: w.local.Endpoint, VolumeID: w.local.VolumeID, Epoch: w.local.Epoch,
-		Boot: w.boot, Version: w.version, Features: w.features, Healthy: healthy, Gateway: limits, Volume: limits.Volume(w.root), Container: resource.Container(), Received: received}
+		Boot: w.boot, Version: w.version, Features: w.features, Healthy: healthy, Gateway: limits, Volume: limits.Volume(w.root), Container: resource.Container(), Pool: poolStats, Received: received}
 	if state != nil {
 		req.KeyID = state.keyID
 		req.Revocations = state.revocations
@@ -182,6 +199,9 @@ func (w *Worker) sync(ctx, lifecycle context.Context, received []Acknowledgement
 			}
 		}
 		gateway.Publish(resource.Scope{Namespace: a.Namespace, Key: a.Subject}, a.Rules)
+		if w.pool != nil {
+			w.pool.PublishPolicy(ctx, resource.Scope{Namespace: a.Namespace, Key: a.Subject}, a.Rules)
+		}
 		w.leases.Store(a.Subject, a.Namespace)
 		ack = append(ack, Acknowledgement{Subject: a.Subject, Delivery: a.Delivery, Failed: w.runner.ResourceCapabilities().Check(a.Rules) != nil})
 	}
@@ -246,19 +266,38 @@ func (w *Worker) Authorize(ctx context.Context, raw string) (context.Context, au
 	if err != nil {
 		return ctx, auth.Token{}, err
 	}
-	ns, ok := w.leases.Load(p.Subject)
-	if !ok || ns != p.Namespace || state.revoked[p.Parent] {
+	if state.revoked[p.Parent] {
 		return ctx, auth.Token{}, sandbox.Unauthorized("inactive worker grant")
+	}
+	if !p.Stateless {
+		ns, ok := w.leases.Load(p.Subject)
+		if !ok || ns != p.Namespace {
+			return ctx, auth.Token{}, sandbox.Unauthorized("inactive worker grant")
+		}
 	}
 	ctx, err = identity.WithVerified(ctx, p.Subject, p.Namespace, 0)
 	if err != nil {
 		return ctx, auth.Token{}, err
 	}
+	ctx = identity.WithRouteHints(ctx, p.Isolation, p.Stateless)
 	grant := auth.Grant{Purpose: auth.Business, Permissions: p.Permissions, ExpiresAt: &p.ExpiresAt.Time}
 	if p.Namespace != "" {
 		grant.Namespaces = []string{p.Namespace}
 	}
 	return ctx, auth.Token{ID: p.Parent, Digest: p.Parent, Grant: grant}, nil
+}
+
+// AuthorizeImport validates a single-use P2P workspace migration token.
+func (w *Worker) AuthorizeImport(raw string) (string, string, error) {
+	state := w.current.Load()
+	if state == nil || !state.ready || !time.Now().Before(state.until) {
+		return "", "", notReady()
+	}
+	p, err := verifyPurpose(raw, "workspace_import", state, w.local.Membership, w.local.VolumeID)
+	if err != nil {
+		return "", "", err
+	}
+	return p.Subject, p.Namespace, nil
 }
 
 // A single-use grant is stored locally and was already narrowed by its issuer.

@@ -14,12 +14,20 @@ import (
 // outbound heartbeat delivers one-shot queries to an authenticated Worker.
 // Replies use a separate connection so a slow sample cannot delay lease renewal.
 type Probe struct {
-	RetentionSeconds int          `json:"retention_seconds,omitempty"`
-	ID               string       `json:"id"`
-	Until            time.Time    `json:"until"`
-	Kind             string       `json:"kind"`
-	Subjects         []string     `json:"subjects,omitempty"`
-	Stop             *StopRequest `json:"stop,omitempty"`
+	RetentionSeconds int           `json:"retention_seconds,omitempty"`
+	ID               string        `json:"id"`
+	Until            time.Time     `json:"until"`
+	Kind             string        `json:"kind"`
+	Subjects         []string      `json:"subjects,omitempty"`
+	Stop             *StopRequest  `json:"stop,omitempty"`
+	Migrate          *MigrateOrder `json:"migrate,omitempty"`
+}
+
+type MigrateOrder struct {
+	Subject        string `json:"subject"`
+	Namespace      string `json:"namespace,omitempty"`
+	TargetEndpoint string `json:"target_endpoint"`
+	ImportToken    string `json:"import_token"`
 }
 
 type StopRequest struct {
@@ -40,11 +48,13 @@ type Usage struct {
 // Only identity hashes, counters, job status and timestamps cross the
 // management channel. Neither command input nor output is a part of this type.
 type Report struct {
-	Preview *sandbox.CleanupPreview `json:"preview,omitempty"`
-	Usage   map[string]Usage        `json:"usage,omitempty"`
-	Tasks   []sandbox.TaskInfo      `json:"tasks,omitempty"`
-	Failed  bool                    `json:"failed,omitempty"`
-	Missing bool                    `json:"missing,omitempty"`
+	Preview       *sandbox.CleanupPreview `json:"preview,omitempty"`
+	Usage         map[string]Usage        `json:"usage,omitempty"`
+	Tasks         []sandbox.TaskInfo      `json:"tasks,omitempty"`
+	MigratedBytes int64                   `json:"migrated_bytes,omitempty"`
+	Error         string                  `json:"error,omitempty"`
+	Failed        bool                    `json:"failed,omitempty"`
+	Missing       bool                    `json:"missing,omitempty"`
 }
 
 type pendingProbe struct {
@@ -129,6 +139,9 @@ func (c *Controller) ReceiveReport(nodeID, id, token string, decode func(*Report
 }
 
 func (c *Controller) request(ctx context.Context, id, epoch string, probe Probe) (Report, error) {
+	if c.localHandler != nil && id == c.localNodeID {
+		return c.localHandler(ctx, epoch, probe)
+	}
 	live, err := c.live(ctx, id)
 	if err != nil || live == nil || live.Epoch != epoch || !live.Healthy {
 		return Report{}, notReady()
@@ -185,6 +198,9 @@ func (w *Worker) collect(ctx context.Context, p Probe) Report {
 			return Report{Missing: true}
 		}
 		row, err := w.runner.StopTask(ctx, q.ID, q.Actor, q.Request, func(ns, key string) bool { return key == q.Subject && ns == q.Namespace })
+		if err != nil && w.pool != nil {
+			row, err = w.pool.StopTask(ctx, q.ID, func(ns, key string) bool { return key == q.Subject && ns == q.Namespace })
+		}
 		if err != nil {
 			if e, ok := err.(*sandbox.Error); ok && e.Status == 404 {
 				return Report{Missing: true}
@@ -192,6 +208,18 @@ func (w *Worker) collect(ctx context.Context, p Probe) Report {
 			return Report{Failed: true}
 		}
 		return Report{Tasks: []sandbox.TaskInfo{row}}
+	case "migrate":
+		if p.Migrate == nil {
+			return Report{Failed: true}
+		}
+		n, err := streamWorkspaceOut(ctx, w.client, w.runner, w.pool, *p.Migrate)
+		if err != nil {
+			if e, ok := err.(*sandbox.Error); ok && e.Status == 404 {
+				return Report{Missing: true}
+			}
+			return Report{Failed: true, Error: err.Error()}
+		}
+		return Report{MigratedBytes: n}
 	case "usage":
 		if len(p.Subjects) != 1 {
 			return Report{Failed: true}
@@ -202,7 +230,11 @@ func (w *Worker) collect(ctx context.Context, p Probe) Report {
 		}
 		return Report{Usage: map[string]Usage{key: {Consumption: w.runner.GroupUsage(key)}}}
 	case "tasks":
-		return Report{Tasks: w.runner.Tasks(func(string) bool { return true })}
+		tasks := w.runner.Tasks(func(string) bool { return true })
+		if w.pool != nil {
+			tasks = append(tasks, w.pool.Tasks(ctx, func(string) bool { return true })...)
+		}
+		return Report{Tasks: tasks}
 	case "identities", "overview", "namespaces":
 		_, active := w.runner.Settings().Admission().Occupancy()
 		out := map[string]Usage{}
@@ -224,7 +256,11 @@ func (w *Worker) collect(ctx context.Context, p Probe) Report {
 				out[key] = u
 			}
 			if p.Kind == "overview" {
-				for _, task := range w.runner.Tasks(func(string) bool { return true }) {
+				tasks := w.runner.Tasks(func(string) bool { return true })
+				if w.pool != nil {
+					tasks = append(tasks, w.pool.Tasks(ctx, func(string) bool { return true })...)
+				}
+				for _, task := range tasks {
 					if task.Status == "running" {
 						u := out[task.IdentityHash]
 						u.Jobs++

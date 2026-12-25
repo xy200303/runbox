@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -66,13 +67,19 @@ func (s *Server) overview(scope monitorScope) sandbox.Overview {
 			out.ActiveIdentities++
 		}
 	}
-	for _, task := range s.runner.Tasks(scope.allows) {
+	for _, task := range s.localTasks(scope.allows) {
 		if task.Status == "running" {
 			out.RunningJobs++
 		}
 	}
 	if scope == nil {
+		var poolStats *sandbox.PoolStats
+		if s.pool != nil {
+			ps := s.pool.Stats()
+			poolStats = &ps
+		}
 		out.Node = &sandbox.NodeResources{Gateway: snapshot.Counters(), Volume: snapshot.Volume(s.cfg.Root), Container: resource.Container(),
+			Pool:     poolStats,
 			Rejected: snapshot.Rejected, Canceled: snapshot.Canceled, AllocationRejected: snapshot.AllocationRejected,
 			UploadBytes: s.metrics.uploadBytes.Load(), DownloadBytes: s.metrics.downloadBytes.Load()}
 	}
@@ -252,10 +259,18 @@ func (s *Server) getIdentities(c *gin.Context) {
 	writeJSON(c, http.StatusOK, page)
 }
 
+func (s *Server) localTasks(allows func(string) bool) []sandbox.TaskInfo {
+	tasks := s.runner.Tasks(allows)
+	if s.pool != nil {
+		tasks = append(tasks, s.pool.Tasks(context.Background(), allows)...)
+	}
+	return tasks
+}
+
 func (s *Server) getTasks(c *gin.Context) {
 	scope, ok := s.monitorFilter(c)
 	if ok && !s.clusterWorkloads(c, scope, "tasks") {
-		writeJSON(c, http.StatusOK, gin.H{"tasks": s.runner.Tasks(scope.allows)})
+		writeJSON(c, http.StatusOK, gin.H{"tasks": s.localTasks(scope.allows)})
 	}
 }
 
@@ -270,6 +285,9 @@ func (s *Server) stopTask(c *gin.Context) {
 		task, err = s.controller.StopTask(c.Request.Context(), scope, c.Param("id"), caller(c).ID, requestID(c))
 	} else {
 		task, err = s.runner.StopTask(c.Request.Context(), c.Param("id"), caller(c).ID, requestID(c), func(ns, _ string) bool { return scope.allows(ns) })
+		if err != nil && s.pool != nil {
+			task, err = s.pool.StopTask(c.Request.Context(), c.Param("id"), func(ns, _ string) bool { return scope.allows(ns) })
+		}
 	}
 	if err != nil {
 		s.fail(c, err)

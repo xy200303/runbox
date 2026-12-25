@@ -164,6 +164,35 @@ function PolicyEditor({ path }: { path: string }) {
     t('白名单', 'Allowlist'),
     t('仅公网', 'Public only'),
   ]
+  const isolations = [
+    t('共享常驻 (shared)', 'Shared warm (shared)'),
+    t('按需单租户 (dedicated)', 'Per-identity (dedicated)'),
+    t('一次性强隔离 (ephemeral)', 'One-shot (ephemeral)'),
+  ]
+  const runtimes = [
+    t('runc (标准容器)', 'runc (standard OCI)'),
+    t('runsc (gVisor 沙箱内核)', 'runsc (gVisor kernel)'),
+  ]
+  const poolFields: Field[] = [
+    [
+      'isolation_mode',
+      t('容器隔离形态', 'Container isolation tier'),
+      t('默认使用共享常驻容器', 'Defaults to the shared warm container'),
+      2,
+    ],
+    [
+      'container_runtime',
+      t('容器运行时', 'Container runtime'),
+      t('宿主机未安装 runsc 时自动回退 runc', 'Falls back to runc when runsc is absent'),
+      1,
+    ],
+    [
+      'idle_ttl_seconds',
+      t('按需容器空闲回收', 'Dedicated idle TTL'),
+      t('秒，0 沿用宿主机默认值', 'Seconds, 0 uses the host default'),
+      86400,
+    ],
+  ]
   const network: Field[] = [
     [
       'network_mode',
@@ -208,9 +237,17 @@ function PolicyEditor({ path }: { path: string }) {
   }
   const row = ([key, label, hint, max]: Field, unavailable = false) => {
     const value = data.effective[key]
+    const enumOptions =
+      key === 'network_mode'
+        ? modes
+        : key === 'isolation_mode'
+          ? isolations
+          : key === 'container_runtime'
+            ? runtimes
+            : null
     const display =
-      key === 'network_mode' && value != null
-        ? modes[value]
+      enumOptions && value != null
+        ? enumOptions[value]
         : key.endsWith('_bytes_per_second') && value > 0
           ? bytes(value) + '/s'
           : value == null
@@ -228,7 +265,7 @@ function PolicyEditor({ path }: { path: string }) {
           <strong title={value == null ? undefined : String(value)}>{display}</strong>
           <small>{source[data.sources[key]] ?? t('部署上限', 'Deployment')}</small>
         </div>
-        {key === 'network_mode' ? (
+        {enumOptions ? (
           <select
             id={'policy-' + key}
             disabled={!writable || unavailable || action.pending}
@@ -236,7 +273,7 @@ function PolicyEditor({ path }: { path: string }) {
             onChange={(e) => change(key, e.target.value === '' ? null : Number(e.target.value))}
           >
             <option value="">{t('继承', 'Inherit')}</option>
-            {modes.map((name, n) => (
+            {enumOptions.map((name, n) => (
               <option key={n} value={n}>
                 {name}
               </option>
@@ -278,6 +315,10 @@ function PolicyEditor({ path }: { path: string }) {
         <span>{writable ? t('本层设置', 'Override') : t('只读', 'Read only')}</span>
       </div>
       {basic.map((f) => row(f))}
+      <details open={poolFields.some(([k]) => k in data.overrides) || undefined}>
+        <summary>{t('三态容器池', 'Container pool')}</summary>
+        {poolFields.map((f) => row(f))}
+      </details>
       <details open={sessionFields.some(([k]) => k in data.overrides) || undefined}>
         <summary>{t('可复用会话', 'Interpreter sessions')}</summary>
         {sessionFields.map((f) => row(f))}

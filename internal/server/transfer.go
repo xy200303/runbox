@@ -239,6 +239,9 @@ func (s *Server) consumeTransfer(c *gin.Context, raw, permission, path string) e
 	if s.worker != nil {
 		err = s.worker.CheckTransfer(g.Parent, g.Subject, g.Namespace)
 		parent = auth.Token{Grant: auth.Grant{Purpose: auth.Business, Permissions: []string{permission}}}
+	} else if s.localNode != nil && strings.HasPrefix(g.Parent, "tok_") {
+		err = s.localNode.CheckTransfer(ctx, g.Parent, g.Subject, g.Namespace)
+		parent = auth.Token{Grant: auth.Grant{Purpose: auth.Business, Permissions: []string{permission}}}
 	} else {
 		parent, err = s.tokens.Resume(g.Parent, auth.Business)
 	}

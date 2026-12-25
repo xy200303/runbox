@@ -2,9 +2,12 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GO ?= go
 TEST_IMAGE ?= runbox:ci
-BINARY := bin/runboxd$(shell $(GO) env GOEXE)
+EXE := $(shell $(GO) env GOEXE)
+BINARY := bin/runboxd$(EXE)
+CLI_BINARY := bin/runbox$(EXE)
+EXEC_BINARY := bin/runbox-exec$(EXE)
 
-.PHONY: build test test-race test-integration test-sdk-integration test-storage test-cluster test-policy test-soak admin-build test-admin fuzz vet fmt fmt-check check run \
+.PHONY: build package test test-race test-integration test-sdk-integration test-storage test-cluster test-policy test-soak admin-build test-admin fuzz vet fmt fmt-check check run \
 	docker docker-full docker-minimal docker-toolbox sdk-test sdk-python-test sdk-node-test website-build clean
 
 admin-build:
@@ -18,6 +21,11 @@ test-admin:
 
 build: admin-build
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) ./cmd/runboxd
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(CLI_BINARY) ./cmd/runbox
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(EXEC_BINARY) ./cmd/runbox-exec
+
+package: admin-build
+	$(GO) run ./deploy/packaging/pkgbuild --version $(VERSION) --out dist/packages
 
 test:
 	$(GO) test ./...
@@ -93,4 +101,4 @@ website-build:
 	cd website && npm ci && npm run build
 
 clean:
-	rm -rf bin .runbox website/dist website/.astro sdk/node/dist
+	rm -rf bin dist .runbox website/dist website/.astro sdk/node/dist

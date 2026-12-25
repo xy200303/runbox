@@ -13,6 +13,9 @@ import (
 type Route struct {
 	NodeID      string `json:"node_id"`
 	Endpoint    string `json:"endpoint"`
+	Isolation   string `json:"isolation,omitempty"`
+	OneShot     bool   `json:"one_shot,omitempty"`
+	Stateless   bool   `json:"stateless,omitempty"`
 	AccessToken string `json:"access_token"`
 	ExpiresIn   int    `json:"expires_in"`
 }
@@ -66,6 +69,9 @@ type NodeStatus struct {
 	Volume        *VolumeStatus    `json:"volume,omitempty"`
 	Container     *ContainerUsage  `json:"container,omitempty"`
 	Applied       *AdmissionLimits `json:"applied,omitempty"`
+	Schedulable   bool             `json:"schedulable"`
+	Local         bool             `json:"local,omitempty"`
+	Pool          *PoolStats       `json:"pool,omitempty"`
 }
 
 func (a *AdminClient) GetJoin(ctx context.Context) (JoinConfig, error) {
@@ -128,4 +134,17 @@ func (a *AdminClient) RelocateNode(ctx context.Context, id string, in Relocation
 }
 func (a *AdminClient) RemoveNode(ctx context.Context, id string) error {
 	return a.nodeAction(ctx, id, http.MethodDelete, "")
+}
+
+func (a *AdminClient) MigrateWorkspaces(ctx context.Context, sourceNodeID string, in WorkspaceMigration) (WorkspaceMigrationResult, error) {
+	var out WorkspaceMigrationResult
+	if !ValidNamespace(sourceNodeID) || !strings.HasPrefix(sourceNodeID, "node_") {
+		return out, BadRequest("invalid node ID")
+	}
+	data, err := json.Marshal(in)
+	if err != nil {
+		return out, err
+	}
+	err = a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/nodes/"+sourceNodeID+"/migrate", bytes.NewReader(data), &out)
+	return out, err
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 
@@ -25,16 +26,19 @@ import (
 )
 
 type Controller struct {
-	db       *gorm.DB
-	cache    cache.Cache
-	settings *settings.Service
-	id, url  string
-	seal     cipher.AEAD
-	signer   atomic.Pointer[signingKeys]
-	rotate   sync.Mutex
-	state    string
-	signals  sync.Map
-	monitor  monitorRequests
+	db           *gorm.DB
+	cache        cache.Cache
+	settings     *settings.Service
+	id, url      string
+	allowHTTP    bool
+	localNodeID  string
+	localHandler func(context.Context, string, Probe) (Report, error)
+	seal         cipher.AEAD
+	signer       atomic.Pointer[signingKeys]
+	rotate       sync.Mutex
+	state        string
+	signals      sync.Map
+	monitor      monitorRequests
 }
 
 func notReady() error {
@@ -45,9 +49,25 @@ func noKey() error {
 }
 
 func OpenController(db *gorm.DB, ephemeral cache.Cache, policy *settings.Service, opts config.Cluster, state string) (*Controller, error) {
-	c := &Controller{db: db, cache: ephemeral, settings: policy, url: opts.ControllerURL}
-	if opts.JoinKey != "" {
-		key, err := hex.DecodeString(opts.JoinKey)
+	c := &Controller{db: db, cache: ephemeral, settings: policy, url: opts.ControllerURL, allowHTTP: opts.AllowHTTPCluster}
+	joinKey := opts.JoinKey
+	if joinKey == "" && opts.Role == config.Primary {
+		autoPath := filepath.Join(state, "cluster-join.key")
+		if raw, err := os.ReadFile(autoPath); err == nil {
+			joinKey = string(raw)
+		} else if os.IsNotExist(err) {
+			var rnd [32]byte
+			if _, e := rand.Read(rnd[:]); e != nil {
+				return nil, e
+			}
+			joinKey = hex.EncodeToString(rnd[:])
+			if e := os.WriteFile(autoPath, []byte(joinKey), 0600); e != nil {
+				return nil, e
+			}
+		}
+	}
+	if joinKey != "" {
+		key, err := hex.DecodeString(joinKey)
 		if err != nil || len(key) != 32 {
 			return nil, noKey()
 		}
@@ -81,7 +101,11 @@ func OpenController(db *gorm.DB, ephemeral cache.Cache, policy *settings.Service
 			return nil, e
 		}
 		cluster = Cluster{Slot: 1, ID: "cluster_" + rand.Text(), Approval: "manual", Enabled: true, PublicKey: pub}
+		if opts.Role == config.Primary {
+			cluster.Approval = "auto"
+		}
 		c.setJoin(&cluster, opts.JoinToken)
+		cluster.SealedSeed = c.seal.Seal(nil, nil, priv.Seed(), []byte(cluster.ID+"/seed"))
 		f, e := os.OpenFile(c.keyPath(pub), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if e != nil {
 			return nil, errors.New("cannot initialize signing key, verify controller state volume")
@@ -106,6 +130,11 @@ func OpenController(db *gorm.DB, ephemeral cache.Cache, policy *settings.Service
 		return nil, notReady()
 	}
 	seed, err := os.ReadFile(c.keyPath(cluster.PublicKey))
+	if err != nil && c.seal != nil && len(cluster.SealedSeed) > 0 {
+		if unsealed, openErr := c.seal.Open(nil, nil, cluster.SealedSeed, []byte(cluster.ID+"/seed")); openErr == nil && len(unsealed) == ed25519.SeedSize {
+			seed, err = unsealed, nil
+		}
+	}
 	if err != nil || len(seed) != ed25519.SeedSize {
 		return nil, errors.New("controller signing key unavailable")
 	}
@@ -205,9 +234,9 @@ func (c *Controller) ChangeJoin(ctx context.Context, actor, request, action stri
 
 func (c *Controller) Join(ctx context.Context, token string, req Registration) (Membership, error) {
 	var out Membership
-	endpoint, err := config.Endpoint(req.Endpoint)
+	endpoint, err := config.EndpointWithScheme(req.Endpoint, c.allowHTTP)
 	vol, e := hex.DecodeString(req.VolumeID)
-	if err != nil || endpoint == c.url || e != nil || len(vol) != 16 || hex.EncodeToString(vol) != req.VolumeID || req.Version == "" || len(req.Version) > 64 || len(req.Features) > 256 {
+	if err != nil || (endpoint == c.url && c.localNodeID == "") || e != nil || len(vol) != 16 || hex.EncodeToString(vol) != req.VolumeID || req.Version == "" || len(req.Version) > 64 || len(req.Features) > 256 {
 		return out, sandbox.BadRequest("invalid worker endpoint, volume, version or features")
 	}
 	if req.Restore {

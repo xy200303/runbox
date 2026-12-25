@@ -6,7 +6,16 @@ description: 用 Docker 启动 Runbox，通过 curl、Python、Node.js 或 Go �
 
 准备好支持 Linux 容器的 Docker、Bash、OpenSSL 和 curl。以下命令在同一个终端中执行，以便后续请求读取密钥。
 
-## 1. 启动容器
+## 1. 安装宿主机服务或启动单容器
+
+在装有 Docker 的 Debian/Ubuntu 或 RHEL/Rocky/Fedora 主机上，可直接通过一键脚本安装 `runbox` 系统包。`runboxd` 启动后会在 `/etc/runbox/runboxd.env` 生成密钥，并在后台自动拉取 `xy200303/runbox:v0.5.0` 镜像：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox status
+```
+
+如果在本地开发机直接体验单容器模式，请运行以下命令：
 
 ```bash
 export RUNBOX_TOKEN="$(openssl rand -hex 32)"
@@ -21,22 +30,22 @@ docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
-  -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.1
+  -v runbox-050-data:/workspace \
+  xy200303/runbox:v0.5.0
 ```
 
 ```bash
 curl -fsS http://localhost:8099/health
-# {"status":"healthy","version":"v0.4.1","uptime_seconds":2}
+# {"status":"healthy","version":"0.5.0","uptime_seconds":2}
 ```
 
-上面使用固定版本的 full 镜像。其他标签提供不同的工具集。完整工具清单见[部署与加固](/guide/deploy)。
+上面默认使用固定版本的 full 镜像。宿主机模式下可随时运行 `sudo runbox pull minimal --save` 切换工具集。完整工具清单见[部署与加固](/guide/deploy)。
 
 | 版本标签 | 滚动标签 | 适合 |
 | --- | --- | --- |
-| `v0.4.1-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
-| `v0.4.1-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
-| `v0.4.1` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
+| `v0.5.0-minimal` | `latest-minimal` | 代码、文本、PDF 抽取 |
+| `v0.5.0-toolbox` | `latest-toolbox` | 编译、测试与代码检查 |
+| `v0.5.0` | `latest` | 中文 LaTeX、Office 文档与科学计算 |
 
 ## 2. 执行命令
 

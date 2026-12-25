@@ -185,6 +185,34 @@ func (m *Manager) Close(ctx context.Context, owner, id string) (sandbox.Session,
 		return sandbox.Session{}, canceled()
 	}
 }
+func (m *Manager) Count() int {
+	n := 0
+	m.live.Range(func(_, _ any) bool {
+		n++
+		return true
+	})
+	return n
+}
+
+func (m *Manager) CloseOwner(ctx context.Context, owner string) {
+	var targets []*process
+	m.live.Range(func(_, value any) bool {
+		p := value.(*process)
+		if p.owner == owner {
+			p.cancel()
+			targets = append(targets, p)
+		}
+		return true
+	})
+	for _, p := range targets {
+		select {
+		case <-p.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 func (m *Manager) Execute(ctx context.Context, owner, id, code string, timeout time.Duration) (sandbox.Result, error) {
 	var empty sandbox.Result
 	p, err := m.find(owner, id)

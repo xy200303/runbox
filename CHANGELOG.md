@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 — 2026-12-25
+
+- Split host management and container execution into `runbox` (host operations CLI and `.deb`/`.rpm` system package), `runboxd` (host `systemd` daemon), and `runbox-exec` (stateless container executor listening only on bind-mounted Unix Domain Socket `exec.sock`).
+- Orchestrate a 3-tier local Docker container pool on each host: `shared` warm multi-tenant containers (`0700` per-identity isolation), `dedicated` per-identity containers with automatic idle reaping and Wake-on-Traffic, and `ephemeral` one-shot containers supporting `--network=none`, optional gVisor (`runsc`), and a pre-warmed stateless container pool. Automatically pull the matching `full` sandbox image on first host startup.
+- Keep a single host business port (`:8099`) with zero-buffer UDS streaming for commands, sessions, jobs, text edits, WebSocket terminals, and `/mcp`, while serving `/v1/transfers` (`Presign`), `/v1/path`, `/v1/files/batch`, `/v1/archive`, and `/v1/workspace` directly on host disk without waking sleeping containers.
+- Support zero-dependency multi-host clusters with `--role=primary` backed by built-in SQLite and in-memory state (schedulable by default), multi-primary HA on PostgreSQL and Redis, and host-to-host streaming workspace live migration (`POST /admin/v1/nodes/:id/migrate`).
+- Add per-client container tier selection (`WithIsolation`, `WithStatelessEphemeral` / `with_isolation` / `withIsolation`), single-use `one_shot` route handling, and workspace migration APIs across the Go, Python, and Node.js SDKs and Runbox Admin.
+
 ## 0.4.1 — 2026-12-23
 
 - Upload and download directly from a browser using single-use, short-lived URLs. Issue a link with `Client.Presign` in Go or `Client.presign` in Python and Node.js. The business token and Worker JWT stay on your backend. Existing transfer credentials still work.

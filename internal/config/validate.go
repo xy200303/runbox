@@ -66,6 +66,15 @@ func (c Config) Validate() error {
 	if c.SweepInterval <= 0 {
 		return fmt.Errorf("RUNBOX_SWEEP_INTERVAL must be positive")
 	}
+	if c.Pool.WarmPoolSize < 0 || c.Pool.WarmPoolSize > 64 {
+		return fmt.Errorf("RUNBOX_WARM_POOL_SIZE must be 0..64")
+	}
+	if c.Pool.IdleTTL <= 0 {
+		return fmt.Errorf("RUNBOX_DEDICATED_IDLE_TTL must be positive")
+	}
+	if c.Pool.ContainerMemMB < 64 || c.Pool.ContainerPIDs < 16 {
+		return fmt.Errorf("container memory (>=64MB) and pids (>=16) limits are invalid")
+	}
 	return c.Runner.Validate()
 }
 

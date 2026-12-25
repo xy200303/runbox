@@ -19,13 +19,24 @@
 
 # Runbox
 
-Runbox gives AI agents **persistent Linux workspaces** in one self-hosted Docker container. An agent can write a script, run tests, reconnect later and download a PDF from the same workspace. Each identity gets a Linux UID, private files and its own package directories. Start on one host with SQLite or route clients directly to multiple Workers.
+Runbox gives AI agents **persistent Linux workspaces** managed by a lightweight host daemon (`runboxd`) and local 3-tier sandbox containers (`runbox-exec`). An agent can write scripts, run tests, reconnect later and download a PDF from the same workspace. Each identity gets a Linux UID, `0700` private workspace root and its own package directories. Choose between a `shared` warm container, a `dedicated` per-identity container with idle reaping and Wake-on-Traffic, or a one-shot `ephemeral` container (`--network=none`, optional gVisor `runsc` and pre-warmed standby pool). Start on one host or scale out to a zero-dependency SQLite cluster where clients stream files directly to the assigned host disk.
 
 Use it for internal coding assistants, document pipelines and semi-trusted automation. **Identities share the host kernel and container namespaces.** Put hostile workloads behind a stronger isolation boundary. [Security model](docs/security.md)
 
 [How Runbox works](https://runbox.xyun.dev/en/guide/architecture) · Standalone and cluster diagrams, request flow and recovery.
 
 ## Quick start
+
+### Option A: One-line host package install (`apt` / `dnf` / `yum`)
+
+On a Debian/Ubuntu or RHEL/Rocky/Fedora Linux host with Docker installed, install the `runbox` package (`runbox` CLI + `runboxd` systemd service). On first startup `runboxd` generates bootstrap tokens in `/etc/runbox/runboxd.env` and pulls `xy200303/runbox:v0.5.0` automatically:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox status
+```
+
+### Option B: Single Docker container
 
 Start the full image on loopback using Docker with Linux containers, Bash, OpenSSL and curl. Keep the shell open for the next two requests.
 
@@ -42,8 +53,8 @@ docker run -d --name runbox \
   -p 127.0.0.1:8099:8099 \
   --cpus 2 --memory 2g --pids-limit 256 \
   -e RUNBOX_TOKEN \
-  -v runbox-040-data:/workspace \
-  xy200303/runbox:v0.4.1
+  -v runbox-050-data:/workspace \
+  xy200303/runbox:v0.5.0
 
 curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8099/ready
 ```
@@ -109,15 +120,15 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. Use `G
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.4.1-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.4.1-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.4.1` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.5.0-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.5.0-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.5.0` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
-The variants share an API. Rolling tags are `latest-minimal`, `latest-toolbox` and `latest`. See [installed tools](docs/toolchain.md) or [build from source](docs/deployment.md).
+The variants share an API. Rolling tags are `latest-minimal`, `latest-toolbox` and `latest`. Switch the host pool image anytime with `sudo runbox pull minimal --save`. See [installed tools](docs/toolchain.md) or [build from source](docs/deployment.md).
 
 ## Operate Runbox
 
-Run `docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build` with a private `.env`. Use a fresh v0.4 volume. The [Admin](https://runbox.xyun.dev/en/guide/operations) and management API use a separate listener and admin token. Configure the gateway, create scoped tokens, approve Workers and copy a join command. [Cluster routing](https://runbox.xyun.dev/en/guide/cluster) keeps commands and files on the assigned Worker.
+Host deployments run `runboxd` on `:8099` (bare-disk fast file/Presign transfers plus local Unix Domain Socket streaming into `exec.sock`) and the [Admin](https://runbox.xyun.dev/en/guide/operations) listener on `127.0.0.1:8100`. Set `RUNBOX_ROLE=primary` to run a zero-dependency SQLite cluster master that also executes workloads locally, enroll additional compute hosts with `sudo runbox join <primary-url> --token <join-token> --advertise <worker-url> --restart`, and live-migrate workspaces host-to-host with `runbox relocate`. Switch to PostgreSQL and Redis when deploying multi-primary high availability. [Cluster routing](https://runbox.xyun.dev/en/guide/cluster) keeps commands and files directly on the assigned host.
 
 ## Performance and limits
 
@@ -129,6 +140,6 @@ The gateway defaults to caller-controlled parallelism. Configure node or identit
 
 ## Development
 
-The Go service starts in [cmd/runboxd](cmd/runboxd). See [internal](internal) for execution and storage, [deploy](deploy) for image definitions and [website](website) for the bilingual Fumapress site. Run `make check` before opening a pull request.
+The Go binaries start in [cmd/runboxd](cmd/runboxd) (host daemon), [cmd/runbox](cmd/runbox) (host CLI) and [cmd/runbox-exec](cmd/runbox-exec) (stateless UDS container executor). See [internal](internal) for pool orchestration, execution and storage, [deploy](deploy) for image definitions and `.deb`/`.rpm` packaging, and [website](website) for the bilingual Fumapress site. Run `make check` before opening a pull request.
 
 [Architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [MIT license](LICENSE)

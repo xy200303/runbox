@@ -1,8 +1,40 @@
 import type { GatewayStats, AdmissionLimits, Overview, VolumeStatus } from './index.js'
 
+export type IsolationTier = 'shared' | 'dedicated' | 'ephemeral'
+
+export interface PoolStats {
+  docker_available: boolean
+  gvisor_available: boolean
+  image: string
+  image_ready: boolean
+  image_pulling?: boolean
+  image_error?: string
+  shared_ready: number
+  dedicated_active: number
+  ephemeral_active: number
+  warm_standby: number
+  warm_target: number
+}
+
+export interface WorkspaceMigration {
+  target_node_id: string
+  namespace?: string
+  identity_hash?: string
+}
+
+export interface WorkspaceMigrationResult {
+  source_node_id: string
+  target_node_id: string
+  moved: number
+  bytes: number
+}
+
 export interface Route {
   node_id: string
   endpoint: string
+  isolation?: IsolationTier
+  one_shot?: boolean
+  stateless?: boolean
   access_token: string
   expires_in: number
 }
@@ -35,6 +67,9 @@ export interface NodeStatus {
   volume?: VolumeStatus
   container?: NonNullable<Overview['node']>['container']
   applied?: AdmissionLimits
+  schedulable?: boolean
+  local?: boolean
+  pool?: PoolStats
 }
 
 export function nodePath(id: string): string {
@@ -42,8 +77,9 @@ export function nodePath(id: string): string {
   return '/admin/v1/nodes/' + id
 }
 
-export function origin(value: string): string {
-  if (typeof value !== 'string' || !/^https:\/\/[^\\/?#@\s]+$/.test(value)) {
+export function origin(value: string, allowHttp = false): string {
+  const pattern = allowHttp ? /^https?:\/\/[^\\/?#@\s]+$/ : /^https:\/\/[^\\/?#@\s]+$/
+  if (typeof value !== 'string' || !pattern.test(value)) {
     throw new Error('expected an HTTPS origin')
   }
   const url = new URL(value)
@@ -56,28 +92,54 @@ export class Routes {
   private readonly entries = new Map<string, { refresh: number; route: Route }>()
   private readonly pending = new Map<string, Promise<Route>>()
 
-  constructor(private readonly controller: string) {}
+  constructor(
+    private readonly controller: string,
+    private readonly allowHttp = false,
+  ) {}
 
-  async resolve(key: string, lookup: () => Promise<Route>): Promise<Route> {
+  private validate(route: Route): Route {
+    const ttl = route.expires_in
+    const endpointOrigin = origin(route.endpoint, this.allowHttp)
+    const sameOriginOk = endpointOrigin === this.controller && typeof route.node_id === 'string' && route.node_id.startsWith('node_primary_')
+    if (
+      !route.node_id ||
+      typeof route.access_token !== 'string' ||
+      !/^\S+$/.test(route.access_token) ||
+      !Number.isInteger(ttl) ||
+      ttl <= 0 ||
+      ttl > 86400 ||
+      (endpointOrigin === this.controller && !sameOriginOk)
+    ) {
+      throw new Error('invalid cluster route')
+    }
+    return route
+  }
+
+  async resolve(key: string, lookup: () => Promise<Route>, bypassCache = false): Promise<Route> {
+    if (bypassCache) {
+      const route = this.validate(await lookup())
+      return { ...route }
+    }
     const start = performance.now()
     const cached = this.entries.get(key)
     if (cached && cached.refresh > start) return { ...cached.route }
     let pending = this.pending.get(key)
     if (!pending) {
-      pending = lookup().then(route => {
-        const ttl = route.expires_in
-        if (!route.node_id || typeof route.access_token !== 'string' || !/^\S+$/.test(route.access_token) ||
-            !Number.isInteger(ttl) || ttl <= 0 || ttl > 86400 || origin(route.endpoint) === this.controller) {
-          throw new Error('invalid cluster route')
-        }
-        const refresh = start + (ttl - Math.min(30, ttl / 5)) * 1000
-        this.entries.set(key, { refresh, route })
-        if (this.entries.size > 4096) this.entries.delete(this.entries.keys().next().value!)
-        return route
-      }).finally(() => this.pending.delete(key))
+      pending = lookup()
+        .then((raw) => {
+          const route = this.validate(raw)
+          if (!route.one_shot && !route.stateless) {
+            const ttl = route.expires_in
+            const refresh = start + (ttl - Math.min(30, ttl / 5)) * 1000
+            this.entries.set(key, { refresh, route })
+            if (this.entries.size > 4096) this.entries.delete(this.entries.keys().next().value!)
+          }
+          return route
+        })
+        .finally(() => this.pending.delete(key))
       this.pending.set(key, pending)
     }
-    return { ...await pending }
+    return { ...(await pending) }
   }
 
   forget(key: string, token: string): void {

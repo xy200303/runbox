@@ -35,6 +35,7 @@ type NodeResources struct {
 	UploadBytes        int64           `json:"upload_bytes"`
 	DownloadBytes      int64           `json:"download_bytes"`
 	Container          *ContainerUsage `json:"container,omitempty"`
+	Pool               *PoolStats      `json:"pool,omitempty"`
 }
 
 // Missing values indicate unavailable counters or unlimited ceilings.

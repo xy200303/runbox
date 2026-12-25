@@ -32,7 +32,8 @@ COPY --from=admin-build /admin/assets/dist/ admin/assets/dist/
 COPY sdk/go/ sdk/go/
 ARG VERSION=dev
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runboxd ./cmd/runboxd \
+ && CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/runbox-exec ./cmd/runbox-exec
 
 FROM debian:${DEBIAN_VERSION} AS minimal
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -69,4 +70,5 @@ COPY deploy/healthcheck.sh /usr/local/lib/runbox/healthcheck.sh
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD ["sh", "/usr/local/lib/runbox/healthcheck.sh"]
 COPY --from=build /out/runboxd /usr/local/bin/runboxd
+COPY --from=build /out/runbox-exec /usr/local/bin/runbox-exec
 ENTRYPOINT ["/usr/local/bin/tini", "--", "/usr/local/bin/runboxd"]
