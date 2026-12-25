@@ -23,9 +23,9 @@ description: 从上传 LaTeX 文件到下载 PDF，图解 Runbox 的单机与集
 <Architecture lang="zh" />
 
 - **业务后端**使用 `Client`。它知道正在登录的人是谁，负责把网站里的用户和项目映射为 Runbox 身份。
-- **Controller** 保存身份和 Worker 的对应关系。首次访问时分配节点，后续访问时找到原节点，给 SDK 返回短期有效的访问凭证。
-- **Worker** 是实际运行 Linux 命令的机器。编译器在这里运行，源文件和 PDF 也保存在这里。文件上传下载、命令输出、终端输入都直接往返于客户端和 Worker。
-- **Admin** 是管理入口。运维人员可以在网页上改策略、看运行情况、管理 Token 和批准节点。其他平台使用 `AdminClient` 调用同一套管理 API。编译一份报告不需要 Admin 权限。
+- **Primary / Controller** 保存身份与执行宿主机的对应关系。单主 `primary` 默认使用内置 SQLite 与进程内存缓存，同时默认作为本机计算节点参与调度；多主无状态高可用再切换为 PostgreSQL 与 Redis。首次访问时分配宿主机，后续访问时返回原节点地址和短期 JWT。
+- **Worker** 是运行沙箱工作负载的宿主机。`runboxd` 在 `:8099` 直接读写本地磁盘上的源文件和 PDF，并通过 `exec.sock` 驱动本机三态容器池运行编译器。文件流、命令输出、终端输入均在客户端与归属宿主机之间直连往返。
+- **Admin** 是管理入口。运维人员可以在网页上配置三级容器隔离策略、查看容器池状态、管理 Token、批准节点与触发在线热迁移。其他平台使用 `AdminClient` 调用同一套管理 API。编译一份报告不需要 Admin 权限。
 
 ### 单机和集群如何选择
 
@@ -62,9 +62,9 @@ Runbox 把身份和可选的命名空间按固定规则计算成目录名。同�
 
 ### 第二步，找到实际执行的机器
 
-以两台 Worker 为例。Alice 第一次访问时，Controller 从已批准、健康且满足要求的节点中选出一台，假设是 Worker B。它保存这次分配，把 B 的 HTTPS 地址和短期 JWT 返回给后端 SDK。
+以两台计算节点为例。Alice 第一次访问时，Primary（或 Controller）从已批准、健康且满足要求的宿主机中选出一台，假设是节点 B。它保存这次分配，把 B 的地址和短期 JWT 返回给后端 SDK。
 
-SDK 缓存这条路由。接下来上传、编译和下载都直接连接 B。路由快到期时，SDK 再向 Controller 刷新。只要原分配没变，刷新后还是 B。新增 Worker C 可以接收新的身份，Alice 的文件仍留在 B。
+SDK 缓存这条路由。接下来上传、编译和下载都直接连接 B 的 `:8099` 端口。路由快到期时，SDK 再刷新凭证；若单次请求指定了 `ephemeral` 一次性隔离（`one_shot` 路由），SDK 会在用完后自动失效单次路由。新增节点 C 后可接收新身份，Alice 的既有文件仍留在 B。
 
 <CallFlow kind="cluster" lang="zh" />
 
@@ -121,18 +121,19 @@ HTTP、WebSocket 和 MCP 是应用与 Runbox 通信的方式。MCP 允许 Agent 
 
 **并发数和资源用量是两个问题。** 一条编译命令也可能占用大量内存。可以在 [Admin](/guide/operations) 给全局、命名空间或具体身份配置资源策略。默认并发值 0 表示不设并行上限，队列值 0 表示繁忙时不排队。启用并发限制后，如果没有可用位置也不能排队，请求会收到 `409 busy`。
 
-容器的内存、CPU 和进程数限制保护整台宿主机。要进一步按身份限制资源，需要主机提供 cgroup v2 委派。网络策略和限速还需要 eBPF 支持。默认 Compose 没有开启这些能力。不同工作区共享 Linux 内核，运行互不信任的代码时还要规划更强的隔离层。[部署与加固](/guide/deploy)
+容器的内存、CPU 和进程数限制保护整台宿主机。半可信任务可使用默认 `shared` 常驻容器或 `dedicated` 每身份独立容器；运行不可信代码时，应在策略或 SDK 请求中切换为 `ephemeral` 一次性断网容器，并在宿主机启用 gVisor（`runsc`）运行时。若需在容器内进一步按身份限制内核资源与带宽，宿主机还需提供 cgroup v2 委派与 eBPF 支持。[部署与加固](/guide/deploy)
 
-## 断线、重启和节点离线的区别
+## 断线、重启、在线热迁移与节点离线
 
 | 发生了什么 | 文件和任务会怎样 | 调用方怎么处理 |
 | --- | --- | --- |
 | 网页关闭 | 文件仍在。已受理的后台任务可以继续 | 用任务 ID 查状态。丢失命令响应时，先核对结果再决定是否重试 |
 | 服务重启，原卷仍在 | 文件与用户映射保留，内存里的会话、终端和任务状态结束 | 重新连接，按路径检查文件，重建会话 |
-| Worker B 离线 | 文件仍在 B 的卷上。系统不会把 Alice 静默切到空目录 | 优先恢复 B。更换节点时先停止原节点写入，再恢复整卷 |
-| 卷丢失 | Controller 中的分配记录无法还原 PDF | 从文件备份恢复，核对卷标记、UID 映射和实际文件 |
+| 计划内节点维护 | 源宿主机排空在途容器后，将工作区压缩流式传至目标节点并原子切换路由 | 在 Admin 点击“热迁移”或执行 `sudo runbox relocate` |
+| Worker B 意外断电离线 | 文件仍在 B 的卷上。系统不会把 Alice 静默切到空目录 | 优先恢复 B。更换机器时先隔离原节点写权限，再离线恢复整卷 |
+| 卷丢失 | 主节点中的分配记录无法还原 PDF | 从文件备份恢复，核对卷标记、UID 映射和实际文件 |
 
-因此，部署时要备份实际存放数据的卷。集群的 PostgreSQL 也需要备份，保留节点归属、策略和授权记录。具体操作见[加入与恢复 Worker](/guide/cluster)和[排查常见故障](/guide/troubleshooting)。
+因此，部署时要备份各宿主机存放数据的目录或数据卷，以及主节点的 SQLite（`state/runbox.db`）或 PostgreSQL 数据库，保留节点归属、策略和授权记录。具体操作见[加入、热迁移与恢复节点](/guide/cluster)和[排查常见故障](/guide/troubleshooting)。
 
 ## 代码从哪里看
 
@@ -148,4 +149,4 @@ HTTP、WebSocket 和 MCP 是应用与 Runbox 通信的方式。MCP 允许 Agent 
 | 文件系统、GORM 数据库和缓存 | `internal/workspace`、`internal/fileops`、`internal/store`、`internal/infrastructure` |
 | 管理页面、SDK、镜像与 `.deb`/`.rpm` 打包 | `admin`、`sdk`、`deploy` |
 
-[打开源码](https://github.com/xy200303/runbox) · [阅读设计方案](https://github.com/xy200303/runbox/blob/main/docs/design-v0.4.0.zh-CN.md)
+[打开源码](https://github.com/xy200303/runbox) · [阅读架构说明](https://github.com/xy200303/runbox/blob/main/docs/architecture.md)

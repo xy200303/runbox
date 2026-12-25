@@ -92,8 +92,9 @@ func main() {
 }
 ```
 
-## 换成自己的用户和集群
+## 换成自己的用户、容器形态和集群
 
 - 单标识模式下，Python 和 Node.js 省略 `namespace`，Go 用 `runbox.NewIdentity("alice")`。上面的 `acme/alice` 和单独的 `alice` 对应两个目录。[身份如何定位工作区](/guide/identity)
 - Python 构造参数 `identity` 直接传字符串。Go 传 `Identity` 对象。长时间运行的后端可按身份复用客户端，复用连接时保持身份不变。
-- 多节点时把业务地址改成 Controller 的 HTTPS 地址，打开集群模式。Admin 仍连接独立的管理入口。[查看选路时序图](/guide/cluster)
+- 需要切换宿主机容器隔离形态时，无需重建底层连接池：Python 调用 `sandbox.with_isolation("dedicated")` 或 `sandbox.with_stateless_ephemeral()`，Node.js 调用 `sandbox.withIsolation('dedicated')` 或 `sandbox.withStatelessEphemeral()`，Go 调用 `sandbox.WithIsolation(runbox.IsolationDedicated)` 或 `sandbox.WithStatelessEphemeral()`。
+- 多节点时把业务地址改成 Primary（或 Controller）的地址并开启集群模式（`cluster=True` / `cluster: true` / `Cluster: true`）。Admin 仍连接独立的管理入口。[查看选路时序图](/guide/cluster)

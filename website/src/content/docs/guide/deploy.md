@@ -8,12 +8,15 @@ description: 卷布局、能力集、反向代理、资源上限，以及 egress
 
 ## 宿主机系统包与镜像构建
 
-使用一键安装脚本在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/Fedora（`.rpm`）上安装：
+使用一键安装脚本在 Debian/Ubuntu（`.deb`）或 RHEL/Rocky/Fedora（`.rpm`）上启动双语交互向导（也可传入 `-y` 执行非交互安装）：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox status
 sudo runbox doctor
 ```
+
+日常启停与模式切换直接通过 `runbox` 命令完成：`sudo runbox start|stop|restart|logs -f`、`sudo runbox setup`、`sudo runbox mode`、`sudo runbox cluster init`、`sudo runbox token --raw`。
 
 宿主机首次启动会自动拉取同版本的 `full` 镜像（`xy200303/runbox:v0.5.0`）。你可以随时执行 `sudo runbox pull minimal --save` 切换默认池镜像，也可在仓库根目录运行 `make package` 从源码交叉编译 `.deb` 与 `.rpm` 安装包，或自建沙箱镜像：
 
@@ -29,21 +32,34 @@ docker build -f deploy/Dockerfile.full -t runbox:full .
 | toolbox | 在 minimal 上增加编译器、开发头文件、pytest、Black、TypeScript 和 Prettier |
 | full | 在 toolbox 上增加 LibreOffice、Pandoc、科学计算库、中文字体、XeLaTeX、latexmk |
 
-## 数据卷
+## 数据目录与 gVisor 运行时
 
-每个实例独占一个 `RUNBOX_ROOT` 数据卷。单机默认布局如下。
+每个宿主机实例独占一个 `RUNBOX_ROOT` 数据目录（系统包默认为 `/var/lib/runbox`，单容器模式为 `/workspace`）：
 
 ```text
-/workspace/
+/var/lib/runbox/
 ├── .runbox-volume               卷标识
-├── workspaces/<identity-key>/   各身份的工作区
+├── workspaces/<identity-key>/   各身份的 0700 工作区（父目录 0711）
 └── state/
-    ├── runbox.db                身份、UID、元数据（SQLite，WAL）
+    ├── runbox.db                身份、UID、节点分配与元数据（SQLite，WAL）
     ├── runbox.db-wal
     └── runbox.db-shm
 ```
 
-一起备份卷标记、工作区和状态。SQLite 在 WAL 模式下运行时，直接拷贝主文件可能拿到不一致的快照。请先停止服务，或使用 SQLite 的在线备份接口复制。
+一起备份卷标记、工作区和状态。SQLite 在 WAL 模式下运行时，直接拷贝主文件可能拿到不一致的快照。请先运行 `sudo runbox stop`，或使用 SQLite 的在线备份接口复制。
+
+若要在 `ephemeral` 一次性容器中启用 gVisor（`runsc`），请在宿主机 `/etc/docker/daemon.json` 中允许挂载目录内创建 Unix 域套接字，重载 Docker 后用 `sudo runbox doctor` 确认 `gVisor` 已就绪：
+
+```json
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/local/bin/runsc",
+      "runtimeArgs": ["--host-uds=create"]
+    }
+  }
+}
+```
 
 ## 包管理器镜像
 
@@ -101,4 +117,4 @@ security_opt:
 
 ## 版本升级
 
-v0.4 需要新的数据卷与数据库。先备份旧实例，再通过文件接口按新身份导入所需数据。扩展到多个 Worker 时参阅[集群部署](/guide/cluster)。
+从 v0.4.x 升级到 v0.5.0 直接兼容原有 SQLite/PostgreSQL 数据库与工作区目录结构，启动时会自动将各身份子目录权限收紧为 `0700`。从 v0.3 或更旧版本迁移仍需使用全新的数据目录与数据库。已有单机实例需要横向扩容时，执行 `sudo runbox cluster init --advertise https://node1.example.com:8099 --restart` 即可原地无损升级为集群主节点，详见[集群部署](/guide/cluster)。

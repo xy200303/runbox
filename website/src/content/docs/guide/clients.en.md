@@ -92,8 +92,9 @@ func main() {
 }
 ```
 
-## Adapt the examples
+## Adapt for identities, isolation tiers and clusters
 
 - For an unscoped identity, omit `namespace` in Python and Node.js or use `runbox.NewIdentity("alice")` in Go. [Identity and workspaces](/en/guide/identity) explains why this opens a different directory.
 - Python takes an identity string at construction. Go accepts an Identity object. Reuse clients for a given identity to reuse connections.
-- For multiple nodes, set the execution URL to the HTTPS Controller and enable cluster mode. Keep the Admin URL separate. [See the routing diagram](/en/guide/cluster).
+- Select a container pool tier without opening a new connection pool: `sandbox.with_isolation("dedicated")` or `sandbox.with_stateless_ephemeral()` in Python, `sandbox.withIsolation('dedicated')` or `sandbox.withStatelessEphemeral()` in Node.js, and `sandbox.WithIsolation(runbox.IsolationDedicated)` or `sandbox.WithStatelessEphemeral()` in Go.
+- For multiple hosts, set the execution URL to the Primary (or Controller) and enable cluster mode (`cluster=True` / `cluster: true` / `Cluster: true`). Keep the Admin URL separate. [See the routing diagram](/en/guide/cluster).

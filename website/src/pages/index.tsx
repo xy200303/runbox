@@ -40,8 +40,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
           </a>
           <h1>{en ? <>A code sandbox<br />for <em>AI agents</em></> :
             <>AI Agent 的<br /><em>持久化</em>代码沙箱</>}</h1>
-          <p>{en ? 'Give every agent a persistent Linux workspace to edit code, run tests and build documents. Start with Docker and scale to multiple Workers.' :
-            '用 Docker 启动独立的 Linux 工作区。写代码、跑测试、编译文档，重连后文件和依赖都在。需要扩容时，SDK 可直连多个 Worker。'}</p>
+          <p>{en ? 'Give every agent a persistent Linux workspace backed by bare-disk fast file channels and a 3-tier container pool. Start on one host and promote in-place to a zero-dependency SQLite cluster.' :
+            '通过宿主机裸盘高速文件通道与三态容器池，为每个身份提供独立的 Linux 工作区。单机开箱即用，随时一条命令无损升级为内置 SQLite 多机集群。'}</p>
           <div className="rb-actions">
             <a className="rb-primary" href={guide + '/quickstart'}>
               {en ? 'Get started' : '快速开始'}<ArrowRight size={17} />
@@ -67,8 +67,8 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         <div>
           <span className="rb-kicker">SDK</span>
           <h2>{en ? 'Two requests. One workspace.' : '两次调用，同一个工作区'}</h2>
-          <p>{en ? 'Start the container, then install an SDK in your project. Write a Python script with one request and run it with the next. You should see 42.' :
-            '先启动容器并安装 SDK。第一次请求写入 Python 脚本，第二次请求直接运行它，得到 42。'}</p>
+          <p>{en ? 'Install the host service or start a container, then install an SDK in your project. Write a Python script with one request and run it with the next. You should see 42.' :
+            '装好宿主机服务或容器后，在项目里安装 SDK。第一次请求写入 Python 脚本，第二次请求直接运行它，得到 42。'}</p>
           <p>{en ? 'Use HTTP for file transfers, WebSocket for terminals and MCP for agent tools.' :
             '文件传输用 HTTP，交互终端用 WebSocket，也可以通过 MCP 接入智能体。'}</p>
           <a className="rb-link" href={guide + '/quickstart'}>{en ? 'Follow the quick start' : '查看完整接入步骤'}<ArrowRight size={16} /></a>
@@ -95,9 +95,9 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
       </section>
 
       <aside className="rb-boundary">
-        <strong>{en ? 'Deployment boundary' : '部署边界'}</strong>
-        <p>{en ? 'Designed for internal agents and semi-trusted tasks. Workspaces use separate Linux UIDs and share a kernel. Use a stronger isolation layer for hostile workloads.' :
-          '适用于内部智能体和半可信任务。每个工作区使用独立的 Linux UID，各身份共享内核。运行互不信任的租户代码时，需要额外的隔离层。'}</p>
+        <strong>{en ? 'Three isolation tiers' : '三级隔离边界'}</strong>
+        <p>{en ? 'Default shared containers isolate identities via Linux UIDs and 0700 roots. Switch per policy or request to dedicated containers (idle reaping + Wake-on-Traffic) or one-shot ephemeral containers (--network=none and optional gVisor runsc) for untrusted code.' :
+          '默认 shared 容器通过独立 Linux UID 与 0700 目录隔离半可信任务；可按策略或单次请求切为 dedicated 独占容器（空闲回收、流量唤醒），或对不可信代码启用 ephemeral 一次性断网容器（支持 gVisor runsc）。'}</p>
         <a className="rb-link" href={guide + '/deploy'}>{en ? 'Deployment guide' : '部署与加固'}<ArrowRight size={16} /></a>
       </aside>
 

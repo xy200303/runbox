@@ -6,14 +6,15 @@ description: Compare the three Runbox images, persist SQLite and workspaces, con
 
 ## Host package and Docker images
 
-Install the `runbox` package (`runbox` CLI + `runboxd` systemd service) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/Fedora (`.rpm`):
+Install the `runbox` package (`runbox` CLI + `runboxd` systemd service) on Debian/Ubuntu (`.deb`) or RHEL/Rocky/Fedora (`.rpm`) via the bilingual interactive wizard (or pass `-y` for unattended automation):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.sh | sudo sh
+sudo runbox status
 sudo runbox doctor
 ```
 
-On first startup `runboxd` automatically pulls `xy200303/runbox:v0.5.0`. Switch variants anytime with `sudo runbox pull minimal --save`, or build `.deb` and `.rpm` packages from source with `make package`.
+Manage the host lifecycle directly through `runbox`: `sudo runbox start|stop|restart|logs -f`, `sudo runbox setup`, `sudo runbox mode`, `sudo runbox cluster init`, and `sudo runbox token --raw`. On first startup `runboxd` automatically pulls `xy200303/runbox:v0.5.0`. Switch variants anytime with `sudo runbox pull minimal --save`, or build `.deb` and `.rpm` packages from source with `make package`.
 
 | Pinned tag | Rolling tag | Contents |
 | --- | --- | --- |
@@ -27,11 +28,22 @@ Use [xy200303/runbox](https://hub.docker.com/r/xy200303/runbox/tags) with the [D
 docker build -f deploy/Dockerfile.toolbox -t runbox:toolbox .
 ```
 
-## Preserve state
+## Preserve state and enable gVisor
 
-Mount a dedicated volume at `/workspace`. Keep `.runbox-volume`, `workspaces/` and `state/` together. Stop the service for a consistent cold backup or use SQLite's backup API with a coordinated filesystem snapshot. Copying only a live `runbox.db` can omit WAL data.
+Each host owns a dedicated `RUNBOX_ROOT` directory (`/var/lib/runbox` for Linux packages, `/workspace` for single-container runs). Keep `.runbox-volume`, `workspaces/` (`0711` parent with `0700` per-identity roots) and `state/` (`0700`) together. Stop the service (`sudo runbox stop`) for a consistent cold backup or use SQLite's online backup API with a coordinated filesystem snapshot.
 
-The runner starts as root and drops to each identity's UID. Keep the read-only root filesystem, restricted capabilities and temporary mount from the quick start. Limit CPU, memory and process count at the container level. Use the [Admin](/en/guide/operations) to set identity limits on nodes with cgroup delegation.
+Container executors start as root and drop to each identity's UID with a read-only root filesystem, restricted capabilities and `/tmp` tmpfs. To run `ephemeral` containers under gVisor (`runsc`), enable `--host-uds=create` in `/etc/docker/daemon.json`, reload Docker and verify with `sudo runbox doctor`:
+
+```json
+{
+  "runtimes": {
+    "runsc": {
+      "path": "/usr/local/bin/runsc",
+      "runtimeArgs": ["--host-uds=create"]
+    }
+  }
+}
+```
 
 ## Configure the gateway
 
@@ -42,6 +54,6 @@ The runner starts as root and drops to each identity's UID. Keep the read-only r
 
 ## Monitor and upgrade
 
-Use `GET /ready` for readiness and authenticated `GET /metrics` for Prometheus. Set `RUNBOX_LOG_FORMAT=json` to correlate request IDs. Drain jobs before upgrades. Use a fresh database and volume when upgrading from v0.3. Export and reimport files under the correct identities. Jobs, interpreter sessions and in-memory logs end on restart. See [cluster deployment](/en/guide/cluster) for multi-node routing.
+Use `GET /ready` for readiness and authenticated `GET /metrics` for Prometheus. Set `RUNBOX_LOG_FORMAT=json` to correlate request IDs. Upgrades from v0.4.x to v0.5.0 keep the existing database and workspace layout in place (tightening identity directories to `0700` on startup); only upgrades from v0.3 or earlier require a fresh volume. Promote any standalone host in-place to a cluster Primary with `sudo runbox cluster init`. See [cluster deployment](/en/guide/cluster) for multi-host routing and live migration.
 
 [Production checklist](https://github.com/xy200303/runbox/blob/main/docs/production.md)

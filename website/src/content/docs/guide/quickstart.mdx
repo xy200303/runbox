@@ -188,7 +188,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-构建后，先通过 `GET /v1/capabilities` 确认服务端能力。文本编辑、后台任务、WebSocket 和 MCP 的示例使用 0.4.0 或更高版本的服务端和 SDK。
+构建后，先通过 `GET /v1/capabilities` 确认服务端能力；也可以在仓库根目录执行 `make package` 直接生成 `.deb` 与 `.rpm` 宿主机安装包。
 
 ## 下一步
 

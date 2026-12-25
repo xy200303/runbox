@@ -15,13 +15,13 @@ Alice wants to upload a 5 MiB PDF to `inbox/report.pdf` in her workspace.
 
 The first option uses [SDK streaming](/en/guide/files) without a temporary file. The second follows the familiar [COS presigned URL](https://cloud.tencent.com/document/product/436/35153) workflow. Runbox verifies its own signature format.
 
-> Presigned URLs require the v0.4.1 server and SDK or later. Single-use bearer credentials from v0.4.0 still work. Check `features.presigned_urls` at `/v1/capabilities` on the data node.
+> Presigned URLs stream directly through the assigned host's bare-disk file channel on `:8099` without passing bytes through your backend or waking sleeping `dedicated` containers. Check `features.presigned_urls` at `/v1/capabilities` on the data node.
 
 ## Who authorizes the upload?
 
 <CallFlow kind="transfer" lang="en" />
 
-On first use the SDK also [resolves the Worker at the Controller](/en/guide/cluster). The backend keeps the business token, Worker JWT and full route private. Only the signed URL reaches the browser.
+On first use the SDK also [resolves the assigned host at the Primary or Controller](/en/guide/cluster). The backend keeps the business token, Worker JWT and full route private. Only the signed URL reaches the browser.
 
 ## Step 1. Issue a URL on your backend
 

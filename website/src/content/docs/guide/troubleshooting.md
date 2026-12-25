@@ -15,10 +15,11 @@ description: 按现象判断请求停在业务后端、Admin、Controller 还是
 | 命令能执行，文件却不见了 | 上传和执行使用的身份及目录 | 比较 namespace、identity、相对路径及大小写。先运行 `pwd` 和 `ls -la` |
 | `409 busy` | Admin 的运行数、队列、拒绝率 | 降低提交速度，按资源余量调节并发。确认是否需要等待队列 |
 | 请求成功但没有产物列表 | 目标是否在 `out/`，是否跳过了扫描 | 按已知相对路径下载或关闭 `skip_outputs` |
+| 宿主机容器池未就绪或命令报 `503` | Docker 服务、池镜像或 `runsc` 配置 | 在宿主机执行 `sudo runbox doctor`、`sudo runbox status` 与 `sudo runbox logs -f` |
 
-## Controller 可用，Worker 请求失败
+## Primary / Controller 可用，归属宿主机请求失败
 
-路由解析成功只代表拿到了节点地址。从实际运行 SDK 的机器确认 `RUNBOX_ADVERTISE_URL` 对应的域名、端口和 HTTPS 证书可用。在 [Admin](/guide/operations) 查看节点审批、心跳与卷状态。已有身份绑定原卷，节点离线时不会自动换到一个空目录。
+路由解析成功只代表拿到了归属宿主机的地址。从实际运行 SDK 的机器确认 `RUNBOX_ADVERTISE_URL` 对应的域名、端口和证书可用。在 [Admin](/guide/operations) 或通过 `sudo runbox status` 查看节点审批、心跳、容器池镜像与卷状态。已有身份绑定原节点，节点意外离线时不会静默切到空目录；计划维护前可通过 Admin“热迁移”或 `sudo runbox relocate` 在线迁移工作区。
 
 命令提交后连接中断，先检查任务列表、日志或目标文件再决定是否重试。耗时操作可以改为[后台任务](/guide/agent)，保存任务 ID 后分批读日志。
 

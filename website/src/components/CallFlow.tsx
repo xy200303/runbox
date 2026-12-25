@@ -11,7 +11,7 @@ function diagrams(en: boolean): Record<'cluster' | 'transfer' | 'admin', Flow> {
   return {
     cluster: {
       title: t('首次选路与后续请求', 'Route discovery and subsequent calls'),
-      actors: [t('后端 SDK', 'Backend SDK'), 'Controller', 'Worker'],
+      actors: [t('后端 SDK', 'Backend SDK'), 'Primary / Controller', 'Worker'],
       steps: [
         [0, 1, t('请求路由 · 身份和业务 Token', 'Resolve identity + business token')],
         [1, 0, t('返回节点地址和短期 JWT', 'Worker endpoint + short-lived JWT')],

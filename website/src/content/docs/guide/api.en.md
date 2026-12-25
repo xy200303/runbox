@@ -1,12 +1,12 @@
 ---
 icon: Code
 title: HTTP API
-description: Runbox v0.4 routes for execution, sessions, patches, transfers, authorization and administration.
+description: Runbox v0.5 routes for execution, sessions, patches, bare-disk file transfers, 3-tier isolation routing and administration.
 ---
 
 ## Request routing
 
-Standalone requests send a business token and [identity headers](/en/guide/identity). In a cluster the SDK resolves a route and sends only the access token to the Worker. [Management](/en/guide/operations) has a separate listener.
+Standalone requests send a business token, [identity headers](/en/guide/identity), and optional container isolation headers (`X-Runbox-Isolation: shared|dedicated|ephemeral`, `X-Runbox-Stateless: true`). In a cluster the SDK calls `POST /v1/routes/resolve` and sends only the short-lived JWT to `:8099` on the assigned host. On host container pool deployments, `/v1/path`, `/v1/files/batch`, `/v1/archive`, `/v1/transfers` and `DELETE /v1/workspace` execute directly on host disk without waking sleeping containers, while execution and terminal routes stream over `exec.sock`. [Management](/en/guide/operations) uses a separate listener.
 
 ## Commands and files
 

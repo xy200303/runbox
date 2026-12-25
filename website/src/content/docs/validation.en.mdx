@@ -4,7 +4,7 @@ title: Performance and security
 description: Runbox v0.4.0 measurements of large workspaces, command latency, transfer integrity, concurrent requests and two-Worker recovery. Download the report and data.
 ---
 
-December 22–23, 2026 · v0.4.0 development build · Linux amd64
+December 22–23, 2026 · v0.4.0 single-container baseline build · Linux amd64 (v0.5 moves file and presigned streams onto the host bare-disk channel and dispatches commands over local `exec.sock` into 3-tier container pools; numbers below preserve the exact build and conditions measured)
 
 Across 60 warm samples a short shell command took **3.09 ms** at the median. Reading 4 KiB took **0.95 ms**. A separate experiment measured a median of **3.78 ms** for short commands in a workspace with 300,000 source files.
 

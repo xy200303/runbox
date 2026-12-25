@@ -1,12 +1,12 @@
 ---
 icon: Code
 title: HTTP 接口
-description: Runbox v0.4 的命令、会话、补丁、文件传输、授权、错误码与管理 API。
+description: Runbox v0.5 的命令、会话、补丁、宿主机裸盘文件传输、三态容器路由与管理 API。
 ---
 
 ## 请求入口
 
-单机请求携带业务 Token 和[身份头](/guide/identity)。集群由 SDK 解析路由，直连 Worker 时只携带短期访问 Token。[管理 API](/guide/operations) 使用独立监听地址。
+单机请求携带业务 Token、身份头及可选的容器隔离头（`X-Runbox-Isolation: shared|dedicated|ephemeral`、`X-Runbox-Stateless: true`）。集群由 SDK 调用 `POST /v1/routes/resolve` 解析路由，直连归属宿主机 `:8099` 时只携带短期访问 JWT。在宿主机容器池模式下，`/v1/path`、`/v1/files/batch`、`/v1/archive`、`/v1/transfers` 与 `DELETE /v1/workspace` 直接走宿主机本地磁盘（不唤醒休眠容器），其余执行与终端接口经本机 `exec.sock` 零缓冲转发至沙箱容器。[管理 API](/guide/operations) 使用独立监听地址。
 
 ## 命令和文件
 

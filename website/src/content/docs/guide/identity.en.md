@@ -32,4 +32,4 @@ def workspace_key(identity, namespace=None):
 
 ## Isolation boundary
 
-Commands and file processes run as the workspace UID/GID on Linux. Back up the volume marker, UID registry and workspace together. Cleanup skips active identities. Workspaces share a host kernel. Isolate hostile workloads separately. See [deployment](/en/guide/deploy) and [operations](/en/guide/operations).
+Commands and bare-disk file operations run as the workspace UID/GID on Linux under `0711` `workspaces/` and `0700` per-identity roots. Back up the volume marker, UID registry and workspace together; cleanup skips active identities. Host container pools offer three tiers per policy or request: `shared` warm containers (UID + `0700` isolation), `dedicated` per-identity containers (idle reaping + Wake-on-Traffic), and one-shot `ephemeral` `--network=none` containers with optional gVisor (`runsc`) for untrusted code. See [deployment](/en/guide/deploy) and [operations](/en/guide/operations).

@@ -1,16 +1,16 @@
 ---
 icon: Network
 title: 集群与 Worker 直连
-description: 部署 Controller 和多个 Worker，使用固定 Join Token 注册。SDK 缓存路由并直接上传、下载和执行命令。
+description: 通过内置 SQLite 主节点或高可用 Controller 调度多台宿主机，支持一键原地升级、SDK 直连、裸盘文件传输与在线流式热迁移。
 ---
 
 ## 数据如何流动
 
 <CallFlow kind="cluster" lang="zh" />
 
-每个身份归属一个 Worker。SDK 第一次请求时携带业务 Token、身份和可选命名空间调用 Controller 的 `POST /v1/routes/resolve`。随后文件、命令、后台任务、会话、终端和 MCP 直接访问该 Worker。路由 Token 最长有效 15 分钟。
+每个身份归属一台计算宿主机（主节点本机或 Worker）。SDK 首次请求时携带业务 Token、身份、可选命名空间及隔离形态调用 Primary（或 Controller）的 `POST /v1/routes/resolve`，随后将文件读写、预签名直传、命令、后台任务、会话、终端和 MCP 直接发往归属宿主机的 `:8099` 端口。常规路由 Token 最长有效 15 分钟；`ephemeral` 一次性隔离返回 `one_shot` 单次路由，调用完成后自动失效。
 
-前两步只在没有可用路由或续期时发生。Controller 检查权限，已有分配就返回原节点。Worker 收到请求后校验 JWT 和租约，按身份哈希定位工作区，并以对应 Linux 身份读写。网页只需要传文件时使用[预签名链接](/guide/transfers)，完整路由留在后端。
+前两步只在没有可用路由或续期时发生。归属宿主机收到请求后校验 JWT 和租约，文件与预签名请求直接在宿主机本地磁盘流式完成（不唤醒休眠容器），执行请求通过本机 `exec.sock` 转发给沙箱容器。网页只需要传文件时使用[预签名链接](/guide/transfers)，完整路由留在后端。
 
 ```python
 import os

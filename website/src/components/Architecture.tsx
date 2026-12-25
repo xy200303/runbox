@@ -15,13 +15,13 @@ export function Architecture({ lang }: { lang: Language }) {
   const gateway = t('身份验证与资源限制', 'Identity and resource limits')
   const host = t('本地持久卷', 'Private volume')
   const disk = t('工作目录 · UID 映射', 'Workspaces · UID mapping')
-  const db = t('节点归属 · 策略 · 缓存', 'Assignments · policies · cache')
-  const heartbeat = t('心跳', 'Health')
+  const db = t('内置 SQLite（单主）或 PG + Redis', 'Built-in SQLite or PG + Redis')
+  const heartbeat = t('心跳 / 热迁移', 'Health / migrate')
   const lease = t('租约与策略', 'Lease + policy')
   const paths = [
-    [admin, 'Admin API', operations], [sdk, 'Controller', route],
-    [sdk, 'Worker', stream], ['Worker', 'Controller', heartbeat],
-    ['Controller', 'Worker', lease], ['Controller', 'PostgreSQL + Redis', db],
+    [admin, 'Admin API', operations], [sdk, 'Primary / Controller', route],
+    [sdk, 'Worker', stream], ['Worker', 'Primary / Controller', heartbeat],
+    ['Primary / Controller', 'Worker', lease], ['Primary / Controller', 'SQLite / PG + Redis', db],
     ['Worker', host, disk],
   ]
   const lines = paths.map(([from, to, label]) => from + ' → ' + to + ' · ' + label)
@@ -56,23 +56,23 @@ export function Architecture({ lang }: { lang: Language }) {
       </g>
       <g className="rb-control">
         <rect x="8" y="174" width="280" height="142" rx="14" />
-        <text x="148" y="207" className="rb-node">Controller</text>
+        <text x="148" y="207" className="rb-node">Primary / Controller</text>
         <text x="148" y="237">{control}</text>
         <text x="148" y="261">{operations}</text>
-        <text x="148" y="286">{t('注册与健康检查', 'Registration and health')}</text>
+        <text x="148" y="286">{t('节点注册 · 本机可选调度', 'Registration · optional local pool')}</text>
         <path d="M410 224H290" /><text x="350" y="213">{heartbeat}</text>
         <path d="M290 280H410" /><text x="350" y="269">{lease}</text>
         <path d="M148 316V379" /><text x="148" y="352">{t('集群状态', 'Cluster state')}</text>
       </g>
       <g className="rb-stream">
         <rect x="412" y="174" width="280" height="142" rx="14" />
-        <text x="552" y="207" className="rb-node">Worker × N</text>
+        <text x="552" y="207" className="rb-node">Worker × N (:8099)</text>
         <text x="552" y="237">{gateway}</text>
         <text x="552" y="261">{stream}</text>
-        <text x="552" y="286">Linux UID / GID</text>
+        <text x="552" y="286">{t('裸盘文件 + exec.sock 容器池', 'Host disk + exec.sock pool')}</text>
         <path d="M552 316V379" /><text x="552" y="352">{t('每个节点独立读写', 'Local reads and writes')}</text>
       </g>
-      {block(8, 382, 'PostgreSQL + Redis', db)}
+      {block(8, 382, 'SQLite / PG + Redis', db)}
       {block(412, 382, host, disk)}
     </svg>
     <ol>{paths.map(([from, to, label], i) =>
@@ -110,28 +110,28 @@ export function ExecutionFlow({ lang }: { lang: Language }) {
 
 export function Standalone({ lang }: { lang: Language }) {
   const en = lang === 'en'
-  const title = en ? 'One container and its data volume' : '一个容器和一个数据卷'
-  const ingress = en ? 'Application backend' : '网站后端'
-  const policy = en ? 'Check permissions, identity and resource limits' : '检查调用权限、工作区身份和资源限制'
+  const title = en ? 'Single host: bare-disk file channel and 3-tier container pool' : '单机宿主机：裸盘高速文件通道与三态容器池'
+  const ingress = en ? 'Application backend' : '业务后端或浏览器直传'
+  const policy = en ? 'Single port :8099 — check permissions, identity and resource limits' : '单端口 :8099 — 检查调用权限、工作区身份和资源预算'
   const workers = en
-    ? ['Run processes', 'Read and write files']
-    : ['启动进程、运行命令', '读写文件、收集产物']
-  const volume = en ? 'Persistent volume' : '持久数据卷'
-  const ws = en ? 'Files by identity' : '按身份存放的文件'
-  const state = en ? 'Local database and UID records' : '本地数据库和用户映射'
+    ? ['Bare-disk files & Presign (/v1/path, /v1/transfers)', 'exec.sock → runbox-exec (shared / dedicated / ephemeral)']
+    : ['裸盘高速文件与预签名直传（不唤醒休眠容器）', 'exec.sock → runbox-exec（shared / dedicated / ephemeral）']
+  const volume = en ? 'Host data directory' : '宿主机数据目录'
+  const ws = en ? '0700 roots by identity' : '按身份 0700 隔离的工作区'
+  const state = en ? 'SQLite database and UID records' : '内置 SQLite 数据库与 UID 映射'
   if (asMarkdown()) return md`**${title}**\n\n${ingress} → Client → runboxd → ${policy} → ${workers.join(' / ')} → ${volume} (workspaces/, state/)`
   return <figure className="rb-local not-prose my-6">
     <figcaption>{title}</figcaption>
     <div>{ingress} · Client</div>
     <span>↓ &nbsp; HTTP · WebSocket · MCP &nbsp; ↑</span>
     <div className="rb-process">
-      <strong>runboxd</strong>
+      <strong>runboxd (:8099)</strong>
       <p>{policy}</p>
       <section>{workers.map(role => <div key={role}>{role}</div>)}</section>
     </div>
-    <span>↓ &nbsp; Linux UID / GID &nbsp; ↑</span>
+    <span>↓ &nbsp; Linux UID / GID + UDS exec.sock &nbsp; ↑</span>
     <div>
-      <strong>{volume} · /workspace</strong>
+      <strong>{volume} · /var/lib/runbox</strong>
       <section>
         <div><code>workspaces/</code>{ws}</div>
         <div><code>state/</code>{state}</div>

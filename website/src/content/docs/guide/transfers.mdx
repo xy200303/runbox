@@ -15,13 +15,13 @@ description: 让浏览器通过一次性 URL 把文件直接交给 Worker。包�
 
 第一种方式直接用 [SDK 流式上传](/guide/files)，不需要临时文件。第二种与 [COS 预签名 URL](https://cloud.tencent.com/document/product/436/35153) 的使用方式相似。签名由 Runbox 验证，不能与云厂商的存储接口混用。
 
-> 预签名链接需要 v0.4.1 或更高版本的服务和 SDK。v0.4.0 的一次性 Bearer 凭证仍可使用。可在目标数据节点的 `/v1/capabilities` 检查 `features.presigned_urls`。
+> 预签名链接直接在归属宿主机 `:8099` 的裸盘文件通道上处理，既不经过业务后端或控制面转发，也不会唤醒已休眠的 `dedicated` 容器。可在目标节点的 `/v1/capabilities` 检查 `features.presigned_urls`。
 
 ## 后端授权，浏览器传文件
 
 <CallFlow kind="transfer" lang="zh" />
 
-图中省略了 SDK 首次向 [Controller 查询 Worker 地址](/guide/cluster)的步骤。执行命令和申请链接都由业务后端发起。业务 Token、Worker JWT、完整路由响应都留在后端。
+图中省略了 SDK 首次向 [Primary 或 Controller 查询归属宿主机地址](/guide/cluster)的步骤。执行命令和申请链接都由业务后端发起。业务 Token、Worker JWT、完整路由响应都留在后端。
 
 ## 第一步，在你的后端签发链接
 

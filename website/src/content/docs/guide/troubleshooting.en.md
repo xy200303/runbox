@@ -15,10 +15,11 @@ Record the method, path, status, `X-Request-Id`, time and node. Omit Authorizati
 | Command runs but a file is missing | Upload and execution identities | Compare namespace, identity, relative path and case. Check `pwd` and `ls -la` |
 | `409 busy` | Running, queued and rejected requests | Slow submissions and adjust concurrency to spare capacity |
 | Missing artifact list | `out/` and `skip_outputs` | Download the known path or re-enable discovery |
+| Host container pool not ready or `503` | Docker daemon, pool image or `runsc` UDS config | Run `sudo runbox doctor`, `sudo runbox status` and `sudo runbox logs -f` on the host |
 
-## Controller works but the Worker fails
+## Primary / Controller works but the assigned host fails
 
-A route only identifies the destination. From the SDK host check DNS, port and HTTPS certificate for `RUNBOX_ADVERTISE_URL`. Inspect approval, heartbeat and volume status in [Admin](/en/guide/operations). An existing identity remains assigned to its original volume during an outage.
+A route only identifies the destination host. From the SDK host check DNS, port and certificate for `RUNBOX_ADVERTISE_URL`. Inspect approval, heartbeat, container pool image and volume status in [Admin](/en/guide/operations) or via `sudo runbox status`. An existing identity remains bound to its volume during an unplanned outage; before planned maintenance, live-migrate workspaces via **Migrate** in Admin or `sudo runbox relocate`.
 
 After a lost response, check jobs, logs or files before repeating a command. For long work, use a [background job](/en/guide/agent) and save its ID to read output later.
 

@@ -32,4 +32,4 @@ def workspace_key(identity, namespace=None):
 
 ## 隔离边界
 
-Linux 命令与文件进程使用该身份的 UID/GID。卷标记、UID 映射和工作区必须一起备份。服务拒绝越界路径，保留期清理会跳过活跃身份。各身份仍共享宿主机内核。请为敌对负载另设隔离边界。参阅[部署](/guide/deploy)和[Admin](/guide/operations)。
+Linux 命令与宿主机裸盘文件操作统一使用该身份分配的 UID/GID，父目录 `workspaces/` 权限为 `0711`，每个身份子目录权限为 `0700`。卷标记、UID 映射和工作区必须一起备份，保留期清理会跳过活跃身份。宿主机容器池支持按身份策略或单次请求选择三级隔离：默认 `shared` 常驻容器共享容器命名空间、以 UID 与 `0700` 目录隔离；`dedicated` 为单身份分配独立容器，空闲自动回收、来流量自动唤醒；不可信负载请开启 `ephemeral` 一次性断网容器并配置 gVisor（`runsc`）。参阅[部署](/guide/deploy)和 [Admin](/guide/operations)。

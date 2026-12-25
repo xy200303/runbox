@@ -4,7 +4,7 @@ title: Agent 接入
 description: 如何通过 HTTP、WebSocket 和 MCP 使用文件编辑、流式命令、后台任务与交互式终端。
 ---
 
-以下操作需要 Runbox 0.4.0 或更高版本。先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `sandbox`。接入时使用[相同的身份头](/guide/identity)，将业务 Token 保存在服务端。
+先用 `GET /v1/capabilities` 查看服务端的 `features`，再按[快速开始](/guide/quickstart#4-用-sdk)创建下文使用的 Python 客户端 `sandbox`。接入时使用[相同的身份头](/guide/identity)，将业务 Token 保存在服务端。
 
 ## 选择执行方式
 
@@ -54,7 +54,7 @@ offset = 0
 while True:
     page = sandbox.job_output(job["id"], offset=offset, wait_ms=10000)
     if page["dropped_bytes"]:
-        print("早期日志已滚动")
+        print("旧日志已滚动")
     print(page["output"], end="")
     if page["done"]:
         break

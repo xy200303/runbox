@@ -8,7 +8,13 @@ description: Enable a private management listener, sign in with a token, tune re
 
 <CallFlow kind="admin" lang="en" />
 
-Set a random `RUNBOX_TOKEN` in a private `.env` file in the repository root. Standalone mode defaults to SQLite and an in-memory cache. The management overlay binds the admin port to host loopback.
+Linux hosts installed via `install.sh` or `.deb`/`.rpm` packages enable Admin on `127.0.0.1:8100` out of the box. Print the configured admin token directly:
+
+```bash
+sudo runbox token --admin --raw
+```
+
+For single-container Docker Compose deployments, include `deploy/compose.admin.yml` to bind port 8100 on host loopback and claim the initial token once:
 
 ```bash
 docker compose -f docker-compose.yml -f deploy/compose.admin.yml up -d --build
@@ -19,9 +25,9 @@ If you omitted `RUNBOX_ADMIN_TOKEN`, claim the initial token once in a trusted t
 
 ## Change settings online
 
-- Check running operations, mean queue wait, rejection rate and storage warnings. Select a namespace to see resource usage and sample coverage for active identities.
+- Check running operations, 3-tier container pool health (`shared`, active `dedicated`, `ephemeral` and warm standby counts), mean queue wait, rejection rate and storage warnings. Select a namespace to see resource usage and sample coverage for active identities.
 - Node and identity concurrency default to unlimited. Queue capacity defaults to zero. Coordinate conflicting writes in your application.
-- Identity overrides take priority over namespace and global defaults. Running jobs retain their original limits. Preview shorter retention periods before saving. Cleanup skips active workspaces.
+- Identity overrides take priority over namespace and global defaults, including container isolation tier (`shared`, `dedicated`, `ephemeral`), container runtime (`runc` or `runsc`) and dedicated idle TTL (`idle_ttl_seconds`). Running jobs retain their original limits. Preview shorter retention periods before saving. Cleanup skips active workspaces.
 - Per-identity memory, CPU and PID limits need delegated Linux cgroup v2. Network modes and bandwidth limits also need eBPF. Default Compose runs without these capabilities.
 
 ## Integrate a platform
@@ -33,7 +39,7 @@ curl -fsS "$RUNBOX_ADMIN_URL/admin/v1/openapi.json" \
   -H "Authorization: Bearer $RUNBOX_ADMIN_TOKEN" -o runbox-admin.json
 ```
 
-Scope operators by permission and namespace. Inspect `GET /admin/v1/audit` for changes. In [cluster mode](/en/guide/cluster), the Admin UI also generates Worker join commands.
+Scope operators by permission and namespace. Inspect `GET /admin/v1/audit` for changes. On a [Primary or Controller](/en/guide/cluster), the Cluster Nodes page also generates `runbox join` commands, toggles local Primary scheduling, and triggers host-to-host streaming workspace live migration.
 
 ## What changes without a restart?
 
@@ -41,4 +47,4 @@ Scope operators by permission and namespace. Inspect `GET /admin/v1/audit` for c
 2. Update one setting for the intended scope. Check effective values and test with a new request. Running jobs retain their original task budgets.
 3. Verify policy receipts on every affected Worker, then review the audit log. If the change was unintended, restore the previous value or clear the override to inherit the parent policy.
 
-The listener, database, cache and volume are startup settings. Use `RUNBOX_ADMIN_ENABLED=true` to enable the listener and `RUNBOX_ADMIN_UI_ENABLED=false` to serve only the API in v0.4.1. See [token roles](/en/guide/tokens) and [SDK examples](/en/guide/clients).
+The listener, database, cache and data directory are startup settings. Use `RUNBOX_ADMIN_ENABLED=true` to enable the listener and `RUNBOX_ADMIN_UI_ENABLED=false` to serve only the API. See [token roles](/en/guide/tokens) and [SDK examples](/en/guide/clients).

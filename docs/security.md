@@ -18,12 +18,12 @@ steal a token or attack the host.
 ## Trust boundaries
 
 ```
-untrusted command ── UID + workspace permissions ──► other identities' files
-                  ── container namespaces/cgroups ──► host
+untrusted command ── UID + 0700 workspace permissions ──► other identities' files (shared tier)
+                  ── dedicated per-identity container ──► separate PID, /tmp & single-workspace mount
+                  ── ephemeral (--network=none + runsc) ──► user-space kernel & network cutoff
 ```
 
-The container itself is the outer boundary. Runbox hardens the inside; it does
-not replace the container runtime.
+On a Linux host deployment, `runboxd` runs on the host (`:8099`), performs bare-disk file and presigned transfers directly under the assigned UID (`os.OpenRoot`), and forwards command execution over a `0700` root-owned Unix Domain Socket (`exec.sock`) into stateless `runbox-exec` sandbox containers (`shared`, `dedicated`, or `ephemeral`).
 
 ## Controls
 
@@ -34,7 +34,7 @@ not replace the container runtime.
 | Persistent UID mapping | GORM records and the bound volume | A worker must retain the correct ownership after restart. |
 | Identity addressing | Hash of namespace and identity | Token changes keep the same directory. Knowing a hash gives no grant. |
 | File operations | Linux helper under the workspace UID and GID | Upload, edit and download honor directory permissions and ACLs. |
-| Directory modes | workspace `0750`, home dirs `0700`, files `0640` | Other UIDs in the container cannot traverse. |
+| Directory modes | workspace `0700`, home dirs `0700`, files `0640`, socket dir `0700` (`root:root`) | Other UIDs in a `shared` container cannot traverse sibling workspaces or access host `exec.sock` sockets. |
 | Root directories | `workspaces/` is `0711`, `state/` is `0700`, `runbox.db*` is `0600` | An identity can reach its own workspace by path but cannot list the other identities or read the identity table. |
 | UID recycling | `DELETE /v1/workspace` and retention expiry delete the identity row | The pool is not a lifetime quota on tenants. |
 | Reap before reuse | `killUIDProcesses` runs before a UID returns to the pool | A recycled UID cannot inherit daemons the previous identity left behind. |
@@ -85,20 +85,13 @@ Containers share the host kernel. A kernel or runtime vulnerability can turn a
 container escape into host compromise. Keep the host and runtime patched. For
 hostile tenants, use gVisor or a microVM.
 
-### Cross-identity process visibility
+### Cross-identity process visibility (`shared` tier)
 
-All identities share the container's PID namespace. A command can see other
-processes (PID, command line) through `/proc`, even though it cannot signal
-them. Process arguments could contain sensitive fragments. Mitigations:
-gVisor, one container per tenant, or a custom `hidepid=2` `/proc` mount (not
-provided).
+In the default `shared` container tier, active identities share the container's PID namespace and can see sibling PIDs through `/proc` (though they cannot signal them). Switch an identity or namespace policy to `dedicated` or `ephemeral` to isolate each identity in its own container PID namespace and bind-mount only its own workspace directory.
 
-### Shared `/tmp`
+### Shared `/tmp` (`shared` tier)
 
-`TMPDIR`/`TEMP`/`TMP` point inside the workspace, but some tools hardcode
-`/tmp`, which is the container tmpfs shared by all identities. Files created
-with mode `0600` are not readable by other UIDs, but filenames are visible.
-For strict separation, give each tenant its own container.
+`TMPDIR`/`TEMP`/`TMP` point inside the workspace, but tools that hardcode `/tmp` share the container tmpfs in `shared` mode (`0600` files remain unreadable by other UIDs, while filenames are visible). Selecting `dedicated` or `ephemeral` gives the workload a private `/tmp` tmpfs.
 
 ### Resource fairness and disk
 

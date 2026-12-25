@@ -1,4 +1,17 @@
-# Cut over to Runbox v0.4.0
+# Upgrading Runbox
+
+## v0.4.x to v0.5.0 (in-place compatible)
+
+Upgrades from v0.4.0 or v0.4.1 to v0.5.0 preserve the existing SQLite or PostgreSQL database, `.runbox-volume` marker, UID mappings and workspace directories without re-importing files:
+
+- **Permissions**: on startup v0.5.0 automatically tightens each `workspaces/<hash>` directory from `0750` to `0700` while keeping parent `workspaces/` at `0711`.
+- **Moving from a single Docker container to the Linux host package**: stop the v0.4.x container, copy or mount its `/workspace` volume contents (`.runbox-volume`, `state/`, `workspaces/`) into `/var/lib/runbox` preserving numeric UIDs (`cp -a` / `rsync -aHAX`), install `runbox` via `deploy/install.sh` (or `.deb`/`.rpm`), and start `sudo runbox start`.
+- **Promoting standalone to a multi-host cluster**: run `sudo runbox cluster init --advertise https://node1.example.com:8099 --restart`. All pre-existing standalone identities are automatically bound to the Primary host in SQLite so adding Workers via `sudo runbox join` never strands existing workspaces.
+- **SDK compatibility**: update Go, Python and Node.js SDKs to `0.5.0` together with the server to use per-call `isolation` (`shared`, `dedicated`, `ephemeral`), `stateless` warm pools, and live migration APIs.
+
+---
+
+## Cut over from v0.3.x to v0.4.0+
 
 Use a new volume and a new database. Keep the previous service, its matching SDKs and its data available until cutover succeeds. The [earlier migration notes](https://github.com/xy200303/runbox/blob/v0.3.0/docs/migration.md) cover the original sandbox.
 

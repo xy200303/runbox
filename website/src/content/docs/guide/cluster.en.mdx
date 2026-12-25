@@ -1,16 +1,16 @@
 ---
 icon: Network
 title: Direct Worker routing
-description: Deploy a Controller and several Workers with a shared join token. SDKs cache routes and send commands and file streams directly to Workers.
+description: Run a built-in SQLite Primary or HA Controllers across multiple hosts with one-command cluster init, direct SDK routing, bare-disk transfers and live migration.
 ---
 
 ## Data flow
 
 <CallFlow kind="cluster" lang="en" />
 
-Each identity has one assigned Worker. On first use, the SDK sends a business token, identity and optional namespace to `POST /v1/routes/resolve` on the Controller. Files, commands, jobs, sessions, terminals and MCP then go directly to the Worker. An access token lasts up to 15 minutes.
+Each identity belongs to one execution host (either the Primary itself or a Worker). On first use, the SDK sends a business token, identity, optional namespace and isolation tier to `POST /v1/routes/resolve` on the Primary (or Controller). Files, presigned transfers, commands, jobs, sessions, terminals and MCP then go directly to `:8099` on that host. Standard route tokens last up to 15 minutes; `ephemeral` calls receive single-use `one_shot` routes that the SDK invalidates immediately after completion.
 
-The first two arrows run on a cache miss or refresh. The Worker checks the JWT and lease, locates the workspace by identity hash and accesses files as the assigned Linux user. For browsers use a [one-use signed link](/en/guide/transfers). Keep the entire route on the backend.
+The first two arrows run only on a cache miss or refresh. On the assigned host, file and presign requests stream directly on host disk without waking sleeping containers, while execution requests stream over `exec.sock` into the sandbox container. For browsers use a [one-use signed link](/en/guide/transfers) and keep the full route on your backend.
 
 ```python
 import os

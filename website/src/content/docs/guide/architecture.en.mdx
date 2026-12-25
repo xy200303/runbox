@@ -23,9 +23,9 @@ In the cluster diagram, the left side manages access and placement. The right si
 <Architecture lang="en" />
 
 - **Application backend** uses `Client`. It knows the signed-in user and maps each user or project to a Runbox identity.
-- **Controller** records which Worker owns each identity. It chooses a Worker on first use and returns its address and a short-lived access credential to the SDK.
-- **Worker** runs the compiler and stores the source and PDF. Files, output and terminal input travel directly between the client and the Worker.
-- **Admin** lets operators inspect usage, manage tokens, approve Workers and change policies. Platforms use `AdminClient` to access the same Admin API. Compiling a report requires only business permissions.
+- **Primary / Controller** records which host owns each identity. A single `primary` uses built-in SQLite and in-memory state while also running local workloads by default; multi-primary HA switches to PostgreSQL and Redis. It returns the assigned host address and a short-lived JWT to the SDK.
+- **Worker** runs the host `runboxd` daemon on `:8099`, streaming files directly to host disk and driving the local 3-tier `runbox-exec` container pool over `exec.sock`. Files, command output and terminal streams travel directly between the client and the assigned host.
+- **Admin** lets operators configure 3-tier container isolation policies, inspect pool status, manage tokens, approve nodes and trigger live workspace migration. Platforms use `AdminClient` to access the same Admin API. Compiling a report requires only business permissions.
 
 ### Compare deployments
 
@@ -62,9 +62,9 @@ Runbox computes a stable directory name from the identity and optional namespace
 
 ### 2. Find the right machine
 
-Suppose there are two Workers. On Alice's first request, the Controller picks a healthy, approved Worker with the required capabilities, say Worker B. It records the choice and returns B's HTTPS address and a short-lived JWT to the backend SDK.
+Suppose there are two execution hosts. On Alice's first request, the Primary (or Controller) picks a healthy, approved host with the required capabilities, say host B. It records the assignment and returns B's address and a short-lived JWT to the backend SDK.
 
-The SDK caches the route. Upload, compilation and download go directly to B. When the route needs refreshing, the SDK asks the Controller again. Adding Worker C lets the cluster accept new identities there. Alice's files remain on B.
+The SDK caches the route. Upload, compilation and download go directly to B on `:8099`. When the route needs refreshing, the SDK renews it; for one-shot `ephemeral` execution (`one_shot` route), the SDK invalidates the single-use route automatically after the call. Adding host C lets the cluster place new identities there while Alice's files remain on B.
 
 <CallFlow kind="cluster" lang="en" />
 
@@ -121,18 +121,19 @@ Different identities have separate Linux UIDs and directories. One identity can 
 
 **Request counts and resource usage measure different things.** Even one compiler process can use substantial memory. [Admin](/en/guide/operations) lets you set global, namespace and identity policies. A concurrency setting of zero means unlimited parallelism. A queue of zero means no waiting. With a positive concurrency limit and no available slot or queue space, admission returns `409 busy`.
 
-Container limits bound aggregate memory, CPU and process count. Per-identity kernel controls require cgroup v2 delegation. Network policies and rate limits additionally require eBPF. Default Compose leaves those capabilities disabled. Workspaces share the Linux kernel. Use an additional isolation layer for hostile workloads. [Deployment guide](/en/guide/deploy)
+Container limits bound aggregate memory, CPU and process count. Use `shared` warm containers or `dedicated` per-identity containers for semi-trusted workloads; switch per policy or SDK call to `ephemeral` one-shot `--network=none` containers with gVisor (`runsc`) for untrusted code. Per-identity kernel controls inside a shared container additionally require cgroup v2 delegation and eBPF. [Deployment guide](/en/guide/deploy)
 
-## Disconnects, restarts and outages
+## Disconnects, restarts, live migration and outages
 
 | Event | What survives? | What should the application do? |
 | --- | --- | --- |
 | Browser closes | Files remain and accepted background jobs may continue | Query the job ID. Check results before retrying a lost command |
 | Service restarts with the same volume | Files and UID mappings remain. Live sessions, terminals and jobs end | Reconnect, check files and recreate sessions |
-| Worker B goes offline | The data stays on B's volume. Alice is never silently assigned an empty directory | Recover B or fence the original writer before relocating the entire volume |
-| Volume is lost | The Controller's assignment cannot recreate the PDF | Restore a backup, including the volume marker, UID mapping and files |
+| Planned host maintenance | Active containers drain and workspace archives stream directly to the target host with atomic route cutover | Click **Migrate** in Admin or run `sudo runbox relocate` |
+| Worker B loses power unexpectedly | Data stays on B's volume. Alice is never silently assigned an empty directory | Recover B or fence the old writer before relocating the volume offline |
+| Volume is lost | The Primary's assignment record cannot recreate the PDF | Restore a backup, including the volume marker, UID mapping and files |
 
-Back up the actual volumes as well as the cluster's PostgreSQL database. See [registration and recovery](/en/guide/cluster) and [troubleshooting](/en/guide/troubleshooting).
+Back up each host's workspace data volume as well as the Primary's SQLite (`state/runbox.db`) or PostgreSQL database. See [cluster routing, live migration and recovery](/en/guide/cluster) and [troubleshooting](/en/guide/troubleshooting).
 
 ## Read the source
 

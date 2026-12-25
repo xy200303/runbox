@@ -4,7 +4,7 @@ title: Agent integration
 description: Connect to Runbox with HTTP, MCP or WebSocket. Edit text by line, stream command output, follow background jobs and control an interactive terminal.
 ---
 
-Use Runbox 0.4.0 or later. Check `GET /v1/capabilities` and configure a [client](/en/guide/quickstart#connect-an-sdk) for each workspace. Go, Python and Node.js support the same operations. The examples below use the Python client.
+Check `GET /v1/capabilities` and configure a [client](/en/guide/quickstart#connect-an-sdk) for each workspace. Go, Python and Node.js support the same operations. The examples below use the Python client.
 
 ## Search and edit
 
