@@ -1,4 +1,4 @@
-// Package controller exposes runtime settings, policies, workload monitoring, and audit endpoints.
+// Package controller exposes runtime settings, policies, group-scoped workload monitoring, and audit endpoints.
 package controller
 
 import (
@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -97,57 +98,146 @@ func unavailable() error {
 	return sandbox.NewError(503, "unavailable", "temporary state is unavailable")
 }
 
-type monitorScope []string
-
-func (scope monitorScope) allows(ns string) bool { return scope == nil || slices.Contains(scope, ns) }
-
-func (h *Handler) monitorFilter(c *gin.Context) (monitorScope, bool) {
-	values, err := url.ParseQuery(c.Request.URL.RawQuery)
-	ns := values["namespace"]
-	if err != nil || len(ns) > 1 || len(values["after"]) > 1 || len(values["limit"]) > 1 {
-		httpx.Fail(c, h.log, sandbox.BadRequest("invalid or ambiguous query"))
-		return nil, false
-	}
-	for name := range values {
-		if name != "namespace" && (c.FullPath() != "/admin/v1/identities" || (name != "limit" && name != "after")) {
-			httpx.Fail(c, h.log, sandbox.BadRequest("unsupported filter"))
-			return nil, false
-		}
-	}
-	t := middleware.Caller(c)
-	if len(ns) == 0 {
-		if len(t.Namespaces) == 0 {
-			return nil, true
-		}
-		return t.Namespaces, true
-	}
-	if ns[0] != "" && !sandbox.ValidNamespace(ns[0]) {
-		httpx.Fail(c, h.log, sandbox.BadRequest("invalid namespace"))
-		return nil, false
-	}
-	if !t.Allows(ns[0]) {
-		httpx.Fail(c, h.log, sandbox.Forbidden("namespace is outside the granted scope"))
-		return nil, false
-	}
-	return ns, true
+type monitorFilter struct {
+	groups     []string // nil means all groups (superadmin unfiltered)
+	namespaces []string // nil means all namespaces
 }
 
-func (h *Handler) localTasks(allows func(string) bool) []sandbox.TaskInfo {
+func (f monitorFilter) unrestricted() bool {
+	return f.groups == nil && f.namespaces == nil
+}
+
+func (f monitorFilter) allowsGroup(grp string) bool {
+	if f.groups == nil {
+		return true
+	}
+	if grp == "" {
+		grp = authcontract.DefaultGroup
+	}
+	return slices.Contains(f.groups, grp)
+}
+
+func (f monitorFilter) allowsNamespace(ns string) bool {
+	return f.namespaces == nil || slices.Contains(f.namespaces, ns)
+}
+
+func (f monitorFilter) allows(grp, ns string) bool {
+	return f.allowsGroup(grp) && f.allowsNamespace(ns)
+}
+
+func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string) (monitorFilter, bool) {
+	values, err := url.ParseQuery(c.Request.URL.RawQuery)
+	grpVals := values["group"]
+	nsVals := values["namespace"]
+	if err != nil || len(grpVals) > 1 || len(nsVals) > 1 || len(values["after"]) > 1 || len(values["limit"]) > 1 {
+		httpx.Fail(c, h.log, sandbox.BadRequest("invalid or ambiguous query"))
+		return monitorFilter{}, false
+	}
+	for name := range values {
+		if name != "group" && name != "namespace" && (c.FullPath() != "/admin/v1/identities" || (name != "limit" && name != "after")) {
+			httpx.Fail(c, h.log, sandbox.BadRequest("unsupported filter"))
+			return monitorFilter{}, false
+		}
+	}
+
+	t := middleware.Caller(c)
+	var out monitorFilter
+
+	if len(grpVals) == 1 && strings.TrimSpace(grpVals[0]) != "" {
+		targetGroup := strings.TrimSpace(grpVals[0])
+		if !sandbox.ValidNamespace(targetGroup) {
+			httpx.Fail(c, h.log, sandbox.BadRequest("invalid group"))
+			return monitorFilter{}, false
+		}
+		if !t.AllowsGroup(targetGroup) || (h.tokens != nil && !t.IsSuperadmin() && !h.tokens.Enforce(t.ID, targetGroup, casbinObj, casbinAct)) {
+			httpx.Fail(c, h.log, sandbox.Forbidden("group is outside token permissions"))
+			return monitorFilter{}, false
+		}
+		if h.tokens != nil {
+			if _, exists := h.tokens.LookupGroup(targetGroup); !exists {
+				httpx.Fail(c, h.log, authcontract.GroupNotFoundError(targetGroup))
+				return monitorFilter{}, false
+			}
+		}
+		out.groups = []string{targetGroup}
+	} else if !t.IsSuperadmin() {
+		if h.tokens != nil {
+			all, allowed := h.tokens.AllowedGroups(t)
+			if !all {
+				filtered := make([]string, 0, len(allowed))
+				for _, g := range allowed {
+					if h.tokens.Enforce(t.ID, g, casbinObj, casbinAct) {
+						filtered = append(filtered, g)
+					}
+				}
+				if len(filtered) == 0 {
+					httpx.Fail(c, h.log, sandbox.Forbidden("insufficient group permissions"))
+					return monitorFilter{}, false
+				}
+				out.groups = filtered
+			}
+		} else {
+			out.groups = t.EffectiveGroups()
+		}
+	}
+
+	if len(nsVals) == 0 {
+		if len(t.Namespaces) > 0 {
+			out.namespaces = t.Namespaces
+		}
+	} else {
+		if nsVals[0] != "" && !sandbox.ValidNamespace(nsVals[0]) {
+			httpx.Fail(c, h.log, sandbox.BadRequest("invalid namespace"))
+			return monitorFilter{}, false
+		}
+		if !t.Allows(nsVals[0]) {
+			httpx.Fail(c, h.log, sandbox.Forbidden("namespace is outside the granted scope"))
+			return monitorFilter{}, false
+		}
+		out.namespaces = nsVals
+	}
+	return out, true
+}
+
+func (h *Handler) keyGroup(key string) string {
+	if h.identities == nil {
+		return authcontract.DefaultGroup
+	}
+	return h.identities.LookupGroup(key)
+}
+
+func (h *Handler) localTasks(f monitorFilter) []sandbox.TaskInfo {
 	tasks := []sandbox.TaskInfo{}
 	if h.host != nil {
-		tasks = append(tasks, h.host.Tasks(allows)...)
+		for _, t := range h.host.TasksScoped(f.allows) {
+			if t.Group == "" {
+				t.Group = h.keyGroup(t.IdentityHash)
+			}
+			if f.allows(t.Group, t.Namespace) {
+				tasks = append(tasks, t)
+			}
+		}
 	}
 	if h.pool != nil {
-		tasks = append(tasks, h.pool.Tasks(context.Background(), allows)...)
+		for _, t := range h.pool.TasksScoped(context.Background(), f.allows) {
+			if t.Group == "" {
+				t.Group = h.keyGroup(t.IdentityHash)
+			}
+			if f.allows(t.Group, t.Namespace) {
+				tasks = append(tasks, t)
+			}
+		}
 	}
+	sort.Slice(tasks, func(i, j int) bool { return tasks[i].StartedAt.After(tasks[j].StartedAt) })
 	return tasks
 }
 
-func (h *Handler) overview(scope monitorScope) sandbox.Overview {
+func (h *Handler) overview(f monitorFilter, includeNode bool) sandbox.Overview {
 	snapshot, active := h.svc.Admission().Occupancy()
 	out := sandbox.Overview{ObservedAt: time.Now().UTC()}
-	for _, v := range active {
-		if !scope.allows(v.Namespace) {
+	for key, v := range active {
+		grp := h.keyGroup(key)
+		if !f.allows(grp, v.Namespace) {
 			continue
 		}
 		out.Running += v.Running
@@ -156,12 +246,12 @@ func (h *Handler) overview(scope monitorScope) sandbox.Overview {
 			out.ActiveIdentities++
 		}
 	}
-	for _, task := range h.localTasks(scope.allows) {
+	for _, task := range h.localTasks(f) {
 		if task.Status == "running" {
 			out.RunningJobs++
 		}
 	}
-	if scope == nil {
+	if includeNode && f.unrestricted() {
 		var poolStats *sandbox.PoolStats
 		if h.pool != nil {
 			ps := h.pool.Stats()
@@ -189,11 +279,11 @@ func (h *Handler) overview(scope monitorScope) sandbox.Overview {
 	return out
 }
 
-func (h *Handler) clusterWorkloads(c *gin.Context, scope monitorScope, kind string) bool {
+func (h *Handler) clusterWorkloads(c *gin.Context, f monitorFilter, kind string) bool {
 	if h.cluster == nil {
 		return false
 	}
-	rows, err := h.cluster.Monitor(c.Request.Context(), scope, kind)
+	rows, err := h.cluster.Monitor(c.Request.Context(), f.namespaces, kind)
 	if err != nil {
 		httpx.Fail(c, h.log, unavailable())
 		return true
@@ -216,9 +306,10 @@ func (h *Handler) clusterWorkloads(c *gin.Context, scope monitorScope, kind stri
 }
 
 func (h *Handler) getOverview(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
-	if ok && !h.clusterWorkloads(c, scope, "overview") {
-		httpx.WriteJSON(c, http.StatusOK, h.overview(scope))
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjOverview, authcontract.ActRead)
+	if ok && !h.clusterWorkloads(c, f, "overview") {
+		tok := middleware.Caller(c)
+		httpx.WriteJSON(c, http.StatusOK, h.overview(f, tok.IsSuperadmin()))
 	}
 }
 
@@ -237,7 +328,7 @@ func (h *Handler) StreamSSE(c *gin.Context, event string, sample func() (any, er
 				}
 			}
 		} else if h.tokens != nil {
-			if _, err := h.tokens.Resume(middleware.Caller(c).Digest, authcontract.Admin); err != nil {
+			if _, err := h.tokens.ResumeByID(middleware.Caller(c).ID, authcontract.Admin); err != nil {
 				return
 			}
 		}
@@ -267,64 +358,81 @@ func (h *Handler) StreamSSE(c *gin.Context, event string, sample func() (any, er
 }
 
 func (h *Handler) MonitorEvents(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjOverview, authcontract.ActRead)
 	if !ok {
 		return
 	}
+	tok := middleware.Caller(c)
 	h.StreamSSE(c, "overview", func() (any, error) {
 		if h.cluster != nil {
-			rows, err := h.cluster.Monitor(c.Request.Context(), scope, "overview")
+			rows, err := h.cluster.Monitor(c.Request.Context(), f.namespaces, "overview")
 			return rows.Overview, err
 		}
-		return h.overview(scope), nil
+		return h.overview(f, tok.IsSuperadmin()), nil
 	})
 }
 
 func (h *Handler) getNamespaces(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjOverview, authcontract.ActRead)
 	if !ok {
 		return
 	}
-	if h.clusterWorkloads(c, scope, "namespaces") {
+	if h.clusterWorkloads(c, f, "namespaces") {
 		return
 	}
-	counts, err := h.identities.NamespaceCounts(c.Request.Context(), scope)
+	counts, err := h.identities.NamespaceCountsScoped(c.Request.Context(), f.groups, f.namespaces)
 	if err != nil {
 		httpx.Fail(c, h.log, unavailable())
 		return
 	}
 	_, active := h.svc.Admission().Occupancy()
-	byName := map[string]sandbox.NamespaceInfo{}
+	type groupNS struct {
+		group string
+		ns    string
+	}
+	byKey := map[groupNS]sandbox.NamespaceInfo{}
 	for _, row := range counts {
 		ns := ""
 		if row.Namespace != nil {
 			ns = *row.Namespace
 		}
-		byName[ns] = sandbox.NamespaceInfo{Namespace: ns, Identities: row.Total}
+		grp := row.Group
+		if grp == "" {
+			grp = authcontract.DefaultGroup
+		}
+		byKey[groupNS{group: grp, ns: ns}] = sandbox.NamespaceInfo{Group: grp, Namespace: ns, Identities: row.Total}
 	}
-	for _, ac := range active {
-		if !scope.allows(ac.Namespace) {
+	for key, ac := range active {
+		grp := h.keyGroup(key)
+		if !f.allows(grp, ac.Namespace) {
 			continue
 		}
-		info := byName[ac.Namespace]
+		gk := groupNS{group: grp, ns: ac.Namespace}
+		info := byKey[gk]
+		info.Group = grp
 		info.Namespace = ac.Namespace
 		info.Running += ac.Running
 		info.Queued += ac.Queued
 		if ac.Running > 0 {
 			admission.Accumulate(&info.Usage, nil)
 		}
-		byName[ac.Namespace] = info
+		byKey[gk] = info
 	}
-	rows := make([]sandbox.NamespaceInfo, 0, len(byName))
-	for _, item := range byName {
+	rows := make([]sandbox.NamespaceInfo, 0, len(byKey))
+	for _, item := range byKey {
 		rows = append(rows, item)
 	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Namespace < rows[j].Namespace })
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Group != rows[j].Group {
+			return rows[i].Group < rows[j].Group
+		}
+		return rows[i].Namespace < rows[j].Namespace
+	})
 	httpx.WriteJSON(c, http.StatusOK, gin.H{"namespaces": rows})
 }
 
 func (h *Handler) getIdentities(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjOverview, authcontract.ActRead)
 	if !ok {
 		return
 	}
@@ -335,7 +443,7 @@ func (h *Handler) getIdentities(c *gin.Context) {
 		return
 	}
 	if h.cluster != nil {
-		page, err := h.cluster.Identities(c.Request.Context(), scope, after, limit)
+		page, err := h.cluster.Identities(c.Request.Context(), f.namespaces, after, limit)
 		if err != nil {
 			httpx.Fail(c, h.log, unavailable())
 			return
@@ -343,7 +451,7 @@ func (h *Handler) getIdentities(c *gin.Context) {
 		httpx.WriteJSON(c, http.StatusOK, page)
 		return
 	}
-	rows, err := h.identities.IdentityPage(c.Request.Context(), scope, after, limit+1)
+	rows, err := h.identities.IdentityPageScoped(c.Request.Context(), f.groups, f.namespaces, after, limit+1)
 	if err != nil {
 		httpx.Fail(c, h.log, unavailable())
 		return
@@ -359,11 +467,21 @@ func (h *Handler) getIdentities(c *gin.Context) {
 		if row.Namespace != nil {
 			ns = *row.Namespace
 		}
+		grp := row.Group
+		if grp == "" {
+			grp = authcontract.DefaultGroup
+		}
 		seen := h.identities.LastSeen(row.Key)
 		if seen.Before(row.LastSeenAt) {
 			seen = row.LastSeenAt
 		}
-		info := sandbox.IdentityInfo{Namespace: ns, IdentityHash: row.Key, LastSeenAt: seen, CreatedAt: row.CreatedAt}
+		info := sandbox.IdentityInfo{
+			Group:        grp,
+			Namespace:    ns,
+			IdentityHash: row.Key,
+			LastSeenAt:   seen,
+			CreatedAt:    row.CreatedAt,
+		}
 		if ac, ok := active[row.Key]; ok && ac.Namespace == ns {
 			info.Workload = ac.Workload
 		}
@@ -373,14 +491,14 @@ func (h *Handler) getIdentities(c *gin.Context) {
 }
 
 func (h *Handler) getTasks(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
-	if ok && !h.clusterWorkloads(c, scope, "tasks") {
-		httpx.WriteJSON(c, http.StatusOK, gin.H{"tasks": h.localTasks(scope.allows)})
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjTasks, authcontract.ActRead)
+	if ok && !h.clusterWorkloads(c, f, "tasks") {
+		httpx.WriteJSON(c, http.StatusOK, gin.H{"tasks": h.localTasks(f)})
 	}
 }
 
 func (h *Handler) stopTask(c *gin.Context) {
-	scope, ok := h.monitorFilter(c)
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjTasks, authcontract.ActStop)
 	if !ok {
 		return
 	}
@@ -389,18 +507,30 @@ func (h *Handler) stopTask(c *gin.Context) {
 	var task sandbox.TaskInfo
 	var err error
 	if h.cluster != nil {
-		task, err = h.cluster.StopTask(c.Request.Context(), scope, c.Param("id"), actor.ID, reqID)
+		task, err = h.cluster.StopTask(c.Request.Context(), f.namespaces, c.Param("id"), actor.ID, reqID)
 	} else {
+		allowsStop := func(ns, key string) bool {
+			return f.allows(h.keyGroup(key), ns)
+		}
 		if h.host != nil {
-			task, err = h.host.StopTask(c.Request.Context(), c.Param("id"), func(ns, _ string) bool { return scope.allows(ns) })
+			task, err = h.host.StopTask(c.Request.Context(), c.Param("id"), allowsStop)
 		} else {
 			err = sandbox.NotFound("task not found")
 		}
 		if err != nil && h.pool != nil {
-			task, err = h.pool.StopTask(c.Request.Context(), c.Param("id"), func(ns, _ string) bool { return scope.allows(ns) })
+			task, err = h.pool.StopTask(c.Request.Context(), c.Param("id"), allowsStop)
 		}
 		if err == nil {
-			ev := contract.AuditEvent{Actor: actor.ID, RequestID: reqID, Action: "task.stop.request", Target: c.Param("id")}
+			if task.Group == "" {
+				task.Group = h.keyGroup(task.IdentityHash)
+			}
+			ev := contract.AuditEvent{
+				Actor:     actor.ID,
+				RequestID: reqID,
+				Action:    "task.stop.request",
+				Target:    c.Param("id"),
+				Group:     task.Group,
+			}
 			if task.Namespace != "" {
 				ev.Namespaces = []string{task.Namespace}
 			}
@@ -415,9 +545,43 @@ func (h *Handler) stopTask(c *gin.Context) {
 }
 
 func (h *Handler) listAudit(c *gin.Context) {
+	f, ok := h.parseMonitorFilter(c, authcontract.ObjAudit, authcontract.ActRead)
+	if !ok {
+		return
+	}
 	actor := middleware.Caller(c)
-	events, err := h.svc.ListAudit(c.Request.Context(), func(ns []string) bool {
-		return actor.IsMaster || actor.Covers(authcontract.Grant{Namespaces: ns})
+	explicitGroup := strings.TrimSpace(c.Query("group")) != ""
+	events, err := h.svc.ListAuditScoped(c.Request.Context(), func(group string, ns []string) bool {
+		effGroup := group
+		if effGroup == "" && len(ns) > 0 {
+			effGroup = authcontract.DefaultGroup
+		}
+		if explicitGroup && effGroup == "" {
+			return false
+		}
+		if effGroup == "" {
+			return actor.IsSuperadmin() && f.namespaces == nil
+		}
+		if !f.allowsGroup(effGroup) {
+			return false
+		}
+		if f.namespaces != nil {
+			if len(ns) == 0 {
+				return false
+			}
+			for _, item := range ns {
+				if !f.allowsNamespace(item) {
+					return false
+				}
+			}
+		}
+		if actor.IsSuperadmin() {
+			return true
+		}
+		if !actor.AllowsGroup(effGroup) {
+			return false
+		}
+		return actor.Covers(authcontract.Grant{Namespaces: ns})
 	})
 	if err != nil {
 		httpx.Fail(c, h.log, err)
@@ -493,6 +657,7 @@ func (h *Handler) resourcePolicy(c *gin.Context) {
 	}
 	ctx := c.Request.Context()
 	t := admission.Scope{Key: c.Param("hash"), Namespace: c.Param("namespace")}
+	var targetGroup string
 	var err error
 	switch {
 	case t.Key != "":
@@ -511,6 +676,7 @@ func (h *Handler) resourcePolicy(c *gin.Context) {
 			} else {
 				err = gErr
 			}
+			targetGroup = row.Group
 			if row.Namespace != nil {
 				t.Namespace = *row.Namespace
 			}
@@ -519,7 +685,7 @@ func (h *Handler) resourcePolicy(c *gin.Context) {
 			httpx.Fail(c, h.log, err)
 			return
 		}
-		if !actor.Allows(t.Namespace) {
+		if !actor.Allows(t.Namespace) || (targetGroup != "" && !actor.AllowsGroup(targetGroup)) {
 			httpx.Fail(c, h.log, sandbox.NotFound("identity not found"))
 			return
 		}
@@ -532,9 +698,14 @@ func (h *Handler) resourcePolicy(c *gin.Context) {
 			httpx.Fail(c, h.log, sandbox.Forbidden("namespace is outside the granted scope"))
 			return
 		}
-	case len(actor.Namespaces) > 0:
+	case !actor.IsSuperadmin() && len(actor.Namespaces) > 0:
 		httpx.Fail(c, h.log, sandbox.Forbidden("global policy requires an unrestricted token"))
 		return
+	case !actor.IsSuperadmin() && len(actor.Groups) > 0 && !slices.Contains(actor.Groups, authcontract.DomainWildcard):
+		if c.Request.Method == http.MethodPatch {
+			httpx.Fail(c, h.log, sandbox.Forbidden("global default policy requires superadmin"))
+			return
+		}
 	}
 
 	var available contract.Capabilities

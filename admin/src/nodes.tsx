@@ -1,178 +1,206 @@
-import { useState } from 'react'
-import { KeyRound, Plus, RotateCw, SlidersHorizontal } from 'lucide-react'
+import { useMemo, useState, type ReactNode } from 'react'
+import { ChevronDown, KeyRound, Plus, RotateCw, SlidersHorizontal } from 'lucide-react'
+import { toast } from 'sonner'
+import type { ColumnDef } from '@tanstack/react-table'
 import { request, refresh, useAdmin } from './api'
 import { command, origin } from './join'
 import type { JoinOptions } from './join'
 import type { Worker, Join, MigrationResult } from './types'
-import { Dialog } from './components/ui/dialog'
+import { DataTable, RecordDetails, RecordId } from './components/data-table'
+import { Field, FormDialog } from './components/modals'
 import { Button } from './components/ui/button'
-import {
-  Table,
-  TableBody,
-  TableRow,
-  TableCell,
-  TableHead,
-  TableHeader,
-} from './components/ui/table'
-import {
-  Title,
-  Empty,
-  Pending,
-  Status,
-  ID,
-  Confirm,
-  Problem,
-  CopyButton,
-  useAction,
-  useUI,
-  useAuth,
-  bytes,
-  date,
-} from './ui'
+import { Checkbox } from './components/ui/checkbox'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './components/ui/collapsible'
+import { Input } from './components/ui/input'
+import { Select } from './components/ui/select'
+import { Status, Confirm, CopyButton, useAction, useUI, useAuth, bytes, date } from './ui'
 
 type Choice = {
   worker: Worker
   action: 'approve' | 'drain' | 'resume' | 'migrate' | 'remove'
 }
+
 export function NodeTable({
+  title,
+  headingLevel = 'h1',
   nodes,
   manage,
+  loading = false,
+  error = null,
+  onRefresh,
+  actions,
+  filters,
 }: {
+  title: string
+  headingLevel?: 'h1' | 'h2'
   nodes: Worker[]
   manage?: (choice: Choice) => void
+  loading?: boolean
+  error?: string | null
+  onRefresh?: () => void
+  actions?: ReactNode
+  filters?: ReactNode
 }) {
   const { t } = useUI()
-  if (!nodes.length)
-    return (
-      <Empty>
-        {t(
-          '尚未登记 Worker。添加节点后，这里会显示审批与心跳状态。',
-          'No Workers registered. Add one to track approval and heartbeats.'
-        )}
-      </Empty>
-    )
-  return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {[
-            t('节点与地址', 'Worker'),
-            t('状态', 'Status'),
-            t('身份', 'Identities'),
-            t('运行 / 等待', 'Running / queued'),
-            t('内存', 'Memory'),
-            t('上次心跳', 'Heartbeat'),
-            ...(manage ? [t('操作', 'Actions')] : []),
-          ].map((x) => (
-            <TableHead key={x}>{x}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {nodes.map((node) => (
-          <TableRow key={node.node_id}>
-            <TableCell>
-              <details className="node-info">
-                <summary>
-                  {node.endpoint}
-                  {node.local ? ' · Primary' : ''}
-                </summary>
-                <div>
-                  <ID value={node.node_id} />
-                  <br />
-                  {t('数据卷', 'Volume')} <ID value={node.volume_id} />
-                  <br />
-                  {t('版本', 'Version')} {node.version || '—'}
-                  {node.pool && (
-                    <>
-                      <br />
-                      {t('容器池镜像', 'Pool image')} {node.pool.image} (
-                      {node.pool.image_ready
-                        ? t('已就绪', 'ready')
-                        : node.pool.image_pulling
-                          ? t('拉取中', 'pulling')
-                          : t('未就绪', 'pending')}
-                      {node.pool.gvisor_available ? ', gVisor' : ''})
-                      <br />
-                      {t('三态容器', 'Pool tiers')} shared {node.pool.shared_ready} · dedicated{' '}
-                      {node.pool.dedicated_active} · ephemeral {node.pool.ephemeral_active} · warm{' '}
-                      {node.pool.warm_standby}/{node.pool.warm_target}
-                    </>
-                  )}
-                  <br />
-                  {t('租约到期', 'Lease expiry')} {date(node.lease_until)}
-                  <br />
-                  {t('剩余空间', 'Free space')} {bytes(node.volume?.bytes_free)}
-                  <br />
-                  {Object.entries(node.features ?? {})
-                    .filter(([, enabled]) => enabled)
-                    .map(([k]) => k)
-                    .join(', ')}
-                </div>
-              </details>
-            </TableCell>
-            <TableCell>
-              <Status value={node.status} />
-              {node.volume?.allocation_blocked && (
-                <p className="warning">{t('暂停新分配', 'Allocation paused')}</p>
-              )}
-            </TableCell>
-            <TableCell>{node.assignments}</TableCell>
-            <TableCell>{node.last_heartbeat ? node.running + ' / ' + node.queued : '—'}</TableCell>
-            <TableCell>
-              {bytes(node.container?.memory_bytes)}
-              {node.container?.memory_limit ? ' / ' + bytes(node.container.memory_limit) : ''}
-            </TableCell>
-            <TableCell>{date(node.last_heartbeat)}</TableCell>
-            {manage && (
-              <TableCell>
-                {node.status === 'pending' && (
-                  <button
-                    className="link"
-                    onClick={() => manage({ worker: node, action: 'approve' })}
-                  >
-                    {t('批准', 'Approve')}
-                  </button>
-                )}
-                {['ready', 'offline', 'checking'].includes(node.status) && (
-                  <button
-                    className="link"
-                    onClick={() => manage({ worker: node, action: 'drain' })}
-                  >
-                    {node.local ? t('暂停本机调度', 'Pause local') : t('排空', 'Drain')}
-                  </button>
-                )}
-                {node.status === 'draining' && node.last_heartbeat && (
-                  <button
-                    className="link"
-                    onClick={() => manage({ worker: node, action: 'resume' })}
-                  >
-                    {node.local ? t('开启本机调度', 'Enable local') : t('恢复调度', 'Resume')}
-                  </button>
-                )}
-                {nodes.length > 1 && node.assignments > 0 && node.last_heartbeat && (
-                  <button
-                    className="link"
-                    onClick={() => manage({ worker: node, action: 'migrate' })}
-                  >
-                    {t('热迁移', 'Migrate')}
-                  </button>
-                )}
-                {!node.local && ['pending', 'draining'].includes(node.status) && (
-                  <button
-                    className="link text-danger"
-                    disabled={node.assignments > 0}
-                    onClick={() => manage({ worker: node, action: 'remove' })}
-                  >
-                    {t('移除', 'Remove')}
-                  </button>
-                )}
-              </TableCell>
+
+  const columns = useMemo<ColumnDef<Worker>[]>(() => {
+    const cols: ColumnDef<Worker>[] = [
+      {
+        header: t('节点地址', 'Endpoint'),
+        accessorKey: 'endpoint',
+        size: 230,
+        cell: ({ row: { original: node } }) => (
+          <div>
+            <strong className="font-medium">
+              {node.endpoint}
+              {node.local ? ' · Primary' : ''}
+            </strong>
+            <div className="mt-0.5">
+              <RecordId label="Node ID" value={node.node_id} />
+            </div>
+          </div>
+        ),
+      },
+      {
+        header: t('状态', 'Status'),
+        accessorKey: 'status',
+        size: 120,
+        cell: ({ row: { original: node } }) => (
+          <div>
+            <Status value={node.status} />
+            {node.volume?.allocation_blocked && (
+              <div className="mt-0.5 text-xs text-warning">{t('暂停分配', 'Paused')}</div>
             )}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+          </div>
+        ),
+      },
+      {
+        header: t('工作区', 'Workspaces'),
+        accessorKey: 'assignments',
+        size: 100,
+        meta: { align: 'right' },
+      },
+      {
+        header: t('运行 / 排队', 'Run / Queue'),
+        id: 'load',
+        size: 120,
+        meta: { align: 'right' },
+        cell: ({ row: { original: node } }) =>
+          node.last_heartbeat ? `${node.running} / ${node.queued}` : '—',
+      },
+      {
+        header: t('内存', 'Memory'),
+        id: 'memory',
+        size: 155,
+        cell: ({ row: { original: node } }) =>
+          bytes(node.container?.memory_bytes) +
+          (node.container?.memory_limit ? ' / ' + bytes(node.container.memory_limit) : ''),
+      },
+      {
+        header: t('上次心跳', 'Heartbeat'),
+        accessorKey: 'last_heartbeat',
+        size: 155,
+        cell: ({ row }) => date(row.original.last_heartbeat),
+      },
+      {
+        header: t('操作', 'Actions'),
+        id: 'actions',
+        size: manage ? 220 : 95,
+        enableHiding: false,
+        cell: ({ row: { original: node } }) => (
+          <div className="flex flex-wrap items-center gap-3">
+            {manage && node.status === 'pending' && (
+              <Button
+                variant="link"
+                size="link"
+                onClick={() => manage({ worker: node, action: 'approve' })}
+              >
+                {t('批准', 'Approve')}
+              </Button>
+            )}
+            {manage && ['ready', 'offline', 'checking'].includes(node.status) && (
+              <Button
+                variant="link"
+                size="link"
+                onClick={() => manage({ worker: node, action: 'drain' })}
+              >
+                {node.local ? t('暂停本机调度', 'Pause local') : t('排空', 'Drain')}
+              </Button>
+            )}
+            {manage && node.status === 'draining' && node.last_heartbeat && (
+              <Button
+                variant="link"
+                size="link"
+                onClick={() => manage({ worker: node, action: 'resume' })}
+              >
+                {node.local ? t('开启本机调度', 'Enable local') : t('恢复调度', 'Resume')}
+              </Button>
+            )}
+            {manage && nodes.length > 1 && node.assignments > 0 && node.last_heartbeat && (
+              <Button
+                variant="link"
+                size="link"
+                onClick={() => manage({ worker: node, action: 'migrate' })}
+              >
+                {t('热迁移', 'Migrate')}
+              </Button>
+            )}
+            {manage && !node.local && ['pending', 'draining'].includes(node.status) && (
+              <Button
+                variant="link"
+                size="link"
+                className="text-destructive"
+                disabled={node.assignments > 0}
+                onClick={() => manage({ worker: node, action: 'remove' })}
+              >
+                {t('移除', 'Remove')}
+              </Button>
+            )}
+            <RecordDetails
+              title={node.endpoint}
+              fields={[
+                [
+                  t('节点编号', 'Node ID'),
+                  <RecordId key="nid" full label="Node ID" value={node.node_id} />,
+                ],
+                [
+                  t('数据卷', 'Volume'),
+                  <RecordId key="vid" full label="Volume" value={node.volume_id} />,
+                ],
+                [t('版本', 'Version'), node.version || '—'],
+                [t('状态', 'Status'), <Status key="st" value={node.status} />],
+                [
+                  t('容器池', 'Pool'),
+                  node.pool
+                    ? `shared ${node.pool.shared_ready} · dedicated ${node.pool.dedicated_active} · ephemeral ${node.pool.ephemeral_active} · warm ${node.pool.warm_standby}/${node.pool.warm_target}`
+                    : '—',
+                ],
+                [t('剩余磁盘', 'Free disk'), bytes(node.volume?.bytes_free)],
+                [t('租约到期', 'Lease'), date(node.lease_until)],
+              ]}
+            />
+          </div>
+        ),
+      },
+    ]
+    return cols
+  }, [manage, nodes.length, t])
+
+  return (
+    <DataTable<Worker>
+      title={title}
+      headingLevel={headingLevel}
+      rowKey="node_id"
+      data={nodes}
+      columns={columns}
+      loading={loading}
+      error={error}
+      onRefresh={onRefresh}
+      actions={actions}
+      filters={filters}
+      exportFileName={manage ? 'runbox_nodes' : undefined}
+      emptyText={t('暂无工作节点', 'No worker nodes')}
+    />
   )
 }
 
@@ -188,94 +216,90 @@ export function Nodes() {
   if (!cluster) {
     const promoteCmd = `runbox cluster init --advertise ${location.origin} --restart`
     return (
-      <>
-        <Title
-          title={t('集群节点', 'Cluster Nodes')}
-          description={t(
-            '当前运行在单机服务模式（内置 SQLite）。需要横向扩容多台机器时，执行下方一行命令即可无损开启集群从节点接入。',
-            'Running as a single-host server. Run the one-line command below on this host whenever you are ready to enroll additional Worker hosts.'
-          )}
-        />
-        <section className="panel p-5 grid gap-3">
-          <strong>
+      <section className="grid gap-4 rounded-2xl border border-solid border-border/85 bg-card p-5 shadow-[0_1px_3px_rgb(15_23_42/0.03)]">
+        <div>
+          <h1 className="m-0 text-lg font-semibold tracking-tight">
+            {t('集群节点', 'Cluster Nodes')}
+          </h1>
+          <p className="mt-1 mb-0 text-[0.8125rem] text-muted-foreground">
             {t(
-              '一键开启集群主节点（保留全部现有空间与工作区数据）',
-              'Enable Cluster Mode (preserves all existing spaces & workspaces)'
+              '当前为单机模式。在宿主机执行以下命令可切换为集群主节点：',
+              'Single-host mode. Run this command on the host to accept Worker nodes:'
             )}
-          </strong>
-          <div className="secret-output">
-            <code>{promoteCmd}</code>
-            <CopyButton text={promoteCmd} />
-          </div>
-        </section>
-      </>
+          </p>
+        </div>
+        <div className="secret-output">
+          <code>{promoteCmd}</code>
+          <CopyButton text={promoteCmd} />
+        </div>
+      </section>
     )
   }
 
   const current = nodes.data?.nodes ?? []
-  const list = current.filter((n) =>
-    [n.node_id, n.endpoint, n.volume_id, n.status].some((s) =>
-      s.toLowerCase().includes(filter.toLowerCase().trim())
-    )
+  const kw = filter.trim().toLowerCase()
+  const list = current.filter(
+    (n) =>
+      !kw ||
+      [n.node_id, n.endpoint, n.volume_id, n.status].some((s) => s.toLowerCase().includes(kw))
   )
   const config = join.data
-  function close() {
-    show(null)
-  }
   const labels = {
     approve: t('批准节点', 'Approve Worker'),
     drain: t('排空节点', 'Drain Worker'),
     resume: t('恢复调度', 'Resume placement'),
     remove: t('移除节点', 'Remove Worker'),
   }
+
   return (
     <>
-      <Title
+      <NodeTable
         title={t('集群节点', 'Cluster nodes')}
-        description={t(
-          '查看 Worker 的数据卷、资源和分配状态。',
-          'Inspect Worker volumes, resources and placement.'
-        )}
-      >
-        <div className="flex gap-2 flex-wrap">
-          <Button variant="outline" disabled={!config} onClick={() => show('policy')}>
-            <SlidersHorizontal />
-            {t('加入设置', 'Join settings')}
-          </Button>
-          <Button disabled={!config?.enabled} onClick={() => show('add')}>
-            <Plus />
-            {t('添加 Worker', 'Add Worker')}
-          </Button>
-        </div>
-      </Title>
-      <Pending error={nodes.error || join.error} loading={nodes.isPending || join.isPending} />
-      {config && (
-        <div className="toolbar">
-          <input
-            type="search"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t('搜索节点、地址或卷', 'Filter nodes, addresses or volumes')}
-          />
-          <span className="muted">
-            {current.length} {t('个节点', 'nodes')} ·{' '}
-            {!config.enabled
-              ? t('已暂停加入', 'Registration paused')
-              : config.approval === 'manual'
-                ? t('人工审批', 'Manual approval')
-                : t('自动批准', 'Automatic approval')}
-          </span>
-        </div>
-      )}
-      {nodes.data && (
-        <section className="panel">
-          {!list.length && filter ? (
-            <Empty>{t('没有匹配的节点', 'No matching nodes')}</Empty>
-          ) : (
-            <NodeTable nodes={list} manage={can('nodes.write') ? setChoice : undefined} />
-          )}
-        </section>
-      )}
+        nodes={list}
+        manage={can('nodes.write') ? setChoice : undefined}
+        loading={nodes.isPending || join.isPending}
+        error={
+          nodes.error instanceof Error
+            ? nodes.error.message
+            : join.error instanceof Error
+              ? join.error.message
+              : null
+        }
+        onRefresh={() => void refresh('nodes', 'cluster/join')}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={!config} onClick={() => show('policy')}>
+              <SlidersHorizontal />
+              {t('加入设置', 'Join settings')}
+            </Button>
+            <Button disabled={!config?.enabled} onClick={() => show('add')}>
+              <Plus />
+              {t('添加 Worker', 'Add Worker')}
+            </Button>
+          </div>
+        }
+        filters={
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              type="search"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              className="w-64 max-w-full pointer-fine:h-9"
+              placeholder={t('搜索节点地址或编号', 'Search endpoint or node ID')}
+            />
+            {config && (
+              <span className="text-xs text-muted-foreground">
+                {!config.enabled
+                  ? t('已暂停注册', 'Registration paused')
+                  : config.approval === 'manual'
+                    ? t('人工审批', 'Manual approval')
+                    : t('自动批准', 'Auto approval')}
+              </span>
+            )}
+          </div>
+        }
+      />
+
       {choice?.action === 'migrate' && (
         <MigrateWorkspaces
           worker={choice.worker}
@@ -294,38 +318,27 @@ export function Nodes() {
             choice.worker.endpoint +
             ' · ' +
             (choice.action === 'resume'
-              ? t(
-                  '确认节点健康、数据卷和 UID 正确后，重新接收新身份。',
-                  'Verify volume contents, UIDs and Worker health before accepting new identities.'
-                )
+              ? t('恢复接收新工作区。', 'Resume accepting new workspaces.')
               : choice.action === 'drain'
-                ? t(
-                    '停止分配新身份，保留已有工作区。',
-                    'Stop new placements and keep existing workspaces.'
-                  )
+                ? t('停止分配新工作区，已有工作区保留。', 'Stop new placements; keep existing.')
                 : choice.action === 'remove'
-                  ? t(
-                      '仅能移除没有有效租约和工作区的节点。',
-                      'Only Workers without active leases or assignments can be removed.'
-                    )
-                  : t(
-                      '检查节点与卷信息后，允许它接收工作区。',
-                      'Approve this Worker to receive workspace assignments.'
-                    ))
+                  ? t('移除无工作区租约的节点。', 'Remove unassigned node.')
+                  : t('批准该节点参与工作区调度。', 'Allow this node to accept workspaces.'))
           }
           action={async () => {
             const id = encodeURIComponent(choice.worker.node_id)
             if (choice.action === 'remove') await request('nodes/' + id, 'DELETE')
             else await request('nodes/' + id + '/' + choice.action, 'POST')
+            toast.success(t('节点状态已更新', 'Node updated'))
             await refresh('nodes', 'audit')
           }}
         />
       )}
       {config && dialog === 'policy' && (
-        <JoinSettings key={config.token_id} config={config} close={close} />
+        <JoinSettings key={config.token_id} config={config} close={() => show(null)} />
       )}
       {config && config.enabled && dialog === 'add' && (
-        <AddWorker key={config.token_id} config={config} nodes={current} close={close} />
+        <AddWorker key={config.token_id} config={config} nodes={current} close={() => show(null)} />
       )}
     </>
   )
@@ -341,87 +354,88 @@ function MigrateWorkspaces({
   close: () => void
 }) {
   const { t } = useUI()
-  const { run, error, pending } = useAction()
+  const { run, pending } = useAction()
   const [target, setTarget] = useState(candidates[0]?.node_id ?? '')
   const [namespace, setNamespace] = useState('')
   const [identityHash, setIdentityHash] = useState('')
   const [done, setDone] = useState<MigrationResult | null>(null)
-  async function migrate() {
-    const result = await request<MigrationResult>(
-      'nodes/' + encodeURIComponent(worker.node_id) + '/migrate',
-      'POST',
-      {
-        target_node_id: target,
-        ...(namespace.trim() ? { namespace: namespace.trim() } : {}),
-        ...(identityHash.trim() ? { identity_hash: identityHash.trim() } : {}),
-      }
-    )
-    setDone(result)
-    await refresh('nodes', 'identities', 'audit')
-  }
+  const invalidHash = Boolean(identityHash.trim()) && !/^[0-9a-f]{64}$/.test(identityHash.trim())
+
   return (
-    <Dialog
-      title={t('在线迁移工作区', 'Live workspace migration')}
-      description={t(
-        '排空目标工作区在途容器后，宿主机点对点流式传输文件并原子切换路由。',
-        'Drains active containers, streams workspace archives host-to-host and switches routing atomically.'
-      )}
+    <FormDialog
+      title={t('在线迁移工作区', 'Live migration')}
       onClose={close}
-      closeLabel={t('关闭', 'Close')}
+      busy={pending}
+      disabled={!target || invalidHash}
+      submitLabel={t('开始迁移', 'Start migration')}
+      onSubmit={
+        done
+          ? undefined
+          : (e) => {
+              e.preventDefault()
+              void run(async () => {
+                const result = await request<MigrationResult>(
+                  'nodes/' + encodeURIComponent(worker.node_id) + '/migrate',
+                  'POST',
+                  {
+                    target_node_id: target,
+                    ...(namespace.trim() ? { namespace: namespace.trim() } : {}),
+                    ...(identityHash.trim() ? { identity_hash: identityHash.trim() } : {}),
+                  }
+                )
+                setDone(result)
+                toast.success(
+                  t(`已迁移 ${result.moved} 个工作区`, `Migrated ${result.moved} workspaces`)
+                )
+                await refresh('nodes', 'identities', 'audit')
+              })
+            }
+      }
     >
       {done ? (
-        <p role="status">
-          {t('已迁移工作区数量：', 'Migrated workspaces: ')}
+        <p role="status" className="text-sm">
+          {t('已迁移工作区：', 'Migrated workspaces: ')}
           <strong>{done.moved}</strong> ({bytes(done.bytes)})
         </p>
       ) : (
-        <div className="grid gap-4">
-          <label>
-            {t('源宿主机', 'Source host')}
-            <input readOnly value={worker.endpoint + ' (' + worker.node_id + ')'} />
-          </label>
-          <label>
-            {t('目标宿主机', 'Destination host')}
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
-              {candidates.map((n) => (
-                <option key={n.node_id} value={n.node_id}>
-                  {n.endpoint} ({n.node_id})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t('按命名空间筛选（可选）', 'Filter by namespace (optional)')}
-            <input
+        <>
+          <Field id="mig-src" label={t('源节点', 'Source')}>
+            <Input id="mig-src" readOnly value={`${worker.endpoint} (${worker.node_id})`} />
+          </Field>
+          <Field id="mig-dst" label={t('目标节点', 'Destination')}>
+            <Select
+              id="mig-dst"
+              aria-label={t('目标节点', 'Destination')}
+              value={target}
+              onValueChange={setTarget}
+              options={candidates.map((n) => ({
+                value: n.node_id,
+                label: `${n.endpoint} (${n.node_id})`,
+              }))}
+            />
+          </Field>
+          <Field id="mig-ns" label={t('命名空间（可选）', 'Namespace (optional)')}>
+            <Input
+              id="mig-ns"
               value={namespace}
               maxLength={128}
-              placeholder={t('留空迁移全部命名空间', 'Leave empty for all namespaces')}
+              placeholder={t('留空迁移全部', 'All namespaces')}
               onChange={(e) => setNamespace(e.target.value)}
             />
-          </label>
-          <label>
-            {t('指定单身份哈希（可选）', 'Single identity hash (optional)')}
-            <input
+          </Field>
+          <Field id="mig-hash" label={t('工作区哈希（可选）', 'Workspace hash (optional)')}>
+            <Input
+              id="mig-hash"
               value={identityHash}
               maxLength={64}
-              placeholder={t('64 位十六进制哈希', '64-character hex digest')}
+              aria-invalid={invalidHash}
+              placeholder={t('64 位十六进制哈希', '64-char hex digest')}
               onChange={(e) => setIdentityHash(e.target.value)}
             />
-          </label>
-          <Button
-            disabled={
-              pending ||
-              !target ||
-              (Boolean(identityHash.trim()) && !/^[0-9a-f]{64}$/.test(identityHash.trim()))
-            }
-            onClick={() => void run(migrate)}
-          >
-            {t('开始流式热迁移', 'Start live migration')}
-          </Button>
-        </div>
+          </Field>
+        </>
       )}
-      <Problem error={error} />
-    </Dialog>
+    </FormDialog>
   )
 }
 
@@ -440,7 +454,7 @@ async function reveal(config: Join) {
 function JoinSettings({ config, close }: { config: Join; close: () => void }) {
   const { can } = useAuth()
   const { t } = useUI()
-  const { run, error, pending } = useAction()
+  const { run, pending } = useAction()
   const [secret, hold] = useState('')
   const [rotate, ask] = useState(false)
   async function patch(body: Partial<Join>) {
@@ -449,34 +463,34 @@ function JoinSettings({ config, close }: { config: Join; close: () => void }) {
     await refresh('cluster/join', 'audit')
   }
   return (
-    <Dialog title={t('加入设置', 'Join settings')} onClose={close} closeLabel={t('关闭', 'Close')}>
-      <label>
-        Controller
-        <input readOnly value={config.controller_url} />
-      </label>
-      <label className="check">
-        <input
-          type="checkbox"
+    <FormDialog title={t('加入设置', 'Join settings')} onClose={close}>
+      <Field id="join-ctrl" label="Controller">
+        <Input id="join-ctrl" readOnly value={config.controller_url} />
+      </Field>
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+        <Checkbox
           checked={config.enabled}
           disabled={!can('join.configure') || pending}
-          onChange={(e) => void run(() => patch({ enabled: e.target.checked }))}
+          onCheckedChange={(val) => void run(() => patch({ enabled: val === true }))}
         />
-        {t('允许新 Worker 注册', 'Accept new Workers')}
+        <span>{t('允许新节点注册', 'Accept new Workers')}</span>
       </label>
-      <label>
-        {t('审批方式', 'Approval')}
-        <select
+      <Field id="join-approval" label={t('审批方式', 'Approval')}>
+        <Select
+          id="join-approval"
+          aria-label={t('审批方式', 'Approval')}
           disabled={!can('join.configure') || pending}
           value={config.approval}
-          onChange={(e) => void run(() => patch({ approval: e.target.value as Join['approval'] }))}
-        >
-          <option value="manual">{t('人工审批', 'Manual approval')}</option>
-          <option value="auto">{t('自动批准', 'Automatic approval')}</option>
-        </select>
-      </label>
-      <div>
-        <label>Join Token</label>
-        <ID value={config.token_id} />
+          onValueChange={(val) => void run(() => patch({ approval: val as Join['approval'] }))}
+          options={[
+            { value: 'manual', label: t('人工审批', 'Manual approval') },
+            { value: 'auto', label: t('自动批准', 'Automatic approval') },
+          ]}
+        />
+      </Field>
+      <div className="grid gap-1.5">
+        <span className="text-[0.84375rem] font-medium">Join Token</span>
+        <RecordId label="Join Token" value={config.token_id} />
       </div>
       <div className="flex flex-wrap gap-2">
         {can('join.reveal') && (
@@ -508,30 +522,22 @@ function JoinSettings({ config, close }: { config: Join; close: () => void }) {
           <CopyButton text={secret} />
         </div>
       )}
-      {!config.can_reveal && can('join.reveal') && (
-        <p className="warning">
-          {t(
-            '加入密钥不可用，请检查 Controller 配置。',
-            'Join key unavailable. Check the Controller configuration.'
-          )}
-        </p>
-      )}
-      <Problem error={error} />
       {rotate && (
         <Confirm
           close={() => ask(false)}
           title={t('轮换 Join Token', 'Rotate Join Token')}
           body={t(
-            '已登记节点继续运行。之前生成的加入命令将失效。',
-            'Registered Workers will keep running. Previous join commands will expire.'
+            '已接入节点不受影响，旧加入命令失效。',
+            'Existing nodes stay active; old join commands expire.'
           )}
           action={async () => {
             await request('cluster/join/rotate', 'POST')
+            toast.success(t('Join Token 已轮换', 'Join Token rotated'))
             await refresh('cluster/join', 'audit')
           }}
         />
       )}
-    </Dialog>
+    </FormDialog>
   )
 }
 
@@ -549,10 +555,11 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
     pids: 256,
   }))
   const [include, choose] = useState(config.can_reveal)
+  const [dockerOpen, setDockerOpen] = useState(false)
   const [result, save] = useState<{ cmd: string; endpoint: string; known: Set<string> } | null>(
     null
   )
-  const { run, pending, error } = useAction()
+  const { run, pending } = useAction()
   const fields = [
     ['port', t('主机端口', 'Host port')],
     ['memory', t('内存 MiB', 'Memory MiB')],
@@ -564,25 +571,22 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
         (n) => !result.known.has(n.node_id) && (!result.endpoint || result.endpoint === n.endpoint)
       )
     : []
+
   function update(patch: Partial<JoinOptions>) {
     save(null)
     set({ ...opts, ...patch })
   }
+
   async function generate() {
     let endpoint = ''
     try {
       command(config.controller_url, session.version, opts)
       if (opts.endpoint) endpoint = origin(opts.endpoint)
     } catch {
-      throw new Error(
-        t(
-          '请检查 HTTPS 地址、容器名、版本和资源参数。',
-          'Check HTTPS origins, container name, version and resources.'
-        )
-      )
+      throw new Error(t('请检查 HTTPS 地址和资源参数。', 'Check HTTPS origin and resource values.'))
     }
     if (nodes.some((n) => n.endpoint === endpoint))
-      throw new Error(t('此地址已经登记。', 'This address is already registered.'))
+      throw new Error(t('此地址已登记。', 'Endpoint already registered.'))
     const secret = include ? await reveal(config) : undefined
     save({
       cmd: command(config.controller_url, session.version, opts, secret),
@@ -590,145 +594,133 @@ function AddWorker({ config, nodes, close }: { config: Join; nodes: Worker[]; cl
       known: new Set(nodes.map((n) => n.node_id)),
     })
   }
+
   return (
-    <Dialog
+    <FormDialog
       wide
       title={t('添加 Worker', 'Add Worker')}
-      closeLabel={t('关闭', 'Close')}
       onClose={close}
-      description={t(
-        '在目标主机上执行生成的命令。Docker 模式需要反向代理提供 HTTPS 入口。',
-        'Run the command on the target host. Docker mode expects an HTTPS reverse proxy.'
-      )}
-    >
-      <form
-        className="grid gap-4"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void run(generate)
-        }}
-      >
-        <fieldset className="grid gap-4" disabled={pending}>
-          <label>
-            Controller
-            <input value={config.controller_url} readOnly />
-          </label>
-          <label>
-            {t('Worker 地址', 'Worker URL')}
-            <input
-              type="url"
-              placeholder="https://worker.example.com"
-              value={opts.endpoint}
-              onChange={(e) => update({ endpoint: e.target.value })}
-            />
-          </label>
-          {!opts.endpoint && (
-            <p className="hint">
-              {t(
-                '留空时从目标主机继承 RUNBOX_ADVERTISE_URL。',
-                'Leave empty to inherit RUNBOX_ADVERTISE_URL on the host.'
-              )}
-            </p>
-          )}
-          <label>
-            {t('启动方式', 'Launch method')}
-            <select
-              value={opts.mode}
-              onChange={(e) => update({ mode: e.target.value as JoinOptions['mode'] })}
-            >
-              <option value="package">
-                {t('系统包服务 (runbox join)', 'System package (runbox join)')}
-              </option>
-              <option value="docker">Docker</option>
-              <option value="native">{t('直接启动 runboxd', 'Local runboxd')}</option>
-            </select>
-          </label>
-          {opts.mode === 'docker' && (
-            <details>
-              <summary>{t('镜像、端口与资源', 'Image, port and resources')}</summary>
-              <div className="grid grid-cols-2 gap-3 pt-3">
-                <label>
-                  {t('镜像', 'Image')}
-                  <select
-                    value={opts.image}
-                    onChange={(e) => update({ image: e.target.value as JoinOptions['image'] })}
-                  >
-                    {['full', 'minimal', 'toolbox'].map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  {t('容器名称', 'Container name')}
-                  <input value={opts.name} onChange={(e) => update({ name: e.target.value })} />
-                </label>
-                {fields.map(([k, label]) => (
-                  <label key={k}>
-                    {label}
-                    <input
-                      type="number"
-                      required
-                      min={k === 'cpus' ? 0.01 : 1}
-                      max={k === 'port' ? 65535 : undefined}
-                      step={k === 'cpus' ? 0.01 : 1}
-                      value={opts[k] || ''}
-                      onChange={(e) => update({ [k]: Number(e.target.value) })}
-                    />
-                  </label>
-                ))}
-              </div>
-            </details>
-          )}
-          <label className="check">
-            <input
-              disabled={!config.can_reveal}
-              type="checkbox"
-              checked={include}
-              onChange={(e) => {
-                save(null)
-                choose(e.target.checked)
-              }}
-            />
-            {t('在命令中包含 Join Token', 'Include Join Token in command')}
-          </label>
-          <p className="hint">
-            {include
-              ? t(
-                  '命令含有凭据，执行后请清理剪贴板和命令历史。',
-                  'Clear clipboard and shell history after using this credential.'
-                )
-              : t(
-                  '由编排平台注入 RUNBOX_JOIN_TOKEN。',
-                  'Provide RUNBOX_JOIN_TOKEN through the orchestrator.'
-                )}
-          </p>
-        </fieldset>
-        <Problem error={error} />
-        <div className="actions">
+      busy={pending}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void run(generate)
+      }}
+      footer={
+        <div className="flex shrink-0 flex-wrap justify-end gap-3 border-0 border-t border-solid border-border/70 bg-popover px-6 py-3.5">
           {result && <CopyButton text={result.cmd} label={t('复制命令', 'Copy command')} />}
-          <Button disabled={pending} type="submit">
+          <Button type="submit" disabled={pending}>
             {t('生成加入命令', 'Generate command')}
           </Button>
         </div>
-      </form>
+      }
+    >
+      <Field id="add-ctrl" label="Controller">
+        <Input id="add-ctrl" value={config.controller_url} readOnly />
+      </Field>
+      <Field id="add-url" label={t('Worker 地址', 'Worker URL')}>
+        <Input
+          id="add-url"
+          type="url"
+          disabled={pending}
+          placeholder="https://worker.example.com"
+          value={opts.endpoint}
+          onChange={(e) => update({ endpoint: e.target.value })}
+        />
+      </Field>
+      <Field id="add-mode" label={t('启动方式', 'Launch method')}>
+        <Select
+          id="add-mode"
+          aria-label={t('启动方式', 'Launch method')}
+          disabled={pending}
+          value={opts.mode}
+          onValueChange={(val) => update({ mode: val as JoinOptions['mode'] })}
+          options={[
+            {
+              value: 'package',
+              label: t('系统包服务 (runbox join)', 'System package (runbox join)'),
+            },
+            { value: 'docker', label: 'Docker' },
+            { value: 'native', label: t('直接启动 runboxd', 'Local runboxd') },
+          ]}
+        />
+      </Field>
+
+      {opts.mode === 'docker' && (
+        <Collapsible open={dockerOpen} onOpenChange={setDockerOpen} className="group/dk">
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-muted/50 px-3 py-2 text-left font-sans text-[0.8125rem] font-medium text-foreground outline-none hover:bg-muted">
+            <span>{t('镜像与资源参数', 'Image & resources')}</span>
+            <ChevronDown className="size-4 text-muted-foreground transition-transform duration-150 group-data-[open]/dk:rotate-180" />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <div className="grid grid-cols-2 gap-3 pt-3">
+              <Field id="add-img" label={t('镜像', 'Image')}>
+                <Select
+                  id="add-img"
+                  aria-label={t('镜像', 'Image')}
+                  value={opts.image}
+                  onValueChange={(val) => update({ image: val as JoinOptions['image'] })}
+                  options={['full', 'minimal', 'toolbox'].map((x) => ({ value: x, label: x }))}
+                />
+              </Field>
+              <Field id="add-name" label={t('容器名称', 'Container name')}>
+                <Input
+                  id="add-name"
+                  value={opts.name}
+                  onChange={(e) => update({ name: e.target.value })}
+                />
+              </Field>
+              {fields.map(([k, label]) => (
+                <Field key={k} id={`add-${k}`} label={label}>
+                  <Input
+                    id={`add-${k}`}
+                    type="number"
+                    required
+                    min={k === 'cpus' ? 0.01 : 1}
+                    max={k === 'port' ? 65535 : undefined}
+                    step={k === 'cpus' ? 0.01 : 1}
+                    value={opts[k] || ''}
+                    onChange={(e) => update({ [k]: Number(e.target.value) })}
+                  />
+                </Field>
+              ))}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+        <Checkbox
+          disabled={!config.can_reveal}
+          checked={include}
+          onCheckedChange={(val) => {
+            save(null)
+            choose(val === true)
+          }}
+        />
+        <span>{t('在命令中包含 Join Token', 'Include Join Token in command')}</span>
+      </label>
+
       {result && (
-        <>
+        <div className="grid gap-3">
           <pre className="command">{result.cmd}</pre>
           {registered.length ? (
             registered.map((n) => (
-              <div key={n.node_id} className="flex items-center justify-between gap-2 flex-wrap">
+              <div
+                key={n.node_id}
+                className="flex flex-wrap items-center justify-between gap-2 text-sm"
+              >
                 <span>{n.endpoint}</span>
-                <ID value={n.node_id} />
+                <RecordId label="Node ID" value={n.node_id} />
                 <Status value={n.status} />
               </div>
             ))
           ) : (
-            <p className="muted" role="status">
-              {t('等待 Worker 注册…', 'Waiting for Worker registration…')}
+            <p className="m-0 text-xs text-muted-foreground" role="status">
+              {t('等待节点连接…', 'Waiting for Worker registration…')}
             </p>
           )}
-        </>
+        </div>
       )}
-    </Dialog>
+    </FormDialog>
   )
 }

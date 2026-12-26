@@ -46,7 +46,7 @@ func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command stri
 		return nil, err
 	}
 	if timeout <= 0 {
-		if sp, ok := s.resolveSpace(ctx, c.Namespace()); ok && sp.DefaultTimeoutSeconds > 0 {
+		if sp, ok := s.resolveSpace(ctx, c.Group(), c.Namespace()); ok && sp.DefaultTimeoutSeconds > 0 {
 			timeout = time.Duration(sp.DefaultTimeoutSeconds) * time.Second
 		} else {
 			timeout = s.opts.DefaultTimeout
@@ -84,18 +84,21 @@ func commandTimeout(seconds int) (time.Duration, error) {
 }
 
 func (s *Service) Exec(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*sandbox.Result, error) {
-	return s.execute(ctx, id, command, timeout, false, nil, nil)
+	return s.execute(ctx, id, command, timeout, false, nil, nil, nil)
 }
 
 func (s *Service) RunCommand(ctx context.Context, id sandbox.Identity, req sandbox.Command, stdout, stderr io.Writer) (*sandbox.Result, error) {
+	if err := proc.ValidateSecrets(req.Secrets); err != nil {
+		return nil, err
+	}
 	timeout, err := commandTimeout(req.TimeoutSeconds)
 	if err != nil {
 		return nil, err
 	}
-	return s.execute(ctx, id, req.Command, timeout, req.SkipOutputs, stdout, stderr)
+	return s.execute(ctx, id, req.Command, timeout, req.SkipOutputs, req.Secrets, stdout, stderr)
 }
 
-func (s *Service) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, stdout, stderr io.Writer) (*sandbox.Result, error) {
+func (s *Service) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, secrets map[string]string, stdout, stderr io.Writer) (*sandbox.Result, error) {
 	run, err := s.reserve(ctx, id, command, timeout)
 	if err != nil {
 		return nil, err
@@ -109,6 +112,7 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 		}
 		defer snapshot.Close()
 	}
+	run.spec.Secrets = secrets
 	run.spec.Stdout, run.spec.Stderr = stdout, stderr
 	outcome, err := proc.Run(ctx, run.spec)
 	if err != nil {
@@ -122,11 +126,13 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 		}
 	}
 	return &sandbox.Result{
-		ExitCode:   outcome.ExitCode,
-		Stdout:     outcome.Combined,
-		Files:      files,
-		DurationMS: outcome.Duration.Milliseconds(),
-		QueueMS:    run.wait.Milliseconds(),
+		ExitCode:          outcome.ExitCode,
+		Stdout:            outcome.Combined,
+		Files:             files,
+		DurationMS:        outcome.Duration.Milliseconds(),
+		QueueMS:           run.wait.Milliseconds(),
+		TerminationReason: outcome.TerminationReason,
+		OOMKilled:         outcome.OOMKilled,
 	}, nil
 }
 

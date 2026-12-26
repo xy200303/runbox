@@ -41,6 +41,18 @@ func TestIdentityCanonicalKey(t *testing.T) {
 	if !ValidIdentity(strings.Repeat("~", 256)) || !ValidIdentity("a:b/c") {
 		t.Fatal("invalid opaque identifier handling")
 	}
+	// Group canonical key compatibility: "default" matches unscoped group; non-default group isolates key.
+	defaultGroupKey := mustKey(t, GroupScopedIdentity("default", "company-a", "alice"))
+	if defaultGroupKey != "47219734f1e98932d772e12386deb0aee2fcb36b87a00b4cf0e4e874b3ecd0fe" {
+		t.Fatalf("default group broke canonical key compatibility: %s", defaultGroupKey)
+	}
+	uniKey := mustKey(t, GroupScopedIdentity("uni-agent", "company-a", "alice"))
+	if uniKey == defaultGroupKey || !ValidKey(uniKey) {
+		t.Fatalf("non-default group did not isolate canonical key: %s", uniKey)
+	}
+	if _, err := GroupScopedIdentity("bad/group", "company-a", "alice").CanonicalKey(); err == nil {
+		t.Fatal("expected invalid group name to fail CanonicalKey")
+	}
 }
 
 func TestNormalizeRel(t *testing.T) {

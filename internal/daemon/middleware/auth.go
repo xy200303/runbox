@@ -1,4 +1,4 @@
-// Package middleware enforces host bearer tokens, Admin sessions, and cluster worker JWTs.
+// Package middleware enforces host bearer tokens, Casbin RBAC, group routing, Admin JWT sessions, and cluster worker JWTs.
 package middleware
 
 import (
@@ -17,7 +17,10 @@ import (
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
-const tokenContextKey = "runbox.token"
+const (
+	tokenContextKey = "runbox.token"
+	groupContextKey = "runbox.group"
+)
 
 func Caller(c *gin.Context) authcontract.Token {
 	return c.MustGet(tokenContextKey).(authcontract.Token)
@@ -25,6 +28,19 @@ func Caller(c *gin.Context) authcontract.Token {
 
 func SetCaller(c *gin.Context, tok authcontract.Token) {
 	c.Set(tokenContextKey, tok)
+}
+
+func ResolvedGroup(c *gin.Context) sandbox.GroupInfo {
+	if v, ok := c.Get(groupContextKey); ok {
+		if grp, valid := v.(sandbox.GroupInfo); valid {
+			return grp
+		}
+	}
+	return sandbox.GroupInfo{GroupSpec: sandbox.GroupSpec{Name: authcontract.DefaultGroup}}
+}
+
+func SetResolvedGroup(c *gin.Context, grp sandbox.GroupInfo) {
+	c.Set(groupContextKey, grp)
 }
 
 func Bearer(c *gin.Context) (string, error) {
@@ -72,11 +88,21 @@ func (a *Access) RequireAdmin(permission string) gin.HandlerFunc {
 
 func (a *Access) Authorize(purpose, permission string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if len(c.Request.Header.Values("X-Runbox-Group")) > 1 {
+			httpx.Fail(c, a.Logger, sandbox.BadRequest("expected at most one X-Runbox-Group header"))
+			c.Abort()
+			return
+		}
+
 		var token authcontract.Token
+		delegatedJWT := false
+
 		switch {
 		case a.Config.AllowAnonymous && purpose == authcontract.Business:
 			token = authcontract.Token{
 				Grant: authcontract.Grant{
+					Role:        sandbox.RoleGroupRunner,
+					Groups:      []string{authcontract.DefaultGroup},
 					Purpose:     authcontract.Business,
 					Permissions: []string{authcontract.Read, authcontract.Write, authcontract.Execute, authcontract.DeleteWorkspace, authcontract.Metrics},
 				},
@@ -102,6 +128,7 @@ func (a *Access) Authorize(purpose, permission string) gin.HandlerFunc {
 					c.Abort()
 					return
 				}
+				delegatedJWT = true
 				var ctx context.Context
 				ctx, token, err = a.Worker.Authorize(c.Request.Context(), raw)
 				if err == nil && token.ExpiresAt != nil {
@@ -116,6 +143,7 @@ func (a *Access) Authorize(purpose, permission string) gin.HandlerFunc {
 					c.Abort()
 					return
 				}
+				delegatedJWT = true
 				var ctx context.Context
 				ctx, token, err = a.LocalNode.Authorize(c.Request.Context(), raw)
 				if err == nil && token.ExpiresAt != nil {
@@ -135,55 +163,136 @@ func (a *Access) Authorize(purpose, permission string) gin.HandlerFunc {
 				return
 			}
 		}
-		if permission != "" && !token.Has(permission) {
+
+		if purpose == authcontract.Business && !delegatedJWT && !a.Config.AllowAnonymous && a.Tokens != nil {
+			reqGroup := strings.TrimSpace(c.GetHeader("X-Runbox-Group"))
+			if reqGroup == "" {
+				reqGroup = strings.TrimSpace(c.Query("group"))
+			}
+			if permission == authcontract.Metrics && reqGroup == "" {
+				if !a.Tokens.Enforce(token.ID, authcontract.DomainSystem, authcontract.ObjMetrics, authcontract.ActRead) {
+					httpx.Fail(c, a.Logger, sandbox.Forbidden("insufficient permissions"))
+					c.Abort()
+					return
+				}
+			} else {
+				grp, err := a.Tokens.ResolveGroup(token, reqGroup)
+				if err != nil {
+					httpx.Fail(c, a.Logger, err)
+					c.Abort()
+					return
+				}
+				if permission != "" {
+					sys, obj, act, ok := authcontract.PermissionToCasbin(permission)
+					dom := grp.Name
+					if sys {
+						dom = authcontract.DomainSystem
+					}
+					if !ok || !a.Tokens.Enforce(token.ID, dom, obj, act) {
+						httpx.Fail(c, a.Logger, sandbox.Forbidden("insufficient permissions"))
+						c.Abort()
+						return
+					}
+				}
+				SetResolvedGroup(c, grp)
+				if grp.Name != "" && grp.Name != authcontract.DefaultGroup {
+					c.Request = c.Request.WithContext(caller.WithSpace(c.Request.Context(), grp.GroupSpec))
+				}
+			}
+		} else if purpose == authcontract.Admin && a.Tokens != nil {
+			if permission != "" {
+				if !a.enforceAdminPermission(token, permission) {
+					httpx.Fail(c, a.Logger, sandbox.Forbidden("insufficient permissions"))
+					c.Abort()
+					return
+				}
+			}
+		} else if permission != "" && !token.Has(permission) {
 			httpx.Fail(c, a.Logger, sandbox.Forbidden("insufficient permissions"))
 			c.Abort()
 			return
 		}
-		if purpose == authcontract.Business && !token.IsMaster && token.Name != "" && token.Name != "default" {
-			c.Request = c.Request.WithContext(caller.WithSpace(c.Request.Context(), token.SpaceSpec))
+
+		if delegatedJWT {
+			if sub, ok := caller.Verified(c.Request.Context()); ok && sub.Group() != "" {
+				if a.Tokens != nil {
+					if grp, found := a.Tokens.LookupGroup(sub.Group()); found {
+						SetResolvedGroup(c, grp)
+						if grp.Name != authcontract.DefaultGroup {
+							c.Request = c.Request.WithContext(caller.WithSpace(c.Request.Context(), grp.GroupSpec))
+						}
+					}
+				} else {
+					SetResolvedGroup(c, sandbox.GroupInfo{GroupSpec: sandbox.GroupSpec{Name: sub.Group()}})
+				}
+			}
 		}
+
 		SetCaller(c, token)
 		c.Next()
 	}
 }
 
+func (a *Access) enforceAdminPermission(tok authcontract.Token, permission string) bool {
+	if tok.IsSuperadmin() {
+		return true
+	}
+	sys, obj, act, ok := authcontract.PermissionToCasbin(permission)
+	if !ok {
+		return tok.Has(permission)
+	}
+	if sys {
+		return a.Tokens.Enforce(tok.ID, authcontract.DomainSystem, obj, act)
+	}
+	for _, grp := range tok.EffectiveGroups() {
+		if a.Tokens.Enforce(tok.ID, grp, obj, act) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasIdentityOverride(c *gin.Context) bool {
 	h := c.Request.Header
 	q := c.Request.URL.Query()
-	return len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Principal")) != 0 ||
-		q.Has("identity") || q.Has("namespace") || q.Has("identity_hash")
+	return len(h.Values("X-Runbox-Identity"))+len(h.Values("X-Runbox-Namespace"))+len(h.Values("X-Runbox-Group"))+len(h.Values("X-Runbox-Principal")) != 0 ||
+		q.Has("identity") || q.Has("namespace") || q.Has("group") || q.Has("identity_hash")
 }
 
-// Identity extracts and validates the workspace identity for the current request.
+// Identity extracts and validates the workspace identity (Group, Namespace, ID) for the current request.
 func (a *Access) Identity(c *gin.Context) (sandbox.Identity, error) {
 	h := c.Request.Header
 	ids := h.Values("X-Runbox-Identity")
 	ns := h.Values("X-Runbox-Namespace")
+	grps := h.Values("X-Runbox-Group")
 	tok := Caller(c)
 	if subject, ok := caller.Verified(c.Request.Context()); ok {
-		if len(ids)+len(ns)+len(h.Values("X-Runbox-Principal")) != 0 || !tok.Allows(subject.Namespace()) {
+		if len(ids)+len(ns)+len(grps)+len(h.Values("X-Runbox-Principal")) != 0 || !tok.Allows(subject.Namespace()) {
 			return sandbox.Identity{}, sandbox.Forbidden("cannot override delegated identity")
 		}
-		return sandbox.Identity{Namespace: subject.Namespace()}, nil
+		return sandbox.Identity{Group: subject.Group(), Namespace: subject.Namespace()}, nil
 	}
-	if len(ids) != 1 || len(ns) > 1 || len(h.Values("X-Runbox-Principal")) != 0 {
-		return sandbox.Identity{}, sandbox.BadRequest("expected one X-Runbox-Identity and optional X-Runbox-Namespace")
+	if len(ids) != 1 || len(ns) > 1 || len(grps) > 1 || len(h.Values("X-Runbox-Principal")) != 0 {
+		return sandbox.Identity{}, sandbox.BadRequest("expected one X-Runbox-Identity and optional X-Runbox-Namespace / X-Runbox-Group")
 	}
 	id := sandbox.NewIdentity(ids[0])
+	grp := ResolvedGroup(c)
+	if grp.Name != "" && grp.Name != authcontract.DefaultGroup {
+		id.Group = grp.Name
+	} else if a.Config.AllowAnonymous && len(grps) == 1 && strings.TrimSpace(grps[0]) != "" {
+		id.Group = strings.TrimSpace(grps[0])
+	}
 	if len(ns) == 1 {
 		if ns[0] == "" {
 			return sandbox.Identity{}, sandbox.BadRequest("empty namespace")
 		}
 		id.Namespace = ns[0]
-	} else if !tok.IsMaster && tok.Name != "" && tok.Name != "default" {
-		id.Namespace = tok.Name
 	}
 	if err := id.Validate(); err != nil {
 		return sandbox.Identity{}, err
 	}
 	if !tok.Allows(id.Namespace) {
-		return sandbox.Identity{}, sandbox.Forbidden("namespace is outside the granted space")
+		return sandbox.Identity{}, sandbox.Forbidden("namespace is outside the granted scope")
 	}
 	return id, nil
 }

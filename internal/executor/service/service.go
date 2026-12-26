@@ -189,12 +189,19 @@ func (s *Service) Ready(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) resolveSpace(ctx context.Context, namespace string) (sandbox.SpaceSpec, bool) {
+func (s *Service) resolveSpace(ctx context.Context, group, namespace string) (sandbox.SpaceSpec, bool) {
 	if sp, ok := caller.SpaceFromContext(ctx); ok {
 		return sp, true
 	}
-	if s.spaceLookup != nil && namespace != "" {
-		return s.spaceLookup(namespace)
+	if s.spaceLookup != nil {
+		if group != "" && group != "default" {
+			if sp, ok := s.spaceLookup(group); ok {
+				return sp, true
+			}
+		}
+		if namespace != "" {
+			return s.spaceLookup(namespace)
+		}
 	}
 	return sandbox.SpaceSpec{}, false
 }

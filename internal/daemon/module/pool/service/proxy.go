@@ -19,6 +19,7 @@ import (
 
 type execIdentity struct {
 	Subject     string
+	Group       string
 	Namespace   string
 	UID         int
 	Permissions []string
@@ -60,11 +61,17 @@ func newContainerProxy(transport *http.Transport, id execIdentity, onProxyErr fu
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Runbox-Identity")
 			pr.Out.Header.Del("X-Runbox-Namespace")
+			pr.Out.Header.Del("X-Runbox-Group")
 			pr.Out.Header.Del("X-Runbox-Space")
 			pr.Out.Header.Del("X-Runbox-Principal")
 			pr.Out.Header.Del("X-Runbox-Isolation")
 			pr.Out.Header.Del("X-Runbox-Stateless")
 			pr.Out.Header.Set("X-Runbox-Exec-Subject", id.Subject)
+			if id.Group != "" {
+				pr.Out.Header.Set("X-Runbox-Exec-Group", id.Group)
+			} else {
+				pr.Out.Header.Del("X-Runbox-Exec-Group")
+			}
 			if id.Namespace != "" {
 				pr.Out.Header.Set("X-Runbox-Exec-Namespace", id.Namespace)
 			} else {

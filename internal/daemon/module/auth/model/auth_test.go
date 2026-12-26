@@ -59,8 +59,9 @@ func tokenFixture(t *testing.T) (*database.Store, *authservice.Service, contract
 
 func TestSpaceTokenIsolationAndInPlaceUpdate(t *testing.T) {
 	_, s, root, bi := tokenFixture(t)
-	if !strings.HasPrefix(bi.Secret, "rb_bi_") {
-		t.Fatalf("expected readable space token prefix rb_bi_, got %q", bi.Secret)
+	pubID, ok := contract.ParseStructuredToken(bi.Secret)
+	if !ok || bi.ID != "tok_"+pubID || bi.TokenPreview != "rb_"+pubID {
+		t.Fatalf("expected structured token rb_<8hex>_<secret>, got secret=%q id=%q preview=%q", bi.Secret, bi.ID, bi.TokenPreview)
 	}
 	tok, err := s.Authenticate(bi.Secret, contract.Business)
 	if err != nil || tok.Name != "bi" || !tok.Isolated || tok.MemoryMB != 4096 {
@@ -213,5 +214,122 @@ func TestUIDLifecycle(t *testing.T) {
 	}
 	if got, err := r.Assign(bob); err != nil || got != uid {
 		t.Fatalf("recycled uid = %d, %v", got, err)
+	}
+}
+
+func TestStructuredTokenBitmaskGlobAndReadOnlyBootstrap(t *testing.T) {
+	state := t.TempDir()
+	dbStore, err := database.Open(filepath.Join(state, "runbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dbStore.Close() })
+
+	st, err := authmodel.New(dbStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := authservice.Open(st, authservice.Bootstrap{
+		MasterToken:   "master-root-2026",
+		ReadOnlyToken: "readonly-env-2026",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+
+	root, err := s.Authenticate("master-root-2026", contract.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Optional RUNBOX_READONLY_TOKEN works across both Business & Admin planes in read-only mode.
+	roBiz, err := s.Authenticate("readonly-env-2026", contract.Business)
+	if err != nil {
+		t.Fatalf("ReadOnlyToken business auth failed: %v", err)
+	}
+	roAdm, err := s.Authenticate("readonly-env-2026", contract.Admin)
+	if err != nil || roAdm.ID != roBiz.ID {
+		t.Fatalf("ReadOnlyToken admin auth failed: %+v err=%v", roAdm, err)
+	}
+	if !s.EnforceCap(roAdm.ID, "default", contract.CapFilesRead) ||
+		!s.EnforceCap(roAdm.ID, "default", contract.CapConsoleAccess) ||
+		!s.EnforceCap(roAdm.ID, contract.DomainSystem, contract.CapSystemMetricsRead) {
+		t.Fatal("ReadOnlyToken missing expected read/metrics capabilities")
+	}
+	for _, denied := range []contract.CapMask{
+		contract.CapSandboxExec,
+		contract.CapFilesWrite,
+		contract.CapWorkspacesDelete,
+		contract.CapTokensWrite,
+		contract.CapPoliciesWrite,
+	} {
+		if s.EnforceCap(roAdm.ID, "default", denied) {
+			t.Fatalf("ReadOnlyToken unexpectedly granted capability %d", denied)
+		}
+	}
+	if s.EnforceCap(roAdm.ID, contract.DomainSystem, contract.CapSystemGroupsManage) {
+		t.Fatal("ReadOnlyToken unexpectedly granted CapSystemGroupsManage")
+	}
+
+	// 2. Create groups crm-prod, crm-dev, uni-agent and test precompiled glob matching + ':' boundary safety.
+	for _, gName := range []string{"crm-prod", "crm-dev", "uni-agent"} {
+		if _, err := s.CreateGroup(ctx, root, "grp-"+gName, sandbox.GroupSpec{Name: gName}); err != nil {
+			t.Fatalf("CreateGroup %s failed: %v", gName, err)
+		}
+	}
+	globTok, err := s.Create(ctx, root, "glob-tok", contract.Grant{
+		Label:      "crm-wildcard",
+		Role:       sandbox.RoleGroupRunner,
+		Groups:     []string{"crm-*"},
+		Namespaces: []string{"tenant_a:*"},
+	})
+	if err != nil {
+		t.Fatalf("Create glob token failed: %v", err)
+	}
+	pubID, ok := contract.ParseStructuredToken(globTok.Secret)
+	if !ok {
+		t.Fatalf("expected structured rb_<8hex>_<secret>, got %q", globTok.Secret)
+	}
+	if _, err := s.Authenticate("rb_"+pubID+"_tamperedsecret0000", contract.Business); err == nil {
+		t.Fatal("tampered secret accepted")
+	}
+	if _, err := s.Authenticate("rb_deadbeef_"+strings.TrimPrefix(globTok.Secret, "rb_"+pubID+"_"), contract.Business); err == nil {
+		t.Fatal("unknown 8-hex public ID accepted")
+	}
+
+	authGlob, err := s.Authenticate(globTok.Secret, contract.Business)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.EnforceCap(authGlob.ID, "crm-prod", contract.CapSandboxExec) || !s.EnforceCap(authGlob.ID, "crm-dev", contract.CapSandboxExec) {
+		t.Fatal("crm-* glob token failed to match crm-prod or crm-dev")
+	}
+	if s.EnforceCap(authGlob.ID, "uni-agent", contract.CapSandboxExec) || s.EnforceCap(authGlob.ID, "default", contract.CapSandboxExec) {
+		t.Fatal("crm-* glob token matched non-crm group")
+	}
+	if !authGlob.Allows("tenant_a:proj1") || authGlob.Allows("tenant_ab:proj1") || authGlob.Allows("tenant_b:proj1") {
+		t.Fatal("tenant_a:* glob pattern failed ':' separator boundary check")
+	}
+
+	// 3. Zero-downtime RotateWithGrace keeps old credential active until revoked or expired.
+	rotated, err := s.RotateWithGrace(ctx, root, "rot-grace", globTok.ID, 120)
+	if err != nil {
+		t.Fatalf("RotateWithGrace failed: %v", err)
+	}
+	if _, err := s.Authenticate(globTok.Secret, contract.Business); err != nil {
+		t.Fatalf("expected grace-period predecessor token to stay active: %v", err)
+	}
+	if _, err := s.Authenticate(rotated.Secret, contract.Business); err != nil {
+		t.Fatalf("expected rotated successor token to authenticate: %v", err)
+	}
+	if err := s.Revoke(ctx, root, "end-grace", globTok.ID); err != nil {
+		t.Fatalf("Revoke grace predecessor failed: %v", err)
+	}
+	if _, err := s.Authenticate(globTok.Secret, contract.Business); err == nil {
+		t.Fatal("revoked grace predecessor still accepted")
+	}
+	if _, err := s.Authenticate(rotated.Secret, contract.Business); err != nil {
+		t.Fatalf("successor token broken by predecessor revoke: %v", err)
 	}
 }

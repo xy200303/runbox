@@ -176,6 +176,10 @@ func (h *Handler) ReceiveMultipart(c *gin.Context, id sandbox.Identity, execMode
 				return files, cmd, sandbox.BadRequest("invalid skip_outputs")
 			}
 			cmd.SkipOutputs = value == "true"
+		case execMode && field == "secrets":
+			if !utf8.ValidString(value) || json.Unmarshal([]byte(value), &cmd.Secrets) != nil {
+				return files, cmd, sandbox.BadRequest("invalid secrets JSON")
+			}
 		default:
 			return files, cmd, sandbox.BadRequest("unexpected multipart field")
 		}
@@ -191,6 +195,8 @@ func (h *Handler) readPartValue(part *multipart.Part, name string) (string, erro
 	switch name {
 	case "manifest":
 		limit = 1 << 20
+	case "secrets":
+		limit = 64 << 10
 	case "command":
 		limit = h.cfg.MaxCommandBytes
 		if limit <= 0 {

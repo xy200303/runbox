@@ -9,11 +9,12 @@ Your application backend handles user sign-in and calls the model. Your agent de
 
 ## 1.2.1 Core Abstraction Model
 
-Everything in Runbox revolves around three simple ideas:
+Everything in Runbox revolves around four clear building blocks:
 
-1. **`RUNBOX_TOKEN` (Business Space)**: One token represents one business space. Multiple cooperating services can share one token to use a shared sandbox pool; issuing a dedicated `rb_<space>_...` token binds its own host `workspace_dir`, sandbox image, and CPU/memory quotas—with zero extra grouping headers required from callers.
-2. **`Identity` (Workspace Identity)**: Inside a space, every end user or project gets a persistent Linux workspace selected by `identity` (plus an optional `namespace`). Runbox assigns each identity a dedicated Linux UID (`20000–62000`) and a `0700` directory, so Alice's files are still waiting for her when she returns tomorrow.
-3. **Unified port `:8099` dual-channel**: Host `runboxd` listens on a single `:8099` port serving `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console. Internally it splits traffic into two fast lanes: file uploads, downloads, archives, and presigned URLs read and write directly on host disk without waking sleeping containers; commands, interpreter sessions, PTY terminals, and `/mcp` stream with zero published container ports into `runbox-exec` over a bind-mounted `0700` `exec.sock` on Linux or a multiplexed Docker Engine `vsock` stream on Windows and macOS.
+1. **`Group` (Business Group)**: The physical container-pool and storage boundary (`X-Runbox-Group`, default `default`). Distinct backend apps can create groups like `uni-agent` or `leap-crm` with dedicated container pools, images, CPU/RAM caps, host directories, and egress modes (`public_only` by default); services targeting the same `Group` share its pool. Targeting an uncreated group returns `404 group_not_found`.
+2. **`Namespace` & `Identity` (Multi-Tenancy & User Workspace)**: Inside a group, tokens never hard-lock `namespace`. Multi-tenant SaaS apps pass any tenant `namespace` (`tenant_a`, `tenant_b`) alongside user `identity`; Runbox assigns each identity a dedicated Linux UID (`20000–62000`) and a `0700` directory so files stay intact across sessions.
+3. **`RUNBOX_TOKEN` & `rb_<8hex>` Scoped Sub-Tokens**: Start with one Master Key and mint `rb_<8hex>_<secret>` role-scoped tokens online (lock-free `< 15 ns` bitmask + precompiled `glob` checks, zero-downtime grace-period rotation, instant revocation, optional `RUNBOX_READONLY_TOKEN`, and a separate `rbj_...` cluster Join Token). Single-group tokens auto-resolve their bound `Group` without extra caller headers.
+4. **Unified port `:8099` dual-channel**: Host `runboxd` listens on a single `:8099` port serving `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console. Internally it splits traffic into two fast lanes: file uploads, downloads, archives, and presigned URLs read and write directly on host disk without waking sleeping containers; commands, interpreter sessions, PTY terminals, and `/mcp` stream with zero published container ports into `runbox-exec` over a bind-mounted `0700` `exec.sock` on Linux or a multiplexed Docker Engine `vsock` stream on Windows and macOS.
 
 ## 1.2.2 Single-Host Dual Channel & Container Pool
 
@@ -44,7 +45,7 @@ When workspaces or concurrent containers outgrow a single machine, join addition
 
 | Question | Single Host (`server`) | Multi-Host Cluster (`server` + `worker`) |
 | --- | --- | --- |
-| Where does the SDK connect? | Directly to `:8099` on that host | Resolves placement at Server `:8099`, caches the JWT, and connects directly to the assigned Worker `:8099` |
+| Where does the SDK connect? | Directly to `:8099` on that host | Zero SDK param changes required (Server streams requests transparently to the assigned Worker), or enable `cluster=true` for direct cached Worker `:8099` routing |
 | Where do files live? | Local host volume or per-space `workspace_dir` | Local persistent volume on the assigned host |
 | Where is metadata stored? | Built-in SQLite (PostgreSQL optional) | Built-in SQLite on a single `server`; PostgreSQL for multi-server HA |
 | How are routes & limits cached? | In-process memory (Redis optional) | In-process memory on a single `server`; Redis for multi-server HA |
@@ -132,7 +133,10 @@ Different `identity` values run under separate Linux UIDs and `0700` directories
 In production, **gateway admission** and **container kernel limits** solve two distinct problems:
 
 - **Concurrency admission**: bounds how many requests enter simultaneously. Defaults (`max_concurrency=0`, `max_queue=0`) allow unrestricted parallelism without queuing. Once you set a host or per-identity concurrency cap in [Admin](/en/guide/operations), excess traffic that cannot fit in the queue immediately receives HTTP `409` (`code: "busy"`) instead of overloading the host.
-- **Container cgroup & runtime limits**: bounds how much hardware an admitted process can consume. A single compiler or data script can allocate gigabytes of RAM or fork hundreds of processes. Per-space limits and hierarchical policies (default / `namespace` / `identity`) cap CPU cores, memory, PIDs, and network egress/ingress; pair `ephemeral` `--network=none` containers with gVisor (`runsc`) when executing untrusted code. See [Deployment & hardening](/en/guide/deploy).
+- **Container cgroup limits, safe egress & runtime diagnostics**:
+  - **Quotas & AI defaults**: Per-group limits and hierarchical policies (default / `namespace` / `identity`) cap CPU cores, memory, and PIDs while auto-sizing `/dev/shm`, clamping `OPENBLAS` / `OMP` / `MKL` threads by default, and remounting `/proc` with `hidepid=2`.
+  - **`public_only` safe egress by default**: Kernel `rtnetlink` unreachable routes block `RFC1918` private ranges and `169.254.0.0/16` cloud IAM metadata inside the container netns, then irrevocably drop `CAP_NET_ADMIN` before `exec.sock` opens (`none` and `full` selectable per group).
+  - **Ephemeral secret scrubbing & `termination_reason`**: Per-execution `secrets` live only in child process memory with automatic `***` output scrubbing, and killed runs report exact `termination_reason` (`oom_killed`, `timeout`, `pids_limit`, `canceled`) instead of an opaque `exit 137`. Pair `ephemeral` containers with gVisor (`runsc`) for untrusted code—see [Deployment & hardening](/en/guide/deploy).
 
 ## 1.2.7 Fault Recovery & Live Migration Semantics
 

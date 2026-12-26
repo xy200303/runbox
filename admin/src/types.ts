@@ -1,5 +1,12 @@
+export type TokenRoleName = 'superadmin' | 'group_admin' | 'group_runner' | 'group_viewer'
+export type GroupNetworkMode = 'public_only' | 'none' | 'full'
+export type TerminationReason = 'oom_killed' | 'timeout' | 'pids_limit' | 'canceled'
+
 export interface Session {
   token_id: string
+  token_preview?: string
+  token_role?: TokenRoleName | string
+  groups?: string[]
   role: 'server' | 'standalone' | 'primary'
   cluster?: boolean
   version: string
@@ -8,6 +15,30 @@ export interface Session {
   csrf_token: string
   expires_at: string
   grant_expires_at?: string
+}
+
+export interface Group {
+  name: string
+  description?: string
+  workspace_dir?: string
+  isolated?: boolean
+  isolation?: 'shared' | 'dedicated' | 'ephemeral'
+  image?: string
+  cpus?: number
+  memory_mb?: number
+  pids?: number
+  network_none?: boolean
+  network_mode?: GroupNetworkMode
+  runtime?: 'runc' | 'runsc'
+  idle_ttl_seconds?: number
+  default_timeout_seconds?: number
+  max_upload_bytes?: number
+  retention_seconds?: number
+  built_in?: boolean
+  total_identities?: number
+  active_tokens?: number
+  created_at: string
+  updated_at: string
 }
 
 export interface Load {
@@ -94,6 +125,7 @@ export interface Overview extends Load {
   }
 }
 export interface Namespace extends Load {
+  group?: string
   namespace: string
   identities: number
   usage: {
@@ -110,6 +142,7 @@ export interface Namespace extends Load {
 export interface Identity extends Load {
   node_id?: string
   unavailable?: boolean
+  group?: string
   identity_hash: string
   namespace: string
   created_at: string
@@ -120,11 +153,15 @@ export interface Task {
   job_id?: string
   policy_changed?: boolean
   id: string
+  group?: string
   identity_hash: string
   namespace: string
   started_at: string
   finished_at?: string
   status: string
+  termination_reason?: TerminationReason
+  oom_killed?: boolean
+  timed_out?: boolean
 }
 export interface Limits {
   max_concurrency: number
@@ -176,7 +213,12 @@ export interface Cluster {
 export interface Token {
   id: string
   is_master?: boolean
+  token_preview?: string
+  label?: string
+  role?: TokenRoleName | string
+  groups?: string[]
   name?: string
+  description?: string
   workspace_dir?: string
   isolated?: boolean
   isolation?: 'shared' | 'dedicated' | 'ephemeral'
@@ -185,6 +227,7 @@ export interface Token {
   memory_mb?: number
   pids?: number
   network_none?: boolean
+  network_mode?: GroupNetworkMode
   runtime?: 'runc' | 'runsc'
   idle_ttl_seconds?: number
   default_timeout_seconds?: number
@@ -196,6 +239,8 @@ export interface Token {
   created_at: string
   last_used_at?: string
   expires_at?: string
+  grace_until?: string
+  replaced_by?: string
   revoked_at?: string
   revocation?: { access_until: string; workers: number; confirmed: number }
 }
@@ -206,6 +251,7 @@ export interface Audit {
   actor: string
   action: string
   target: string
+  group?: string
   changes?: string
   replacement?: string
   namespaces?: string[]

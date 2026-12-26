@@ -19,6 +19,7 @@ type SessionManager struct{ live sync.Map }
 type call struct {
 	ctx     context.Context
 	code    string
+	secrets map[string]string
 	timeout time.Duration
 	reply   chan response
 }
@@ -124,7 +125,8 @@ func (p *process) serve(lifetime context.Context) {
 			idle.Stop()
 			p.status("running")
 			ctx, cancel := context.WithTimeout(req.ctx, req.timeout)
-			out, err := p.interpreter.Run(ctx, req.code)
+			wrappedCode := wrapSessionSecrets(p.interpreter.language, req.code, req.secrets)
+			out, err := p.interpreter.Run(ctx, wrappedCode)
 			cancel()
 			if err != nil {
 				switch {
@@ -140,7 +142,13 @@ func (p *process) serve(lifetime context.Context) {
 			}
 			p.status("idle")
 			idle.Reset(p.idle)
-			req.reply <- response{result: sandbox.Result{ExitCode: out.ExitCode, Stdout: out.Combined, Files: []sandbox.Output{}, DurationMS: out.Duration.Milliseconds()}}
+			scrubber := NewSecretScrubber(req.secrets)
+			req.reply <- response{result: sandbox.Result{
+				ExitCode:   out.ExitCode,
+				Stdout:     scrubber.Scrub(out.Combined),
+				Files:      []sandbox.Output{},
+				DurationMS: out.Duration.Milliseconds(),
+			}}
 		}
 	}
 }
@@ -212,13 +220,16 @@ func (m *SessionManager) CloseOwner(ctx context.Context, owner string) {
 	}
 }
 
-func (m *SessionManager) Execute(ctx context.Context, owner, id, code string, timeout time.Duration) (sandbox.Result, error) {
+func (m *SessionManager) Execute(ctx context.Context, owner, id, code string, secrets map[string]string, timeout time.Duration) (sandbox.Result, error) {
 	var empty sandbox.Result
+	if err := ValidateSecrets(secrets); err != nil {
+		return empty, err
+	}
 	p, err := m.find(owner, id)
 	if err != nil {
 		return empty, err
 	}
-	req := call{ctx: ctx, code: code, timeout: timeout, reply: make(chan response, 1)}
+	req := call{ctx: ctx, code: code, secrets: secrets, timeout: timeout, reply: make(chan response, 1)}
 	select {
 	case <-p.done:
 		return empty, closed()

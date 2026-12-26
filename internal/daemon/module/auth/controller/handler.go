@@ -1,4 +1,4 @@
-// Package controller exposes Admin session login and business space token management routes.
+// Package controller exposes Admin JWT session login, business group CRUD, and Casbin RBAC token routes.
 package controller
 
 import (
@@ -60,6 +60,12 @@ func (h *Handler) RegisterAdminRoutes(api *gin.RouterGroup) {
 		api.GET("/session", h.currentSession)
 		api.DELETE("/session", h.logout)
 	}
+	api.GET("/groups", require(contract.GroupsRead), h.listGroups)
+	api.GET("/groups/:name", require(contract.GroupsRead), h.getGroup)
+	api.POST("/groups", require(contract.GroupsWrite), h.createGroup)
+	api.PATCH("/groups/:name", require(contract.GroupsWrite), h.updateGroup)
+	api.DELETE("/groups/:name", require(contract.GroupsWrite), h.deleteGroup)
+
 	api.GET("/tokens", require(contract.TokensRead), h.listTokens)
 	api.POST("/tokens", require(contract.TokensWrite), h.createToken)
 	api.PATCH("/tokens/:id", require(contract.TokensWrite), h.updateToken)
@@ -96,12 +102,23 @@ func (h *Handler) loginLimit(c *gin.Context) {
 }
 
 func (h *Handler) sessionResponse(c *gin.Context, t contract.Token, sess service.SessionData) {
+	tokenRole := t.Role
+	if tokenRole == "" {
+		if t.IsSuperadmin() {
+			tokenRole = sandbox.RoleSuperadmin
+		} else {
+			tokenRole = t.Purpose
+		}
+	}
 	httpx.WriteJSON(c, http.StatusOK, dto.SessionView{
 		Role:           h.cfg.Role,
+		TokenRole:      tokenRole,
+		Groups:         t.EffectiveGroups(),
 		Cluster:        h.cluster != nil,
 		Version:        h.cfg.Version,
 		GrantExpiresAt: t.ExpiresAt,
 		TokenID:        t.ID,
+		TokenPreview:   t.TokenPreview,
 		Permissions:    t.Permissions,
 		Namespaces:     t.Namespaces,
 		CSRFToken:      sess.CSRF,
@@ -143,6 +160,73 @@ func (h *Handler) logout(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (h *Handler) listGroups(c *gin.Context) {
+	groups, err := h.tokens.ListGroups(c.Request.Context(), middleware.Caller(c))
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	if groups == nil {
+		groups = []sandbox.GroupInfo{}
+	}
+	httpx.WriteJSON(c, http.StatusOK, gin.H{"groups": groups})
+}
+
+func (h *Handler) getGroup(c *gin.Context) {
+	grp, err := h.tokens.GetGroup(c.Request.Context(), middleware.Caller(c), c.Param("name"))
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	httpx.WriteJSON(c, http.StatusOK, grp)
+}
+
+func (h *Handler) createGroup(c *gin.Context) {
+	var spec sandbox.GroupSpec
+	if err := httpx.DecodeStrictJSON(c, 64<<10, &spec); err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	created, err := h.tokens.CreateGroup(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), spec)
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	httpx.WriteJSON(c, http.StatusCreated, created)
+}
+
+func (h *Handler) updateGroup(c *gin.Context) {
+	var patch sandbox.GroupPatch
+	if err := httpx.DecodeStrictJSON(c, 64<<10, &patch); err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	updated, err := h.tokens.UpdateGroup(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), c.Param("name"), patch)
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	if h.pool != nil {
+		h.pool.EvictSpace(c.Request.Context(), updated.Name)
+	}
+	httpx.WriteJSON(c, http.StatusOK, updated)
+}
+
+func (h *Handler) deleteGroup(c *gin.Context) {
+	name := c.Param("name")
+	if err := h.tokens.DeleteGroup(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), name); err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	if h.pool != nil {
+		h.pool.EvictSpace(c.Request.Context(), name)
+	}
+	if h.cluster != nil {
+		h.cluster.NotifyWorkers()
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *Handler) listTokens(c *gin.Context) {
 	actor := middleware.Caller(c)
 	tokens, err := h.tokens.List(c.Request.Context(), actor)
@@ -177,12 +261,12 @@ func (h *Handler) createToken(c *gin.Context) {
 }
 
 func (h *Handler) updateToken(c *gin.Context) {
-	var patch sandbox.SpacePatch
+	var patch sandbox.TokenPatch
 	if err := httpx.DecodeStrictJSON(c, 64<<10, &patch); err != nil {
 		httpx.Fail(c, h.log, err)
 		return
 	}
-	updated, err := h.tokens.UpdateSpace(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), c.Param("id"), patch)
+	updated, err := h.tokens.UpdateToken(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), c.Param("id"), patch)
 	if err != nil {
 		httpx.Fail(c, h.log, err)
 		return
@@ -194,12 +278,19 @@ func (h *Handler) updateToken(c *gin.Context) {
 }
 
 func (h *Handler) rotateToken(c *gin.Context) {
-	cred, err := h.tokens.Rotate(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), c.Param("id"))
+	var opts sandbox.RotateTokenOptions
+	if c.Request.ContentLength > 0 {
+		if err := httpx.DecodeStrictJSON(c, 16<<10, &opts); err != nil {
+			httpx.Fail(c, h.log, err)
+			return
+		}
+	}
+	cred, err := h.tokens.RotateWithGrace(c.Request.Context(), middleware.Caller(c), httpx.RequestID(c), c.Param("id"), opts.GraceSeconds)
 	if err != nil {
 		httpx.Fail(c, h.log, err)
 		return
 	}
-	if h.cluster != nil {
+	if h.cluster != nil && opts.GraceSeconds == 0 {
 		h.cluster.NotifyWorkers()
 	}
 	httpx.WriteJSON(c, http.StatusOK, cred)
@@ -210,11 +301,9 @@ func (h *Handler) revokeToken(c *gin.Context) {
 	actor := middleware.Caller(c)
 	var spaceName string
 	if h.tokens != nil {
-		if _, ok := h.tokens.LookupSpace(idOrName); ok {
-			spaceName = idOrName
-		} else if rows, lErr := h.tokens.List(c.Request.Context(), actor); lErr == nil {
+		if rows, lErr := h.tokens.List(c.Request.Context(), actor); lErr == nil {
 			for _, r := range rows {
-				if r.ID == idOrName && r.RevokedAt == nil && !r.IsMaster {
+				if (r.ID == idOrName || r.Name == idOrName) && !r.IsMaster {
 					spaceName = r.Name
 					break
 				}
@@ -226,7 +315,19 @@ func (h *Handler) revokeToken(c *gin.Context) {
 		return
 	}
 	if h.pool != nil && spaceName != "" {
-		h.pool.EvictSpace(c.Request.Context(), spaceName)
+		// Recycle the group's container pool only if no other active token uses this group.
+		stillActive := false
+		if rows, lErr := h.tokens.List(c.Request.Context(), actor); lErr == nil {
+			for _, r := range rows {
+				if !r.IsMaster && r.RevokedAt == nil && r.AllowsGroup(spaceName) {
+					stillActive = true
+					break
+				}
+			}
+		}
+		if !stillActive {
+			h.pool.EvictSpace(c.Request.Context(), spaceName)
+		}
 	}
 	if h.cluster != nil {
 		h.cluster.NotifyWorkers()

@@ -3,9 +3,10 @@
 </p>
 
 <p align="center">
+  <a href="#解决现有代码沙箱的六个痛点">核心优势</a> ·
   <a href="#一键安装">一键安装</a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="#多业务空间隔离">业务空间</a> ·
+  <a href="#业务分组与多租户隔离">分组与多租户</a> ·
   <a href="https://runbox.xyun.dev/guide/agent">Agent 接入</a> ·
   <a href="https://runbox.xyun.dev/guide/api">HTTP API</a> ·
   <a href="https://runbox.xyun.dev/validation">测试报告</a> ·
@@ -23,7 +24,18 @@
 
 Runbox 是一个可自托管的 AI Agent 代码沙箱，支持 Linux、macOS 与 Windows 三端宿主机部署。宿主机运行 `runboxd` 服务，通过单一端口 `:8099` 同时提供裸盘高速文件传输、`/mcp` 工具流、命令执行与 `/admin` 网页管理台。容器内无状态执行器 `runbox-exec` 不监听任何 TCP 端口，仅监听 `0700` 权限的 `exec.sock`（Linux 直连宿主机挂载套接字，macOS 与 Windows 直接复用 Docker 管道 `vsock` 长连接流）。
 
-每个调用身份拥有独立 Linux UID、`0700` 私有工作目录与包安装空间。默认使用 `shared` 常驻容器，也可按业务空间或单次请求切换为 `dedicated`（按需启动、空闲休眠、流量自动唤醒）或 `ephemeral`（一次性断网容器，支持 gVisor `runsc` 与预热池）。单机与中小集群直接使用内置 SQLite 运行，无需额外部署外部数据库。[查看安全边界](docs/security.md) · [工作原理图解](https://runbox.xyun.dev/guide/architecture)
+每个调用身份拥有独立 Linux UID、`0700` 私有工作目录与包安装空间。默认使用 `shared` 常驻容器，也可按业务分组或单次请求切换为 `dedicated`（按需启动、空闲休眠、流量自动唤醒）或 `ephemeral`（一次性断网容器，支持 gVisor `runsc` 与预热池）。单机与中小集群直接使用内置 SQLite 运行，无需额外部署外部数据库。[查看安全边界](docs/security.md) · [工作原理图解](https://runbox.xyun.dev/guide/architecture)
+
+## 解决现有代码沙箱的六个痛点
+
+| 开发者常见痛点 | 其他沙箱的做法 | Runbox 的原生做法 |
+| --- | --- | --- |
+| **多把静态密钥难管，换密码必须重启** | 环境变量堆多把明文密码，吊销或改权限得重启服务打断任务；或套重型 RBAC 解释器拖慢热路径 | **1 把主密钥 + 在线签发 `rb_<8位卡号>_<密钥>` 子令牌**。内存无锁位掩码（`< 15 ns`）+ `glob` 通配校验，支持**宽限期零停机轮换**与秒级作废；同时兼容 `RUNBOX_READONLY_TOKEN` 与独立入群令牌 `rbj_...` |
+| **多业务与 SaaS 多租户绑死在一锅** | 整台机器只能跑同一套镜像与配额；或把 Token 死绑单一租户，上百个客户就要管上百把密钥 | **`Group -> Namespace -> Identity` 三层解耦**。不同业务按 `Group` 物理隔离容器池、镜像与目录（同 `Group` 即共享容器）；组内 SaaS 多租户自由传 `Namespace` 不受令牌限制；单机升集群 SDK 参数零改动 |
+| **API Key 留在容器环境或被日志泄露** | 密钥写进容器环境变量长期驻留，Agent 跑一句 `env` 或报错栈就会把明文打印回前端和日志 | **单次执行级临时内存 `secrets` + 输出自动脱敏**。密钥只注入当次子进程内存、不落盘不驻留；`stdout`、流式事件与后台任务日志一旦出现密钥明文自动抹除为 `***` |
+| **断网没法调模型，开网又打穿内网与云元数据** | `--network=none` 连外部 API 和包源都访问不了；普通桥接开网又让容器能扫内网数据库与 `169.254.169.254` 云凭据 | **默认 `public_only` 安全出网**。容器启动时由内核路由直接封锁 `RFC1918` 私有网段与 `169.254.0.0/16` 云元数据，并在就绪前永久卸载 `CAP_NET_ADMIN`；按分组可切 `public_only` / `none` / `full` |
+| **跑 PyTorch / 浏览器莫名崩溃，被杀只给 `exit 137`** | Docker 默认 `64 MiB` `/dev/shm` 直接爆共享内存；NumPy / OpenBLAS 按宿主机总核数抢线程互卡；被杀分不清超时还是 OOM | **AI 负载开箱调优 + 结构化死因诊断**。按容器内存自动扩容 `/dev/shm`、默认收敛科学计算库线程数、挂载 `/proc` `hidepid=2` 防跨用户窥探，直接返回 `termination_reason`（`oom_killed` / `timeout` / `pids_limit` / `canceled`） |
+| **云沙箱按秒计费贵，自建又要搭 K8s / microVM 全家桶** | 公有云沙箱冷启动慢、大文件反复走公网且数据出境难；自建方案强依赖裸金属 KVM、K8s 与外部数据库 | **单二进制三端自托管 + 裸盘直传双通道**。Linux / macOS / Windows 一条命令装好即带内置 SQLite 与 `/admin/` 控制台；热容器短命令中位 **3.09 ms**，大文件直写宿主机裸盘（单流下载 **1047.5 MiB/s**）且不唤醒休眠容器 |
 
 ## 一键安装
 
@@ -85,24 +97,33 @@ curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
   -H "X-Runbox-Identity: alice"
 ```
 
-## 多业务空间隔离
+## 业务分组与多租户隔离
 
-同一台服务器接入多个后端业务时，Runbox 直接用不同的 `RUNBOX_TOKEN` 代表不同的业务空间，调用端无需传额外的分组请求头：
+同一台服务器既要接入多套不同后端系统，单个 SaaS 系统内部又有成百上千个企业租户时，Runbox 按 `Group -> Namespace -> Identity` 三层边界处理：
 
-- **多个业务共用环境**：让它们配置同一把 `RUNBOX_TOKEN`，各自传入用户 `identity` 即可按 UID 隔离。
-- **业务之间物理隔离**：新建一把业务专属 `RUNBOX_TOKEN`，绑定独立宿主机目录、镜像与容器配额（业务密钥仅能访问自身空间的数据接口，无法访问 `/admin`）：
+- **按 `Group`（业务分组）隔离不同系统**：每个分组拥有独立的容器池、镜像（`full` / `toolbox` / `minimal`）、CPU/内存配额、工作目录与出网策略（默认 `public_only`）。多个后端服务指定同一个 `Group` 即共享容器池；访问未创建的分组统一返回 `404 group_not_found`。
+- **按 `Namespace`（多租户空间）隔离组内客户**：令牌不会硬锁死 `namespace`。多租户 SaaS 后端只需持有一把该分组的 `rb_<8位卡号>_<密钥>` 令牌，每次请求按租户传入 `namespace="tenant_a"` 与 `identity="user_42"` 即可隔离工作区。
+- **在线签发、分级授权与零停机轮换**：通过 `/admin/` 网页管理台、`AdminClient` 或 CLI 按四种内置角色（`superadmin`、`group_admin`、`group_runner`、`group_viewer`）签发令牌；轮换时可指定 `grace_seconds` 宽限期，新旧令牌并行生效直至后端滚动更新完成：
 
-```bash
-# 为 BI 业务创建独立目录与 4C4G 专属 full 容器
-sudo runbox token create bi --dir /data/bi --isolated --image full --cpus 4 --memory 4096
+```python
+from runbox import AdminClient, Client, GroupNetworkMode, TokenRole
 
-# 为办公业务创建共享目录与 minimal 轻量容器
-sudo runbox token create office --dir /data/office --image minimal
+admin = AdminClient("http://127.0.0.1:8099", token=MASTER_TOKEN)
 
-# 查看、在线调整配额或吊销空间密钥
-sudo runbox token list
-sudo runbox token update bi --memory 8192 --idle-ttl 30m
-sudo runbox token revoke office
+# 1. 创建独立容器池分组（默认 public_only 拦截内网与云元数据）
+admin.create_group("uni-agent", image="full", cpus=4, memory_mb=4096,
+                   network_mode=GroupNetworkMode.PUBLIC_ONLY)
+
+# 2. 签发最小权限生产后端令牌（仅允许调用该分组数据接口，禁止登录后台）
+issued = admin.create_role_token(TokenRole.GROUP_RUNNER, groups=["uni-agent"], label="prod-backend")
+
+# 3. 组内自由切换多租户 namespace，并注入单次执行内存级脱敏密钥
+agent_box = Client("http://127.0.0.1:8099", token=issued["token"],
+                   namespace="tenant_acme", identity="user_42")
+res = agent_box.exec("python3 run_task.py", secrets={"OPENAI_API_KEY": "sk-live-..."})
+
+# 4. 保留 1 小时宽限期平滑轮换令牌（零停机切换）
+rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 ```
 
 ## 接入 Agent 与 SDK
@@ -137,9 +158,9 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.0-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.0-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.0` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.5-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.5-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.5` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 

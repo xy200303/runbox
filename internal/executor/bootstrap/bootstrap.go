@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/xy200303/runbox/internal/executor/proc"
 	"github.com/xy200303/runbox/internal/executor/router"
 	"github.com/xy200303/runbox/internal/executor/service"
 	"github.com/xy200303/runbox/internal/shared/config"
@@ -63,6 +64,7 @@ func Serve(ctx context.Context, opts Options) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	proc.HardenContainerStartup(os.Getenv("RUNBOX_NETWORK_MODE"), opts.TenantMode, logger)
 	svc, err := service.Open(opts.Config.Runner, service.Options{
 		TenantMode: opts.TenantMode,
 		Subject:    opts.Subject,

@@ -16,6 +16,7 @@ type Store interface {
 	SavePolicy(ctx context.Context, scope admission.Scope, next sandbox.PolicyValues, audit contract.AuditEvent) error
 	RecordAudit(ctx context.Context, e contract.AuditEvent) error
 	ListAudit(ctx context.Context, covers func([]string) bool, limit int) ([]contract.AuditEvent, error)
+	ListAuditScoped(ctx context.Context, covers func(group string, namespaces []string) bool, limit int) ([]contract.AuditEvent, error)
 }
 
 func applyOverrides(o contract.Overrides, l admission.Limits) admission.Limits {
@@ -230,4 +231,8 @@ func (s *Service) RecordAudit(ctx context.Context, e contract.AuditEvent) error 
 
 func (s *Service) ListAudit(ctx context.Context, covers func([]string) bool) ([]contract.AuditEvent, error) {
 	return s.store.ListAudit(ctx, covers, 100)
+}
+
+func (s *Service) ListAuditScoped(ctx context.Context, covers func(group string, namespaces []string) bool) ([]contract.AuditEvent, error) {
+	return s.store.ListAuditScoped(ctx, covers, 100)
 }

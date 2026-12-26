@@ -20,6 +20,8 @@ export interface Edit {
   new_text: string
   start_line?: number
 }
+export type TerminationReason = 'oom_killed' | 'timeout' | 'pids_limit' | 'canceled'
+
 export interface Job {
   id: string
   status: 'running' | 'succeeded' | 'failed' | 'canceled' | 'timed_out'
@@ -28,6 +30,9 @@ export interface Job {
   exit_code?: number
   output_bytes: number
   error?: string
+  termination_reason?: TerminationReason
+  oom_killed?: boolean
+  timed_out?: boolean
 }
 export interface JobOutput {
   output: string

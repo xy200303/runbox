@@ -240,7 +240,7 @@ class RunboxIntegration(unittest.TestCase):
                               "permissions": [permission], "namespaces": ["A"]}, expected=201)
         writer, reader = grant("files.write"), grant("files.read")
         space = self.admin(admin, method="POST", body={"name": "bi", "isolated": True}, expected=201)
-        self.assertTrue(space["token"].startswith("rb_bi_"))
+        self.assertRegex(space["token"], r"^rb_[0-9a-f]{8}_")
         self.admin(space["token"], expected=403)
         for other in ("B", None):
             self.assertEqual(self.file_request("PUT", "note", b"x", access(writer["token"], other))[0], 403)

@@ -22,11 +22,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { Terminal, query } from './operations.js'
-import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TextPage, TextRange } from './operations.js'
+import type { Edit, Job, JobOutput, RunEvent, TerminalOptions, TerminationReason, TextPage, TextRange } from './operations.js'
 export { Terminal } from './operations.js'
 export type * from './operations.js'
 
-const VERSION = '0.6.4'
+const VERSION = '0.6.5'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 
@@ -47,9 +47,27 @@ export const PolicyRuntime = {
   Runsc: 1,
 } as const
 
+export const GroupNetworkMode = {
+  PublicOnly: 'public_only',
+  None: 'none',
+  Full: 'full',
+} as const
+
+export type GroupEgressMode = (typeof GroupNetworkMode)[keyof typeof GroupNetworkMode]
+
+export const TokenRole = {
+  Superadmin: 'superadmin',
+  GroupAdmin: 'group_admin',
+  GroupRunner: 'group_runner',
+  GroupViewer: 'group_viewer',
+} as const
+
+export type BuiltinTokenRole = (typeof TokenRole)[keyof typeof TokenRole]
+
 export interface Identity {
   identity: string
   namespace?: string
+  group?: string
 }
 
 export interface ClientOptions {
@@ -57,6 +75,7 @@ export interface ClientOptions {
   allowHttpCluster?: boolean
   baseUrl: string
   token?: string
+  group?: string
   identity?: string
   namespace?: string
   isolation?: IsolationTier
@@ -114,6 +133,7 @@ export interface ExecOptions {
   skipOutputs?: boolean
   timeoutSeconds?: number
   files?: FileUpload[]
+  secrets?: Record<string, string>
   identity?: Identity
 }
 
@@ -133,6 +153,9 @@ export interface ExecResult {
   files: UploadedFile[]
   duration_ms?: number
   queue_ms?: number
+  termination_reason?: TerminationReason
+  oom_killed?: boolean
+  timed_out?: boolean
 }
 
 export interface ListEntry {
@@ -173,18 +196,38 @@ export class RunboxError extends Error {
   }
 }
 
-export function identityHeaders(selector?: Identity): Record<string, string> {
-  if (selector === undefined) return {}
-  const { identity, namespace } = selector
-  if (typeof identity !== 'string' || !IDENTIFIER.test(identity)) {
-    throw new Error('identity must contain 1-256 visible ASCII characters')
-  }
-  const headers: Record<string, string> = { 'X-Runbox-Identity': identity }
-  if (namespace !== undefined) {
-    if (typeof namespace !== 'string' || !NAMESPACE.test(namespace) || namespace === '.' || namespace === '..') {
-      throw new Error('invalid namespace')
+function validScopeName(value: string): boolean {
+  return typeof value === 'string' && NAMESPACE.test(value) && value !== '.' && value !== '..'
+}
+
+export function identityHeaders(selector?: Identity, fallbackGroup?: string): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (selector !== undefined) {
+    const { identity, namespace, group } = selector
+    if (typeof identity !== 'string' || !IDENTIFIER.test(identity)) {
+      throw new Error('identity must contain 1-256 visible ASCII characters')
     }
-    headers['X-Runbox-Namespace'] = namespace
+    headers['X-Runbox-Identity'] = identity
+    if (namespace !== undefined) {
+      if (!validScopeName(namespace)) {
+        throw new Error('invalid namespace')
+      }
+      headers['X-Runbox-Namespace'] = namespace
+    }
+    const effGroup = group ?? fallbackGroup
+    if (effGroup !== undefined) {
+      if (!validScopeName(effGroup)) {
+        throw new Error('invalid group')
+      }
+      headers['X-Runbox-Group'] = effGroup
+    }
+    return headers
+  }
+  if (fallbackGroup !== undefined) {
+    if (!validScopeName(fallbackGroup)) {
+      throw new Error('invalid group')
+    }
+    headers['X-Runbox-Group'] = fallbackGroup
   }
   return headers
 }
@@ -192,6 +235,9 @@ export function identityHeaders(selector?: Identity): Record<string, string> {
 export function canonicalKey(selector: Identity): string {
   identityHeaders(selector)
   const hash = createHash('sha256')
+  if (selector.group !== undefined && selector.group !== 'default') {
+    hash.update('group:').update(selector.group).update('\0')
+  }
   if (selector.namespace !== undefined) hash.update(selector.namespace).update('\0')
   return hash.update(selector.identity).digest('hex')
 }
@@ -201,6 +247,7 @@ class HttpClient {
   protected readonly routes?: Routes
   protected readonly baseUrl: string
   protected readonly token: string
+  protected readonly group?: string
   protected readonly identity?: Identity
   protected readonly isolation?: IsolationTier
   protected readonly stateless: boolean
@@ -228,8 +275,12 @@ class HttpClient {
     this.stateless = stateless
     this.allowHttpCluster = Boolean(options.allowHttpCluster)
     this.token = options.token ?? ''
+    if (options.group !== undefined) {
+      if (!validScopeName(options.group)) throw new Error('invalid group')
+      this.group = options.group
+    }
     if (options.identity !== undefined) {
-      this.identity = { identity: options.identity, namespace: options.namespace }
+      this.identity = { identity: options.identity, namespace: options.namespace, group: options.group }
       identityHeaders(this.identity)
     } else if (options.namespace !== undefined) {
       throw new Error('namespace requires an identity')
@@ -247,7 +298,7 @@ class HttpClient {
       Accept: 'application/json',
       'User-Agent': `runbox-node/${VERSION}`,
     })
-    for (const [key, value] of Object.entries(identityHeaders(identity ?? this.identity))) {
+    for (const [key, value] of Object.entries(identityHeaders(identity ?? this.identity, this.group))) {
       headers.set(key, value)
     }
     if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
@@ -262,7 +313,7 @@ class HttpClient {
   }
 
   protected routeKey(identity: Identity): string {
-    const base = canonicalKey(identity)
+    const base = canonicalKey(identity.group === undefined && this.group !== undefined ? { ...identity, group: this.group } : identity)
     return this.isolation ? `${base}:${this.isolation}` : base
   }
 
@@ -302,13 +353,15 @@ class HttpClient {
       }
       return { url: this.url(path), headers }
     }
-    const identity = {
+    const identity: Identity = {
       identity: headers.get('X-Runbox-Identity') ?? '',
       namespace: headers.get('X-Runbox-Namespace') ?? undefined,
+      group: headers.get('X-Runbox-Group') ?? undefined,
     }
     const route = await this.route(identity)
     headers.delete('X-Runbox-Identity')
     headers.delete('X-Runbox-Namespace')
+    headers.delete('X-Runbox-Group')
     headers.set('Authorization', 'Bearer ' + route.access_token)
     const uncached = this.stateless || route.one_shot || route.stateless
     return {
@@ -378,6 +431,7 @@ export interface AdminClientOptions {
 
 export interface SpaceSpec {
   name: string
+  description?: string
   workspace_dir?: string
   isolated?: boolean
   isolation?: IsolationTier
@@ -386,6 +440,7 @@ export interface SpaceSpec {
   memory_mb?: number
   pids?: number
   network_none?: boolean
+  network_mode?: GroupEgressMode
   runtime?: 'runc' | 'runsc'
   idle_ttl_seconds?: number
   default_timeout_seconds?: number
@@ -394,17 +449,39 @@ export interface SpaceSpec {
 }
 
 export type SpacePatch = Partial<Omit<SpaceSpec, 'name'>>
+export type GroupSpec = SpaceSpec
+export type GroupPatch = SpacePatch
+
+export interface GroupInfo extends GroupSpec {
+  built_in?: boolean
+  total_identities?: number
+  active_tokens?: number
+  created_at: string
+  updated_at: string
+}
 
 export interface TokenGrant extends Partial<SpaceSpec> {
+  label?: string
+  role?: BuiltinTokenRole
+  groups?: string[]
   purpose?: 'master' | 'admin' | 'business'
   permissions?: string[]
   namespaces?: string[]
   expires_at?: string
 }
 
+export interface TokenPatch extends SpacePatch {
+  label?: string
+  role?: BuiltinTokenRole
+  groups?: string[]
+}
+
 export interface TokenInfo extends TokenGrant {
   id: string
   is_master?: boolean
+  token_preview?: string
+  grace_until?: string
+  replaced_by?: string
   created_at: string
   last_used_at?: string
   revoked_at?: string
@@ -422,6 +499,7 @@ export interface AuditEvent {
   actor: string
   action: string
   target: string
+  group?: string
   changes?: string
   replacement?: string
   namespaces?: string[]
@@ -472,6 +550,7 @@ export interface Overview extends Workload {
 }
 
 export interface NamespaceInfo extends Workload {
+  group?: string
   namespace: string
   identities: number
   usage: {
@@ -489,6 +568,7 @@ export interface NamespaceInfo extends Workload {
 export interface IdentityInfo extends Workload {
   node_id?: string
   unavailable?: boolean
+  group?: string
   identity_hash: string
   namespace: string
   created_at: string
@@ -506,11 +586,15 @@ export interface TaskInfo {
   job_id?: string
   policy_changed?: boolean
   id: string
+  group?: string
   namespace: string
   identity_hash: string
   started_at: string
   finished_at?: string
   status: string
+  termination_reason?: TerminationReason
+  oom_killed?: boolean
+  timed_out?: boolean
 }
 
 export interface AdmissionLimits {
@@ -594,6 +678,11 @@ function monitorQuery(filters: Record<string, string | number | undefined>): str
   return encoded ? '?' + encoded : ''
 }
 
+function groupPath(name: string): string {
+  if (!validScopeName(name)) throw new Error('invalid group name')
+  return '/admin/v1/groups/' + encodeURIComponent(name)
+}
+
 function tokenPath(idOrName: string): string {
   if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(idOrName) || idOrName === '.' || idOrName === '..') {
     throw new Error('invalid token id or space name')
@@ -653,6 +742,27 @@ export class AdminClient extends HttpClient {
     return this.json('POST', nodePath(sourceNodeId) + '/migrate', migration)
   }
 
+  async listGroups(): Promise<GroupInfo[]> {
+    return (await this.json<{ groups: GroupInfo[] }>('GET', '/admin/v1/groups')).groups
+  }
+
+  getGroup(name: string): Promise<GroupInfo> {
+    return this.json('GET', groupPath(name))
+  }
+
+  createGroup(spec: GroupSpec): Promise<GroupInfo> {
+    if (!spec?.name?.trim()) throw new Error('group name is required')
+    return this.json('POST', '/admin/v1/groups', spec)
+  }
+
+  updateGroup(name: string, patch: GroupPatch): Promise<GroupInfo> {
+    return this.json('PATCH', groupPath(name), patch)
+  }
+
+  deleteGroup(name: string): Promise<void> {
+    return this.json('DELETE', groupPath(name))
+  }
+
   async listTokens(): Promise<TokenInfo[]> {
     return (await this.json<{ tokens: TokenInfo[] }>('GET', '/admin/v1/tokens')).tokens
   }
@@ -666,34 +776,44 @@ export class AdminClient extends HttpClient {
     return this.json('POST', '/admin/v1/tokens', spec)
   }
 
-  updateSpaceToken(idOrName: string, patch: SpacePatch): Promise<TokenInfo> {
+  updateToken(idOrName: string, patch: TokenPatch): Promise<TokenInfo> {
     return this.json('PATCH', tokenPath(idOrName), patch)
   }
 
-  rotateToken(idOrName: string): Promise<IssuedToken> {
-    return this.json('POST', tokenPath(idOrName) + '/rotate')
+  updateSpaceToken(idOrName: string, patch: SpacePatch): Promise<TokenInfo> {
+    return this.updateToken(idOrName, patch)
+  }
+
+  rotateToken(idOrName: string, options?: { graceSeconds?: number }): Promise<IssuedToken> {
+    const body = options?.graceSeconds && options.graceSeconds > 0
+      ? { grace_seconds: options.graceSeconds }
+      : undefined
+    return this.json('POST', tokenPath(idOrName) + '/rotate', body)
   }
 
   revokeToken(idOrName: string): Promise<void> {
     return this.json('DELETE', tokenPath(idOrName))
   }
 
-  overview(namespace?: string): Promise<Overview> {
-    return this.json('GET', '/admin/v1/overview' + monitorQuery({ namespace }))
+  overview(namespace?: string, options?: { group?: string }): Promise<Overview> {
+    return this.json('GET', '/admin/v1/overview' + monitorQuery({ group: options?.group, namespace }))
   }
 
-  async listNamespaces(): Promise<NamespaceInfo[]> {
-    const result = await this.json<{ namespaces: NamespaceInfo[], partial?: boolean }>('GET', '/admin/v1/namespaces')
+  async listNamespaces(options?: { group?: string }): Promise<NamespaceInfo[]> {
+    const result = await this.json<{ namespaces: NamespaceInfo[], partial?: boolean }>(
+      'GET',
+      '/admin/v1/namespaces' + monitorQuery({ group: options?.group }),
+    )
     if (result.partial) throw new RunboxError(503, 'partial_result', 'one or more workers did not report')
     return result.namespaces
   }
 
-  listIdentities(options: { namespace?: string; after?: string; limit?: number } = {}): Promise<IdentityPage> {
+  listIdentities(options: { group?: string; namespace?: string; after?: string; limit?: number } = {}): Promise<IdentityPage> {
     return this.json('GET', '/admin/v1/identities' + monitorQuery(options))
   }
 
-  async listTasks(namespace?: string): Promise<TaskInfo[]> {
-    const url = '/admin/v1/tasks' + monitorQuery({ namespace })
+  async listTasks(namespace?: string, options?: { group?: string }): Promise<TaskInfo[]> {
+    const url = '/admin/v1/tasks' + monitorQuery({ group: options?.group, namespace })
     const result = await this.json<{ tasks: TaskInfo[], partial?: boolean }>('GET', url)
     if (result.partial) throw new RunboxError(503, 'partial_result', 'one or more workers did not report')
     return result.tasks
@@ -724,12 +844,22 @@ export class AdminClient extends HttpClient {
     return this.json('PATCH', '/admin/v1/settings', patch)
   }
 
-  async listAudit(): Promise<AuditEvent[]> {
-    return (await this.json<{ events: AuditEvent[] }>('GET', '/admin/v1/audit')).events
+  async listAudit(options?: { group?: string }): Promise<AuditEvent[]> {
+    return (await this.json<{ events: AuditEvent[] }>('GET', '/admin/v1/audit' + monitorQuery({ group: options?.group }))).events
   }
 }
 
 export class Client extends HttpClient {
+  /** Return a shallow client targeting the named business group. */
+  withGroup(group: string): Client {
+    if (!validScopeName(group)) throw new Error('invalid group')
+    const clone = new Client({
+      ...this.options,
+      group,
+    })
+    return Object.assign(clone, { routes: this.routes })
+  }
+
   /** Return a shallow client configured for a specific container isolation tier. */
   withIsolation(isolation: IsolationTier, options: { stateless?: boolean } = {}): Client {
     const clone = new Client({
@@ -786,10 +916,14 @@ export class Client extends HttpClient {
         command,
         timeout_seconds: timeout,
         skip_outputs: options.skipOutputs,
+        ...(options.secrets ? { secrets: options.secrets } : {}),
       }, options.identity)
     }
     const fields: Record<string, string> = { command, timeout_seconds: String(timeout) }
     if (options.skipOutputs) fields.skip_outputs = 'true'
+    if (options.secrets && Object.keys(options.secrets).length > 0) {
+      fields.secrets = JSON.stringify(options.secrets)
+    }
     const multipart = multipartBody(fields, files, 'files')
     const response = await this.request('/v1/exec', {
       method: 'POST',
@@ -848,8 +982,12 @@ export class Client extends HttpClient {
     return this.json('GET', sessionPath(id), undefined, identity)
   }
 
-  execSession(id: string, code: string, options: Pick<ExecOptions, 'timeoutSeconds' | 'identity'> = {}): Promise<ExecResult> {
-    return this.json('POST', sessionPath(id) + '/exec', { code, timeout_seconds: options.timeoutSeconds }, options.identity)
+  execSession(id: string, code: string, options: Pick<ExecOptions, 'timeoutSeconds' | 'secrets' | 'identity'> = {}): Promise<ExecResult> {
+    return this.json('POST', sessionPath(id) + '/exec', {
+      code,
+      timeout_seconds: options.timeoutSeconds,
+      ...(options.secrets ? { secrets: options.secrets } : {}),
+    }, options.identity)
   }
 
   closeSession(id: string, identity?: Identity): Promise<Session> {
@@ -857,7 +995,11 @@ export class Client extends HttpClient {
   }
 
   startJob(command: string, options: Omit<ExecOptions, 'files' | 'skipOutputs'> = {}): Promise<Job> {
-    return this.json('POST', '/v1/jobs', { command, timeout_seconds: options.timeoutSeconds }, options.identity)
+    return this.json('POST', '/v1/jobs', {
+      command,
+      timeout_seconds: options.timeoutSeconds,
+      ...(options.secrets ? { secrets: options.secrets } : {}),
+    }, options.identity)
   }
 
   async jobs(identity?: Identity): Promise<Job[]> {
@@ -880,7 +1022,12 @@ export class Client extends HttpClient {
     const response = await this.request('/v1/exec/stream', {
       method: 'POST', signal: options.signal,
       headers: this.headers(options.identity, { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ command, timeout_seconds: options.timeoutSeconds, skip_outputs: options.skipOutputs }),
+      body: JSON.stringify({
+        command,
+        timeout_seconds: options.timeoutSeconds,
+        skip_outputs: options.skipOutputs,
+        ...(options.secrets ? { secrets: options.secrets } : {}),
+      }),
     })
     if (!response.ok) throw await toError(response)
     if (!response.body) throw new Error('Missing command stream')

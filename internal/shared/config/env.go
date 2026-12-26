@@ -44,6 +44,14 @@ func FromEnv(get func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.Token = token
+	roToken, err := loadToken(get, "RUNBOX_READONLY_TOKEN")
+	if err != nil {
+		return Config{}, err
+	}
+	if roToken != "" && roToken == token {
+		return Config{}, fmt.Errorf("RUNBOX_READONLY_TOKEN must differ from RUNBOX_TOKEN")
+	}
+	cfg.ReadOnlyToken = roToken
 	cfg.AdminAddr = strings.TrimSpace(get("RUNBOX_ADMIN_ADDR"))
 
 	boolValue, err := parseBool(get("RUNBOX_ALLOW_ANONYMOUS"), false)

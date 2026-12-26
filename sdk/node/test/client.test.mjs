@@ -66,22 +66,40 @@ test('identity headers', () => {
     'X-Runbox-Namespace': 'team-a',
     'X-Runbox-Identity': 'user-42',
   })
+  assert.deepEqual(identityHeaders({ group: 'uni-agent', namespace: 'team-a', identity: 'user-42' }), {
+    'X-Runbox-Group': 'uni-agent',
+    'X-Runbox-Namespace': 'team-a',
+    'X-Runbox-Identity': 'user-42',
+  })
+  assert.equal(
+    canonicalKey({ group: 'default', namespace: 'company-a', identity: 'alice' }),
+    '47219734f1e98932d772e12386deb0aee2fcb36b87a00b4cf0e4e874b3ecd0fe',
+  )
+  assert.notEqual(
+    canonicalKey({ group: 'uni-agent', namespace: 'company-a', identity: 'alice' }),
+    '47219734f1e98932d772e12386deb0aee2fcb36b87a00b4cf0e4e874b3ecd0fe',
+  )
   assert.throws(() => identityHeaders({ identity: 'a b' }))
+  assert.throws(() => identityHeaders({ identity: 'alice', group: 'bad/group' }))
 })
 
-test('exec sends auth and identity', async () => {
+test('exec sends auth, group, identity, and secrets', async () => {
   const { server, requests, baseUrl } = await startServer()
   try {
     const client = new Client({
       baseUrl,
-      token: 'test-key',
-      namespace: 'team-a', identity: 'user-42',
+      token: 'rb_a81f02c9_secret',
+      group: 'uni-agent',
+      namespace: 'team-a',
+      identity: 'user-42',
     })
-    const result = await client.exec('echo hello')
+    const result = await client.exec('echo hello', { secrets: { API_KEY: 'sk-123456' } })
     assert.equal(result.stdout, 'ok')
-    assert.equal(requests[0].headers.authorization, 'Bearer test-key')
+    assert.equal(requests[0].headers.authorization, 'Bearer rb_a81f02c9_secret')
+    assert.equal(requests[0].headers['x-runbox-group'], 'uni-agent')
     assert.equal(requests[0].headers['x-runbox-namespace'], 'team-a')
     assert.equal(requests[0].headers['x-runbox-identity'], 'user-42')
+    assert.deepEqual(JSON.parse(requests[0].body.toString()).secrets, { API_KEY: 'sk-123456' })
   } finally {
     server.close()
   }

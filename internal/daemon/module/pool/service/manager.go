@@ -498,6 +498,7 @@ func (m *Manager) spawnInstance(
 	ctx context.Context,
 	tier, poolKey, tenantMode, subject, workspaceDir, runtime string,
 	oneShot, netNone bool,
+	netMode string,
 	tempWorkspace string,
 	idleTTL time.Duration,
 	ov containerOverrides,
@@ -555,6 +556,7 @@ func (m *Manager) spawnInstance(
 		SocketDirBind: sockDir,
 		Runtime:       runtime,
 		NetworkNone:   netNone,
+		NetworkMode:   netMode,
 		CPUs:          cpus,
 		MemoryMB:      memMB,
 		PIDs:          pids,
@@ -666,7 +668,7 @@ func (m *Manager) ensureSharedPool(ctx context.Context, sp SpacePoolSpec) (*inst
 		}
 		rt := m.selectRuntime(sandbox.IsolationShared, sp.Runtime)
 		var err error
-		inst, err = m.spawnInstance(ctx, sandbox.IsolationShared, poolKey, "multi", "", mountDir, rt, false, sp.NetworkNone, "", sp.IdleTTL, m.overridesForSpace(sp))
+		inst, err = m.spawnInstance(ctx, sandbox.IsolationShared, poolKey, "multi", "", mountDir, rt, false, sp.NetworkNone, sp.NetworkMode, "", sp.IdleTTL, m.overridesForSpace(sp))
 		if err != nil {
 			slot.mu.Unlock()
 			return nil, nil, err
@@ -729,7 +731,7 @@ func (m *Manager) ensureDedicated(ctx context.Context, req DispatchRequest) (*in
 		}
 		rt := m.selectRuntime(sandbox.IsolationDedicated, req.Runtime)
 		var err error
-		inst, err = m.spawnInstance(ctx, sandbox.IsolationDedicated, "", "single", req.Key, req.Workspace, rt, false, req.NetworkNone, "", ttl, m.overridesForSpace(req.Space))
+		inst, err = m.spawnInstance(ctx, sandbox.IsolationDedicated, "", "single", req.Key, req.Workspace, rt, false, req.NetworkNone, req.NetworkMode, "", ttl, m.overridesForSpace(req.Space))
 		if err != nil {
 			slot.mu.Unlock()
 			return nil, nil, err
@@ -756,7 +758,7 @@ func (m *Manager) spawnEphemeral(ctx context.Context, subject, workspaceDir stri
 		}
 		workspaceDir = tempDir
 	}
-	return m.spawnInstance(ctx, sandbox.IsolationEphemeral, "", "single", subject, workspaceDir, runtime, true, netNone, tempDir, 0, ov)
+	return m.spawnInstance(ctx, sandbox.IsolationEphemeral, "", "single", subject, workspaceDir, runtime, true, netNone, sandbox.GroupNetworkNone, tempDir, 0, ov)
 }
 
 func (m *Manager) acquireEphemeral(ctx context.Context, req DispatchRequest) (*instance, func(), error) {
@@ -830,6 +832,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request, req Dispatch
 
 	proxy := newContainerProxy(inst.transport, execIdentity{
 		Subject:     req.Key,
+		Group:       req.Group,
 		Namespace:   req.Namespace,
 		UID:         req.UID,
 		Permissions: req.Permissions,
@@ -924,6 +927,13 @@ func (m *Manager) PublishPolicy(ctx context.Context, scope admission.Scope, valu
 
 // Tasks aggregates background jobs running inside shared and dedicated containers.
 func (m *Manager) Tasks(ctx context.Context, allows func(namespace string) bool) []sandbox.TaskInfo {
+	return m.TasksScoped(ctx, func(_, ns string) bool {
+		return allows == nil || allows(ns)
+	})
+}
+
+// TasksScoped aggregates background jobs filtered by group and namespace.
+func (m *Manager) TasksScoped(ctx context.Context, allows func(group, namespace string) bool) []sandbox.TaskInfo {
 	var all []sandbox.TaskInfo
 	var mu sync.Mutex
 	m.forEachLiveContainer(func(inst *instance) {
@@ -933,7 +943,11 @@ func (m *Manager) Tasks(ctx context.Context, allows func(namespace string) bool)
 		if queryContainerJSON(ctx, inst.controlClient, http.MethodGet, "/internal/v1/tasks", nil, &out) == nil {
 			mu.Lock()
 			for _, t := range out.Tasks {
-				if allows == nil || allows(t.Namespace) {
+				grp := t.Group
+				if grp == "" {
+					grp = "default"
+				}
+				if allows == nil || allows(grp, t.Namespace) {
 					all = append(all, t)
 				}
 			}

@@ -181,25 +181,22 @@ func (s *Service) Ready(ctx context.Context) error {
 
 func HasDedicatedSpacePool(sp sandbox.SpaceSpec) bool {
 	name := strings.TrimSpace(sp.Name)
-	if name == "" || name == "default" {
-		return false
-	}
-	return sp.Isolated ||
-		strings.TrimSpace(sp.WorkspaceDir) != "" ||
-		strings.TrimSpace(sp.Image) != "" ||
-		sp.CPUs > 0 ||
-		sp.MemoryMB > 0 ||
-		sp.PIDs > 0 ||
-		sp.NetworkNone ||
-		strings.TrimSpace(sp.Runtime) != ""
+	return name != "" && name != "default"
 }
 
-func (s *Service) ResolveSpaceSpec(ctx context.Context, namespace string) (sandbox.SpaceSpec, bool) {
+func (s *Service) ResolveSpaceSpec(ctx context.Context, group, namespace string) (sandbox.SpaceSpec, bool) {
 	if sp, ok := caller.SpaceFromContext(ctx); ok {
 		return sp, true
 	}
-	if s.spaceLookup != nil && namespace != "" && namespace != "default" {
-		return s.spaceLookup(namespace)
+	if s.spaceLookup != nil {
+		if group != "" && group != "default" {
+			if sp, ok := s.spaceLookup(group); ok {
+				return sp, true
+			}
+		}
+		if namespace != "" && namespace != "default" {
+			return s.spaceLookup(namespace)
+		}
 	}
 	return sandbox.SpaceSpec{}, false
 }
@@ -214,7 +211,12 @@ func (s *Service) ResolveSpaceRoot(sp sandbox.SpaceSpec) string {
 		}
 		return filepath.Join(s.root, raw)
 	}
-	return filepath.Join(s.root, "spaces", strings.TrimSpace(sp.Name))
+	name := strings.TrimSpace(sp.Name)
+	legacyPath := filepath.Join(s.root, "spaces", name)
+	if info, err := os.Stat(legacyPath); err == nil && info.IsDir() {
+		return legacyPath
+	}
+	return filepath.Join(s.root, "groups", name)
 }
 
 func (s *Service) workspacePath(key string) string {
@@ -296,7 +298,7 @@ func (s *Service) prepare(c caller.Caller) (string, int, error) {
 
 func (s *Service) rootUID(ctx context.Context, c caller.Caller, create bool) (int, error) {
 	if c.WorkspaceDir() == "" {
-		if sp, ok := s.ResolveSpaceSpec(ctx, c.Namespace()); ok {
+		if sp, ok := s.ResolveSpaceSpec(ctx, c.Group(), c.Namespace()); ok {
 			if customDir := s.ResolveSpaceRoot(sp); customDir != "" {
 				c = c.WithWorkspaceDir(customDir)
 			}
@@ -360,7 +362,7 @@ func (s *Service) PrepareHostIdentity(ctx context.Context, id sandbox.Identity, 
 		}
 	}
 	var spaceRoot string
-	if sp, ok := s.ResolveSpaceSpec(ctx, c.Namespace()); ok {
+	if sp, ok := s.ResolveSpaceSpec(ctx, c.Group(), c.Namespace()); ok {
 		spaceRoot = s.ResolveSpaceRoot(sp)
 		if spaceRoot != "" {
 			c = c.WithWorkspaceDir(spaceRoot)
@@ -386,6 +388,7 @@ func (s *Service) PrepareHostIdentity(ctx context.Context, id sandbox.Identity, 
 	}
 	return contract.HostIdentity{
 		Key:       key,
+		Group:     c.EffectiveGroup(),
 		Namespace: c.Namespace(),
 		Dir:       s.workspacePath(key),
 		SpaceRoot: spaceRoot,
@@ -425,6 +428,10 @@ func (s *Service) DeleteWorkspace(ctx context.Context, id sandbox.Identity) erro
 
 func (s *Service) Tasks(allows func(string) bool) []sandbox.TaskInfo {
 	return s.exec.Tasks(allows)
+}
+
+func (s *Service) TasksScoped(allows func(group, namespace string) bool) []sandbox.TaskInfo {
+	return s.exec.TasksScoped(allows)
 }
 
 func (s *Service) StopTask(ctx context.Context, id string, allows func(namespace, key string) bool) (sandbox.TaskInfo, error) {
@@ -482,10 +489,10 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 			return swept, err
 		}
 		retention := defaultRetention
-		if ns := s.identities.LookupNamespace(key); ns != "" {
-			if sp, ok := s.ResolveSpaceSpec(ctx, ns); ok && sp.RetentionSeconds > 0 {
-				retention = time.Duration(sp.RetentionSeconds) * time.Second
-			}
+		grp := s.identities.LookupGroup(key)
+		ns := s.identities.LookupNamespace(key)
+		if sp, ok := s.ResolveSpaceSpec(ctx, grp, ns); ok && sp.RetentionSeconds > 0 {
+			retention = time.Duration(sp.RetentionSeconds) * time.Second
 		}
 		cutoff := now.Add(-retention)
 		seen := s.identities.LastSeen(key)
@@ -632,7 +639,7 @@ func (s *Service) ImportWorkspaceTar(ctx context.Context, key, namespace string,
 	if err != nil {
 		return 0, err
 	}
-	if sp, ok := s.ResolveSpaceSpec(ctx, namespace); ok {
+	if sp, ok := s.ResolveSpaceSpec(ctx, "", namespace); ok {
 		if customDir := s.ResolveSpaceRoot(sp); customDir != "" {
 			if err := os.MkdirAll(customDir, 0711); err != nil {
 				return 0, err
@@ -732,6 +739,7 @@ func (s *Service) ImportWorkspaceTar(ctx context.Context, key, namespace string,
 type TransferGrant struct {
 	sandbox.TransferRequest
 	Subject   string    `json:"subject"`
+	Group     string    `json:"group,omitempty"`
 	Namespace string    `json:"namespace,omitempty"`
 	Volume    string    `json:"volume"`
 	Parent    string    `json:"parent"`
@@ -800,7 +808,7 @@ func (s *Service) VerifySignedURL(r *http.Request, q url.Values, advertiseURL st
 
 func (s *Service) IssueTransfer(
 	ctx context.Context,
-	subjectKey, namespace string,
+	subjectKey, group, namespace string,
 	parent authcontract.Token,
 	req sandbox.TransferRequest,
 	presign bool,
@@ -819,7 +827,9 @@ func (s *Service) IssueTransfer(
 		return out, sandbox.BadRequest("expected GET or PUT, positive max_bytes, TTL 1..300 seconds and optional HTTPS origin")
 	}
 	maxUpload := s.opts.MaxUploadBytes
-	if !parent.IsMaster && parent.MaxUploadBytes > 0 {
+	if sp, ok := s.ResolveSpaceSpec(ctx, group, namespace); ok && sp.MaxUploadBytes > 0 {
+		maxUpload = sp.MaxUploadBytes
+	} else if !parent.IsMaster && parent.MaxUploadBytes > 0 {
 		maxUpload = parent.MaxUploadBytes
 	}
 	if req.Method == http.MethodPut && req.MaxBytes > maxUpload {
@@ -836,6 +846,7 @@ func (s *Service) IssueTransfer(
 	grant := TransferGrant{
 		TransferRequest: req,
 		Subject:         subjectKey,
+		Group:           group,
 		Namespace:       namespace,
 		Volume:          s.volumeID,
 		Parent:          parent.Digest,

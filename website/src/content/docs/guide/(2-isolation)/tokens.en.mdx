@@ -1,37 +1,39 @@
 ---
-title: "2.1 Spaces & Access Tokens"
-description: One RUNBOX_TOKEN equals one isolated business space. Create spaces, tune CPU/memory limits live, rotate secrets without downtime, and grant fine-grained permission scopes via CLI or SDKs.
+title: "2.1 Groups & Access Tokens"
+description: Pair one Master RUNBOX_TOKEN with online lock-free rb_<8hex> sub-tokens. Isolate backend container pools by Group, assign 4 built-in roles, and rotate secrets with zero-downtime grace windows.
 ---
 
-Runbox never forces callers to juggle custom group headers or dual auth schemes. Installing a host automatically generates one **Master `RUNBOX_TOKEN`** in `runboxd.env` that authenticates the `:8099/admin/` Web Console, powers local `runbox` CLI commands, and accesses the built-in `default` workspace space.
+Runbox uses an infrastructure-native **"1 Master `RUNBOX_TOKEN` + online `rb_<8hex>_<secret>` sub-tokens"** model alongside an optional zero-setup `RUNBOX_READONLY_TOKEN` environment variable. Callers always pass a single `token` parameter; the daemon evaluates permissions in `< 15 ns` against a lock-free atomic snapshot (`CapMask` bitflags + precompiled `glob` matchers), so onboarding tenants, updating scopes, or revoking leaked keys never requires a service restart.
 
-## 2.1.1 Shared vs. Isolated Space Models
+## 2.1.1 Business Groups & Role-Scoped Tokens
 
-Suppose your team has one 16-core, 32 GB server backing three services—**Customer Support Bot**, **BI Reporting**, and **Code Judge**. You can partition that machine cleanly using two patterns:
+Suppose your team runs one 16-core, 32 GB server backing three systems—**AI Agent Platform**, **CRM Reporting**, and **Code Judge**. You can partition that machine cleanly across two patterns:
 
-1. **Share a space across cooperating services**: if your Customer Support Bot and internal Ticket Summarizer trust each other, give both backends the **same** token (for instance `rb_support_...` or the Master `RUNBOX_TOKEN`). Passing distinct user `identity` strings (`ticket_101`, `agent_88`) isolates each workspace under its own Linux UID and `0700` directory inside one warm `minimal` container—saving RAM with zero cold start.
-2. **Isolate distinct or untrusted services with dedicated space tokens**:
-   - **BI Reporting** needs Chinese XeLaTeX and scientific Python with high peak memory: issue `rb_bi_...` pinned to `/data/bi`, `isolated=true`, the `full` image, 4 CPUs, 8 GiB RAM, and a 30-minute idle sleep TTL.
-   - **Code Judge** runs untrusted user submissions: issue `rb_judge_...` pinned to `/data/judge`, `isolated=true`, default `ephemeral` tier, the `toolbox` compiler image, `network_none=true`, and the gVisor `runsc` runtime.
+1. **Share a `Group` across cooperating services**: services sharing the same container image and trust boundary target the same group (`default` or `uni-agent`), passing distinct `identity` (and optional tenant `namespace`) strings to isolate files under dedicated Linux UIDs and `0700` folders inside one warm container pool.
+2. **Create dedicated `Group` pools for distinct workloads**:
+   - **AI Agent Platform (`uni-agent`)** calls external LLM APIs while serving hundreds of enterprise customers: create group `uni-agent` with the `full` image, 4 CPUs, 8 GiB RAM, and default **`public_only` safe egress** (public internet allowed while kernel routes block `RFC1918` private ranges and `169.254.0.0/16` cloud IAM metadata). Issue a `group_runner` token to your production backend and pass any customer `namespace` (`tenant_acme`, `tenant_beta`) freely per request.
+   - **Code Judge (`judge`)** executes untrusted submissions: create group `judge` pinned to `/data/judge`, `toolbox` image, `network_mode="none"`, default `ephemeral` tier, and gVisor `runsc`.
 
-No matter how many container parameters you attach to a space, **application callers still pass only `base_url`, `token`, and `identity`**—zero extra headers:
+Targeting an uncreated group (even with the Master `RUNBOX_TOKEN`) returns `404 group_not_found`, preventing typos from silently creating stray folders. Single-group tokens resolve their bound `Group` automatically without extra caller headers:
 
 ```python
 from runbox import Client
 
-# Even with identical identity="user_42", files and processes stay
-# physically separated in /data/bi and /data/judge across distinct container pools
-bi_box = Client("http://127.0.0.1:8099", token="rb_bi_...", identity="user_42")
-judge_box = Client("http://127.0.0.1:8099", token="rb_judge_...", identity="user_42")
+# Single-group tokens route straight to their bound group container pool & storage root,
+# while allowing any multi-tenant namespace inside that group
+agent_box = Client("http://127.0.0.1:8099", token="rb_a792b04b_...",
+                   namespace="tenant_acme", identity="user_42")
+judge_box = Client("http://127.0.0.1:8099", token="rb_4ebab153_...", identity="user_42")
 ```
 
-### Comparing API credential types
+### Built-in roles & credential comparison
 
-| Credential type | Who holds it | Access boundary & storage root |
-| --- | --- | --- |
-| Master `RUNBOX_TOKEN` (in `runboxd.env`) | Operators & default single-service backend | Full `/admin/*` control plane access plus data-plane access to the `default` space (`<RUNBOX_ROOT>/workspaces`) |
-| Business Space `RUNBOX_TOKEN` (`rb_<space>_...`) | Scoped backend `Client` | Restricted to `/v1/*` and `/mcp` inside its bound `workspace_dir` and space container pool; blocked from `/admin/*` |
-| Scoped Automation Token (`purpose="business"` or `"admin"`) | Read-only download gateways, Prometheus/monitoring scrapers, CI pipelines | Granted only explicit permission scopes (e.g. `files.read` only or `monitor.read` only), with optional `namespaces` and `expires_at` |
+| Role / Credential | Typical holder | Data plane (`/v1/*`, `/mcp`) | Web Console & Admin API (`/admin/*`) |
+| --- | --- | --- | --- |
+| `superadmin` (Master `RUNBOX_TOKEN` in `runboxd.env`) | Platform operators | Full access across all created `Groups` plus `/metrics` | Full control-plane authority (create/delete groups, global admission & retention settings, cluster node approval & Join Token) |
+| `group_admin` (`rb_<8hex>_...`) | App team leads | Full exec & file access within authorized `Groups` | Signs into `/admin/` scoped strictly to its own `Groups` (metrics, stop tasks, policies, and group sub-tokens) |
+| `group_runner` (`rb_<8hex>_...`) | Production backend `Client` | Full exec & file access within authorized `Groups` | **Blocked from `/admin/` console login** (recommended least-privilege role for backend services) |
+| `group_viewer` (incl. `RUNBOX_READONLY_TOKEN`) | On-call observers & scrapers | No exec or writes (`RUNBOX_READONLY_TOKEN` additionally permits file reads & `/metrics`) | Read-only `/admin/` console view for authorized `Groups` (overview, tasks, audit trail; all mutations disabled) |
 
 ## 2.1.2 Space Configuration Parameters
 
@@ -40,8 +42,9 @@ Every space quota lives on the token grant itself and applies automatically to e
 | API field (`SpaceSpec`) | CLI flag | Description |
 | --- | --- | --- |
 | `name` | `<space-name>` | Unique space identifier (1–128 letters, digits, `.`, `_`, `-`; cannot be `default` or `admin`) |
-| `workspace_dir` | `--dir` | Dedicated host directory for this space (e.g. `/data/bi`); defaults to `<RUNBOX_ROOT>/spaces/<name>` when isolated |
-| `isolated` | `--isolated` | Launch a dedicated container pool for this space rather than sharing the default host pool |
+| `workspace_dir` | `--dir` | Dedicated host directory for this group (e.g. `/data/bi`); defaults to `<RUNBOX_ROOT>/groups/<name>` |
+| `network_mode` | — | Container egress policy: `public_only` (default; blocks `RFC1918` private ranges and `169.254.0.0/16` metadata via kernel routes, then drops `CAP_NET_ADMIN`), `none`, or `full` |
+| `isolated` | `--isolated` | Launch a dedicated container pool for this group rather than sharing the default host pool |
 | `isolation` | `--isolation` | Default container tier inside this space: `shared`, `dedicated`, or `ephemeral` |
 | `image` | `--image` | Sandbox image tier (`full`, `toolbox`, `minimal`) or any custom OCI image tag |
 | `cpus` | `--cpus` | Container CPU core limit (e.g. `4` or `1.5`) |
@@ -125,9 +128,9 @@ for item in admin.list_tokens():
 # 3. Live-update container quotas in place (bi["token"] string does not change)
 admin.update_space_token("bi", memory_mb=8192, idle_ttl_seconds=1800)
 
-# 4. Rotate the token secret (mints a new token while leaving /data/bi files untouched)
-rotated = admin.rotate_token("bi")
-print("New BI token:", rotated["token"])
+# 4. Rotate with a 1-hour grace window (old and new tokens both work during rolling deploys)
+rotated = admin.rotate_token(bi["id"], grace_seconds=3600)
+print("New BI token:", rotated["token"], "Preview:", rotated["token_preview"])
 
 # 5. Revoke a space token
 admin.revoke_token("judge")
@@ -174,9 +177,9 @@ console.log('Active tokens:', tokens.length)
 // 3. Live-update quotas without changing the token secret
 await admin.updateSpaceToken('bi', { memory_mb: 8192, idle_ttl_seconds: 1800 })
 
-// 4. Rotate the secret without moving workspace files
-const rotated = await admin.rotateToken('bi')
-console.log('New BI token:', rotated.token)
+// 4. Zero-downtime rotation with a 1-hour grace window
+const rotated = await admin.rotateToken(bi.id, 3600)
+console.log('New BI token:', rotated.token, rotated.token_preview)
 
 // 5. Revoke a token immediately
 await admin.revokeToken('judge')

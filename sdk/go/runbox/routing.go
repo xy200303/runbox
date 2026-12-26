@@ -38,7 +38,7 @@ func (c *Client) isDataPath(path string) bool {
 }
 
 func (c *Client) routeCacheKey() (string, error) {
-	key, err := c.identity.CanonicalKey()
+	key, err := c.effectiveIdentity().CanonicalKey()
 	if err != nil {
 		return "", err
 	}

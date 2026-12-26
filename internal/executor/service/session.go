@@ -86,5 +86,5 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 	if timeout == 0 {
 		timeout = s.opts.DefaultTimeout
 	}
-	return s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, min(timeout, s.opts.MaxTimeout))
+	return s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, req.Secrets, min(timeout, s.opts.MaxTimeout))
 }

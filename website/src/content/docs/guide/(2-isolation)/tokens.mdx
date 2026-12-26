@@ -1,37 +1,39 @@
 ---
-title: "2.1 业务空间与密钥"
-description: 一把密钥代表一个隔离业务空间。用 CLI 或三语言 SDK 创建业务空间、在线调整容器配额、无停机轮换密钥与配置细粒度权限。
+title: "2.1 业务分组与访问令牌"
+description: 1 把主密钥配合在线签发的 rb_<8位卡号> 无锁子令牌，按 Group 隔离不同业务容器池，支持四种分级角色、宽限期零停机轮换与秒级作废。
 ---
 
-Runbox 不要求业务开发记忆复杂的分组请求头或两套鉴权体系。装机完成后会自动生成一把**主 `RUNBOX_TOKEN`**，既能登录 `:8099/admin/` 网页管理台、供本机 `runbox` CLI 自动读取，也能直接访问内置的 `default` 默认空间。
+Runbox 采用数据库与基础设施领域成熟的**「1 把主密钥 `RUNBOX_TOKEN` + 在线签发 `rb_<8位hex卡号>_<密钥>` 子令牌」**架构，同时支持极简免签发的 `RUNBOX_READONLY_TOKEN` 环境变量。业务端始终只需传一个 `token` 参数；服务端在内存中通过无锁原子快照、位掩码（`< 15 ns`）与预编译 `glob` 通配符完成校验，增删租户、调整权限或吊销泄露密钥均无需重启服务。
 
-## 2.1.1 多业务共享与隔离模型
+## 2.1.1 业务分组（Group）与分级令牌模型
 
-假设你的公司有一台 16 核 32 GB 的服务器，要同时给「客服助手」「BI 报表」「代码评测」三个后端团队提供沙箱，可以按信任边界分成两种做法：
+假设你的公司有一台 16 核 32 GB 的服务器，要同时给「通用智能体」「CRM 报表」「代码评测」三个后端系统提供沙箱，可以按信任与资源边界分成两种做法：
 
-1. **互相信任的服务共用一个空间**：如果「客服助手」和内部的「工单摘要服务」同属一个轻量业务线，直接给两个后端配置同一把密钥（例如 `rb_support_...` 或默认主密钥）。两边各自传入不同的用户 `identity`（如 `ticket_101`、`agent_88`），文件就按 Linux UID 与 `0700` 子目录隔离，共享同一个常驻 `minimal` 热容器，省内存且零冷启动。
-2. **不同负载的服务签发独立业务空间**：
-   - **BI 报表后端**需要中文 XeLaTeX 和 Pandas 科学计算库，峰值占内存大：为它签发一把 `rb_bi_...` 密钥，绑定独立磁盘目录 `/data/bi`、开启独立容器池（`isolated=true`）、指定 `full` 镜像、分配 4 核 8 GB 上限与 30 分钟空闲休眠。
-   - **代码评测后端**运行外部用户提交的不可信代码：为它签发一把 `rb_judge_...` 密钥，绑定 `/data/judge` 目录、指定 `toolbox` 编译镜像、强制开启断网（`network_none=true`）、默认采用一次性 `ephemeral` 隔离档位与 gVisor `runsc` 运行时。
+1. **互相信任的服务共用一个 `Group`**：如果两个微服务共用同一套镜像与配额，让它们访问同一个业务分组（如内置 `default` 或 `uni-agent`），各自传入不同的用户 `identity`（及可选租户 `namespace`），文件即按 Linux UID 与 `0700` 子目录隔离，共享常驻热容器池。
+2. **不同负载的系统创建独立 `Group`**：
+   - **通用智能体（`uni-agent`）**需要调用外部大模型 API，同时内部服务上百个企业客户：创建 `uni-agent` 分组，指定 `full` 镜像、4 核 8 GB 上限与默认的 **`public_only` 安全出网**（允许访问公网 API，内核路由级封锁内网 `RFC1918` 与 `169.254.0.0/16` 云主机元数据）；签发 `group_runner` 令牌交给生产后端，组内每次请求可自由传任意企业 `namespace`（如 `tenant_acme`、`tenant_beta`）。
+   - **代码评测（`judge`）**运行外部提交的不可信脚本：创建 `judge` 分组，绑定 `/data/judge` 目录、指定 `toolbox` 镜像、`network_mode="none"` 彻底禁网、默认 `ephemeral` 一次性容器与 gVisor `runsc` 运行时。
 
-无论后台配了多少容器参数，**业务开发的接入代码始终不用改**，只需要传 `base_url`、`token` 和 `identity` 三个参数，不需要携带任何额外请求头：
+访问尚未创建的分组（即使使用超级管理员主密钥）统一返回 `404 group_not_found`，防止拼错分组名静默创建垃圾目录。单分组令牌在请求时会自动路由到其绑定的 `Group`，调用方甚至无需显式传 `group` 参数：
 
 ```python
 from runbox import Client
 
-# 即使两边传入一模一样的 identity="user_42"，
-# 文件也会分别落在 /data/bi 与 /data/judge，在各自独立的容器池中执行
-bi_box = Client("http://127.0.0.1:8099", token="rb_bi_...", identity="user_42")
-judge_box = Client("http://127.0.0.1:8099", token="rb_judge_...", identity="user_42")
+# 两把单分组令牌自动进入各自绑定的分组容器池与存储目录；
+# 组内可自由传入任意多租户 namespace，不会被令牌硬锁死
+agent_box = Client("http://127.0.0.1:8099", token="rb_a792b04b_...",
+                   namespace="tenant_acme", identity="user_42")
+judge_box = Client("http://127.0.0.1:8099", token="rb_4ebab153_...", identity="user_42")
 ```
 
-### 三类 API 密钥职责对比
+### 四种内置角色与环境变量密钥对比
 
-| 密钥类别 | 谁保管 | 权限边界与目录归属 |
-| --- | --- | --- |
-| 主 `RUNBOX_TOKEN`（保存在 `runboxd.env`） | 运维管理员与默认单业务后端 | 拥有 `/admin/*` 全部管理权限，同时可读写默认 `default` 空间（`<RUNBOX_ROOT>/workspaces`） |
-| 业务空间 `RUNBOX_TOKEN`（形如 `rb_<space>_...`） | 对应业务后端的 `Client` | 只能调用该空间的 `/v1/*` 与 `/mcp` 数据面接口，自动落入该空间的 `workspace_dir` 与容器池，禁止访问 `/admin/*` |
-| 细粒度自动化密钥（`purpose="business"` 或 `"admin"`） | 只读下载服务、监控采集器、CI 运维流水线 | 仅拥有显式勾选的权限项（如只允许 `files.read` 或只允许 `monitor.read`），可限定命名空间与过期时间 |
+| 角色 / 凭证类别 | 适用持有方 | 数据面（`/v1/*`、`/mcp`） | 管理台与控制面（`/admin/*`） |
+| --- | --- | --- | --- |
+| `superadmin`（含 `runboxd.env` 主 `RUNBOX_TOKEN`） | 平台运维负责人 | 可访问全部已创建的 `Group` 与 `/metrics` | 拥有全部管理权限（新建/删除分组、全局并发与保留期配置、集群节点审批与入群令牌） |
+| `group_admin`（分组管理员，`rb_<8hex>_...`） | 某条业务线的技术负责人 | 可完整读写、执行授权 `Groups` 内的工作区 | 可登录 `/admin/` 网页管理台，仅查看本组监控、停止本组任务、调整本组策略与签发本组子令牌 |
+| `group_runner`（生产后端，`rb_<8hex>_...`） | 线上业务微服务 `Client` | 可执行命令与读写授权 `Groups` 内的工作区 | **禁止登录 `/admin/` 控制台**（最小权限生产后端推荐角色） |
+| `group_viewer`（只读巡检，含 `RUNBOX_READONLY_TOKEN`） | 审计值班、Grafana 巡检 | 默认不可执行命令或改写文件（环境变量只读密钥额外允许只读下载与 `/metrics`） | 可只读登录 `/admin/` 查看授权分组的概览、任务列表与审计日志，所有写操作禁用 |
 
 ## 2.1.2 业务空间资源参数
 
@@ -40,8 +42,9 @@ judge_box = Client("http://127.0.0.1:8099", token="rb_judge_...", identity="user
 | API 字段（`SpaceSpec`） | CLI 参数 | 说明 |
 | --- | --- | --- |
 | `name` | `<space-name>` | 空间唯一名称（1–128 位字母、数字、`.`、`_`、`-`，不可为 `default` 或 `admin`） |
-| `workspace_dir` | `--dir` | 该空间在宿主机上的独立工作目录（如 `/data/bi`）；留空且开启独立容器时默认使用 `<RUNBOX_ROOT>/spaces/<name>` |
-| `isolated` | `--isolated` | 是否为该空间启动独立容器池，与其他业务容器完全物理隔离 |
+| `workspace_dir` | `--dir` | 该分组在宿主机上的独立工作目录（如 `/data/bi`）；留空时默认使用 `<RUNBOX_ROOT>/groups/<name>` |
+| `network_mode` | — | 容器出网策略：`public_only`（默认，放行公网但通过内核路由封锁 `RFC1918` 内网与 `169.254.0.0/16` 云元数据，并在就绪前卸载 `CAP_NET_ADMIN`）、`none`（彻底禁网）或 `full`（全部放行） |
+| `isolated` | `--isolated` | 是否为该分组启动独立容器池，与其他业务分组物理隔离 |
 | `isolation` | `--isolation` | 空间内默认容器档位：`shared`（常驻热容器）、`dedicated`（单身份独占休眠容器）或 `ephemeral`（一次性断网容器） |
 | `image` | `--image` | 沙箱镜像：`full`、`toolbox`、`minimal` 或任意自定义镜像标签 |
 | `cpus` | `--cpus` | 容器 CPU 核数上限（如 `4` 或 `1.5`） |
@@ -125,9 +128,9 @@ for item in admin.list_tokens():
 # 3. 在线热更新空间配额（不改变 bi["token"] 字符串）
 admin.update_space_token("bi", memory_mb=8192, idle_ttl_seconds=1800)
 
-# 4. 轮换密钥（返回新密钥，已有用户目录和文件保持不变）
-rotated = admin.rotate_token("bi")
-print("New BI token:", rotated["token"])
+# 4. 轮换密钥（支持 grace_seconds 宽限期，新旧令牌在宽限期内并行有效，零停机切换）
+rotated = admin.rotate_token(bi["id"], grace_seconds=3600)
+print("New BI token:", rotated["token"], "Preview:", rotated["token_preview"])
 
 # 5. 吊销密钥
 admin.revoke_token("judge")
@@ -174,9 +177,9 @@ console.log('Active tokens:', tokens.length)
 // 3. 在线调整配额（密钥字符串不变）
 await admin.updateSpaceToken('bi', { memory_mb: 8192, idle_ttl_seconds: 1800 })
 
-// 4. 轮换密钥（原工作区文件不移动）
-const rotated = await admin.rotateToken('bi')
-console.log('New BI token:', rotated.token)
+// 4. 宽限期零停机轮换密钥（原工作区文件不移动，旧密钥保留 1 小时）
+const rotated = await admin.rotateToken(bi.id, 3600)
+console.log('New BI token:', rotated.token, rotated.token_preview)
 
 // 5. 吊销密钥
 await admin.revokeToken('judge')

@@ -17,6 +17,24 @@ class IdentityTest(unittest.TestCase):
                 headers["X-Runbox-Namespace"] = namespace
             self.assertEqual(selector.headers(), headers)
 
+        default_grp = Identity("alice", "company-a", group="default")
+        self.assertEqual(
+            default_grp.canonical_key(),
+            "47219734f1e98932d772e12386deb0aee2fcb36b87a00b4cf0e4e874b3ecd0fe",
+        )
+        self.assertEqual(default_grp.headers()["X-Runbox-Group"], "default")
+
+        uni_grp = Identity("alice", "company-a", group="uni-agent")
+        self.assertNotEqual(uni_grp.canonical_key(), default_grp.canonical_key())
+        self.assertEqual(
+            uni_grp.headers(),
+            {
+                "X-Runbox-Identity": "alice",
+                "X-Runbox-Namespace": "company-a",
+                "X-Runbox-Group": "uni-agent",
+            },
+        )
+
     def test_validation(self):
         Identity("~" * 256, "t" * 128)
         Identity("team:alice/project")

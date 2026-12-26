@@ -1,53 +1,94 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlertCircle, Check, Copy, LoaderCircle, Moon, Sun, Languages } from 'lucide-react'
+import { Check, CircleAlert, Copy, Globe, Inbox, LoaderCircle, Moon, Sun } from 'lucide-react'
+import { toast } from 'sonner'
 import { ApiError } from './api'
-import { Dialog } from './components/ui/dialog'
-import type { Session } from './types'
+import { Button } from './components/ui/button'
+import { ConfirmModal } from './components/modals'
+import type { Group, Session, TerminationReason } from './types'
 
 type I18n = (zh: string, en: string) => string
+
 export const Preferences = createContext<{
   t: I18n
+  zh: boolean
   dark: boolean
   toggleTheme: () => void
   toggleLang: () => void
-}>({ t: (z) => z, dark: false, toggleTheme() {}, toggleLang() {} })
+  setLang: (zh: boolean) => void
+}>({
+  t: (z) => z,
+  zh: true,
+  dark: false,
+  toggleTheme() {},
+  toggleLang() {},
+  setLang() {},
+})
+
 export const User = createContext<Session | null>(null)
+export const GroupScope = createContext<{
+  group?: string
+  setGroup: (group?: string) => void
+  groups: Group[]
+  isSuperadmin: boolean
+}>({
+  group: undefined,
+  setGroup() {},
+  groups: [],
+  isSuperadmin: false,
+})
+
 export const useUI = () => useContext(Preferences)
+export const useGroupScope = () => useContext(GroupScope)
+
 export function useAuth() {
   const session = useContext(User)!
+  const isSuperadmin = session.token_role === 'superadmin' || Boolean(session.groups?.includes('*'))
   return {
     session,
-    can: (p: string) => session.permissions.includes(p),
+    isSuperadmin,
+    can: (p: string) => isSuperadmin || session.permissions.includes(p),
     cluster: Boolean(session.cluster || session.role === 'primary'),
   }
 }
 
-export function PreferencesBar() {
-  const { t, dark, toggleLang, toggleTheme } = useUI()
+export function AuthControls() {
+  const { t, zh, dark, toggleLang, toggleTheme } = useUI()
   return (
-    <div className="flex gap-1 items-center">
-      <button className="icon" onClick={toggleLang} title={t('Switch to English', '切换到中文')}>
-        <Languages />
-      </button>
-      <button
-        className="icon"
+    <div className="flex items-center gap-0.5">
+      <Button
+        variant="ghost"
+        className="rounded-lg px-2.5"
+        onClick={toggleLang}
+        title={t('Switch to English', '切换到中文')}
+        aria-label={t('Switch to English', '切换到中文')}
+      >
+        <Globe aria-hidden="true" />
+        {zh ? 'EN' : '中文'}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="rounded-lg"
         onClick={toggleTheme}
         title={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
+        aria-label={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
       >
-        {dark ? <Sun /> : <Moon />}
-      </button>
+        {dark ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}
+      </Button>
     </div>
   )
 }
+
 export function Brand() {
   return (
-    <div className="brand">
-      <img width={32} height={32} alt="" src="./mark.svg" />
-      Runbox
+    <div className="flex min-w-0 items-center gap-2.5">
+      <img width={32} height={32} alt="" src="./mark.svg" className="shrink-0" />
+      <span className="truncate text-lg font-semibold tracking-tight text-foreground">Runbox</span>
     </div>
   )
 }
+
 export function bytes(n?: number) {
   if (n == null || !Number.isFinite(n)) return '—'
   let i = 0
@@ -57,11 +98,12 @@ export function bytes(n?: number) {
   }
   return Number(n.toFixed(i ? 1 : 0)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][i]
 }
+
 export function date(value?: string) {
   return value
     ? new Date(value).toLocaleString(document.documentElement.lang, {
-        month: 'short',
-        day: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
@@ -69,81 +111,87 @@ export function date(value?: string) {
       })
     : '—'
 }
+
 export function short(value: string) {
-  return value.length > 23 ? value.slice(0, 12) + '…' + value.slice(-6) : value
+  return value.length > 18 ? value.slice(0, 8) + '…' + value.slice(-4) : value
 }
+
 export function CopyButton({ text, label }: { text: string; label?: string }) {
   const { t } = useUI()
-  const [copied, set] = useState<'success' | 'failure' | null>(null)
+  const [copied, set] = useState(false)
   useEffect(() => {
     if (!copied) return
-    const id = setTimeout(() => set(null), 2200)
+    const id = setTimeout(() => set(false), 1800)
     return () => clearTimeout(id)
   }, [copied])
-  const title =
-    copied === 'success'
-      ? t('已复制', 'Copied')
-      : copied === 'failure'
-        ? t('请手动复制', 'Copy manually')
-        : label || t('复制', 'Copy')
+  const textLabel = copied ? t('已复制', 'Copied') : (label ?? t('复制', 'Copy'))
   return (
-    <button
-      type="button"
-      className={label ? 'btn' : 'icon mini'}
-      title={title}
-      aria-label={title}
+    <Button
+      variant={label ? 'outline' : 'ghost'}
+      size={label ? 'default' : 'icon'}
+      className={label ? 'pointer-fine:min-h-9' : 'pointer-fine:size-7'}
+      title={textLabel}
+      aria-label={textLabel}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(text)
-          set('success')
+          set(true)
+          toast.success(t('已复制', 'Copied'))
         } catch {
-          set('failure')
+          toast.error(t('复制失败', 'Copy failed'))
         }
       }}
     >
-      {copied === 'success' ? <Check /> : copied ? <AlertCircle /> : <Copy />}
-      {label && title}
-    </button>
+      {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
+      {label ? textLabel : null}
+    </Button>
   )
 }
+
 export function ID({ value }: { value: string }) {
+  if (!value) return <span>—</span>
   return (
-    <span className="id">
-      <code title={value}>{short(value)}</code>
+    <span className="inline-flex max-w-full items-center gap-1">
+      <code title={value} className="min-w-0 truncate font-mono text-[0.8125rem]">
+        {short(value)}
+      </code>
       <CopyButton text={value} />
     </span>
   )
 }
+
+export function errorMessage(error: unknown, t: I18n) {
+  const status = error instanceof ApiError ? error.status : 0
+  return status === 401
+    ? t('令牌无效或已过期，请重新登录。', 'Invalid or expired token.')
+    : status === 403
+      ? t('当前令牌无此操作权限。', 'Permission denied for this token.')
+      : status === 429
+        ? t('请求过于频繁，请稍后再试。', 'Too many attempts. Try again shortly.')
+        : status === 503
+          ? t('服务暂不可用，请检查节点状态。', 'Service unavailable.')
+          : error instanceof Error
+            ? error.message
+            : t('请求失败，请重试。', 'Request failed.')
+}
+
 export function Problem({ error }: { error: unknown }) {
   const { t } = useUI()
   if (!error) return null
-  const status = error instanceof ApiError ? error.status : 0
-  const text =
-    status === 401
-      ? t('Token 无效或已过期，请重新登录。', 'Invalid or expired token. Sign in again.')
-      : status === 403
-        ? t(
-            '当前凭据无权执行此操作。请检查授权范围。',
-            'Your token does not permit this action. Check its scope.'
-          )
-        : status === 429
-          ? t('尝试过于频繁，请稍后重试。', 'Too many attempts. Please try again later.')
-          : status === 503
-            ? t(
-                '服务暂不可用，请检查节点和存储连接。',
-                'Service unavailable. Check node and storage connectivity.'
-              )
-            : error instanceof Error
-              ? error.message
-              : t('请求失败，请重试。', 'Request failed. Retry.')
+  const text = errorMessage(error, t)
   return (
-    <div role="alert" className="problem">
-      <AlertCircle />
-      {text}
+    <div
+      role="alert"
+      className="flex items-center gap-2 rounded-xl border border-solid border-destructive/22 bg-destructive/7 px-3.5 py-2.5 text-[0.84375rem] leading-snug text-destructive"
+    >
+      <CircleAlert className="size-4 shrink-0" />
+      <span className="[overflow-wrap:anywhere]">{text}</span>
     </div>
   )
 }
+
 export function useAction() {
+  const { t } = useUI()
   const [pending, busy] = useState(false)
   const [error, setError] = useState<unknown>()
   async function run(action: () => Promise<void>) {
@@ -154,26 +202,40 @@ export function useAction() {
       await action()
     } catch (e) {
       setError(e)
+      toast.error(errorMessage(e, t))
     } finally {
       busy(false)
     }
   }
   return { pending, error, run }
 }
+
 export function Pending({ error, loading }: { error: unknown; loading: boolean }) {
   const { t } = useUI()
   if (error) return <Problem error={error} />
   if (!loading) return null
   return (
-    <div role="status" className="blank">
-      <LoaderCircle className="spin" />
-      {t('加载中', 'Loading')}
+    <div
+      role="status"
+      className="flex min-h-36 items-center justify-center gap-2 rounded-2xl border border-solid border-border/80 bg-card p-6 text-sm text-muted-foreground"
+    >
+      <LoaderCircle className="size-4 text-primary motion-safe:animate-spin" />
+      <span>{t('加载中', 'Loading')}</span>
     </div>
   )
 }
+
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="blank">{children}</div>
+  return (
+    <div className="flex min-h-44 flex-col items-center justify-center gap-3 py-8 text-center text-sm text-muted-foreground">
+      <span className="grid size-11 place-items-center rounded-full bg-muted/75 text-muted-foreground">
+        <Inbox className="size-5" />
+      </span>
+      <div>{children}</div>
+    </div>
+  )
 }
+
 export function Confirm({
   title,
   body,
@@ -182,43 +244,31 @@ export function Confirm({
   destructive = true,
 }: {
   title: string
-  body: string
+  body: ReactNode
   action: () => Promise<void>
   close: () => void
   destructive?: boolean
 }) {
-  const { t } = useUI()
-  const { pending, error, run } = useAction()
+  const { pending, run } = useAction()
   return (
-    <Dialog
+    <ConfirmModal
+      open
       title={title}
       description={body}
-      closeLabel={t('关闭', 'Close')}
-      onClose={() => {
-        if (!pending) close()
-      }}
-    >
-      <Problem error={error} />
-      <div className="actions">
-        <button className="btn" disabled={pending} onClick={close}>
-          {t('取消', 'Cancel')}
-        </button>
-        <button
-          className={destructive ? 'btn danger' : 'btn primary'}
-          disabled={pending}
-          onClick={() =>
-            run(async () => {
-              await action()
-              close()
-            })
-          }
-        >
-          {title}
-        </button>
-      </div>
-    </Dialog>
+      confirmText={title}
+      danger={destructive}
+      loading={pending}
+      onCancel={close}
+      onConfirm={() =>
+        void run(async () => {
+          await action()
+          close()
+        })
+      }
+    />
   )
 }
+
 export function Status({ value }: { value: string }) {
   const { t } = useUI()
   const labels: Record<string, string> = {
@@ -228,6 +278,7 @@ export function Status({ value }: { value: string }) {
     draining: '排空中',
     offline: '已离线',
     revoked: '已撤销',
+    grace: '宽限期',
     active: '有效',
     expired: '已过期',
     failed: '失败',
@@ -236,35 +287,60 @@ export function Status({ value }: { value: string }) {
     timed_out: '已超时',
     running: '运行中',
     applied: '已生效',
-    updating: '待应用',
+    updating: '同步中',
   }
-  const mood = ['ready', 'active', 'running', 'succeeded', 'applied'].includes(value)
-    ? 'ok'
-    : ['offline', 'failed', 'timed_out'].includes(value)
-      ? 'bad'
-      : ['expired', 'canceled', 'revoked'].includes(value)
-        ? 'dim'
-        : 'wait'
+  const tone = ['ready', 'active', 'succeeded', 'applied'].includes(value)
+    ? 'text-success'
+    : value === 'running'
+      ? 'text-primary'
+      : ['offline', 'failed', 'timed_out'].includes(value)
+        ? 'text-destructive'
+        : ['expired', 'canceled', 'revoked'].includes(value)
+          ? 'text-muted-foreground'
+          : 'text-warning'
+  const dot = ['ready', 'active', 'succeeded', 'applied'].includes(value)
+    ? 'bg-success'
+    : value === 'running'
+      ? 'bg-primary'
+      : ['offline', 'failed', 'timed_out'].includes(value)
+        ? 'bg-destructive'
+        : ['expired', 'canceled', 'revoked'].includes(value)
+          ? 'bg-muted-foreground/60'
+          : 'bg-warning'
   return (
-    <span className={'status ' + mood}>{t(labels[value] ?? value, value.replace('_', ' '))}</span>
+    <span className={`inline-flex items-center gap-1.5 text-[0.8125rem] font-medium ${tone}`}>
+      <span className={`size-1.75 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+      {t(labels[value] ?? value, value.replace('_', ' '))}
+    </span>
   )
 }
-export function Title({
-  title,
-  description,
-  children,
-}: {
-  title: string
-  description?: string
-  children?: ReactNode
-}) {
-  return (
-    <div className="page-heading">
-      <div>
-        <h1>{title}</h1>
-        {description && <p className="muted">{description}</p>}
-      </div>
-      {children}
-    </div>
-  )
+
+export function terminationLabel(reason: TerminationReason | undefined, t: I18n): string | null {
+  switch (reason) {
+    case 'oom_killed':
+      return t('内存超限 (OOM)', 'OOM killed')
+    case 'pids_limit':
+      return t('进程数超限', 'PID limit')
+    case 'timeout':
+      return t('超时终止', 'Timeout')
+    case 'canceled':
+      return t('手动停止', 'Canceled')
+    default:
+      return null
+  }
+}
+
+export function exportCsv(filename: string, headers: string[], rows: (string | number)[][]) {
+  const escapeCell = (cell: string | number) => {
+    const str = String(cell ?? '')
+    return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str
+  }
+  const lines = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))]
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
 }

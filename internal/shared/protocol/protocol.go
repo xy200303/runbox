@@ -7,6 +7,7 @@ import "time"
 const (
 	HeaderRequestID       = "X-Request-Id"
 	HeaderExecSubject     = "X-Runbox-Exec-Subject"
+	HeaderExecGroup       = "X-Runbox-Exec-Group"
 	HeaderExecNamespace   = "X-Runbox-Exec-Namespace"
 	HeaderExecUID         = "X-Runbox-Exec-UID"
 	HeaderExecPermissions = "X-Runbox-Exec-Permissions"

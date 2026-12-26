@@ -142,6 +142,53 @@
 .rb-examples pre { font-size: .85rem }
 .rb-link { font-weight: 560; font-size: .95rem; color: var(--rb-blue) }
 .rb-link:hover { text-decoration: underline; text-underline-offset: 4px }
+.rb-painpoints {
+  border-top: 1px solid var(--rb-line);
+  padding-block: clamp(3.6rem, 6.2vw, 5.6rem);
+}
+.rb-painpoints-head {
+  max-width: 38rem;
+  margin-bottom: 2.2rem;
+}
+.rb-painpoints-head h2 {
+  margin: .75rem 0 0;
+  line-height: 1.24;
+  font-size: clamp(1.65rem, 2.4vw, 2.25rem);
+  font-weight: 660;
+  letter-spacing: -.04em;
+}
+.rb-painpoints-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.15rem;
+}
+.rb-pain-card {
+  display: flex;
+  flex-direction: column;
+  padding: 1.35rem 1.45rem;
+  border-radius: .9rem;
+  border: 1px solid var(--rb-line);
+  background: color-mix(in srgb, var(--rb-soft) 55%, transparent);
+}
+.rb-pain-tag {
+  font: 500 .76rem/1.4 var(--font-mono);
+  color: var(--rb-muted);
+  margin-bottom: .55rem;
+}
+.rb-pain-card h3 {
+  font-family: var(--display);
+  font-size: 1.06rem;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -.02em;
+  margin: 0 0 .55rem;
+  color: var(--rb-ink);
+}
+.rb-pain-card p {
+  margin: 0;
+  font-size: .91rem;
+  line-height: 1.72;
+}
 .rb-measure { border-top: 1px solid var(--rb-line); grid-template-columns: 1fr 1fr }
 .rb-measure dl { display: flex; justify-content: space-around; gap: .9rem }
 .rb-measure dl div { display: flex; flex-direction: column-reverse }
@@ -174,6 +221,7 @@
 @media (max-width: 60rem) {
   .rb-lead { grid-template-columns: 1.1fr 1fr }
   .rb-art { margin-left: 0; width: 105% }
+  .rb-painpoints-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .rb-sample, .rb-measure { gap: 4% }
   .rb-foot { column-gap: 1.25rem }
 }
@@ -188,7 +236,9 @@
   .rb-actions a { padding: .7rem 1rem; font-size: .92rem }
   .rb-command { font-size: clamp(.7rem, 3.2vw, .83rem); gap: .3rem }
   .rb-art { margin: 0 auto; width: min(100%, 24rem) }
-  .rb-workflows, .rb-sample, .rb-measure { grid-template-columns: minmax(0,1fr); gap: 1.8rem }
+  .rb-workflows, .rb-painpoints-grid, .rb-sample, .rb-measure { grid-template-columns: minmax(0,1fr); gap: 1.8rem }
+  .rb-painpoints-grid { gap: .95rem }
+  .rb-painpoints { padding-block: 2.8rem }
   .rb-workflows a { padding: 0 0 0 2.55rem; border: none; position: relative }
   .rb-workflows a:first-child { padding-left: 2.55rem }
   .rb-workflows a > svg { position: absolute; left: 0; top: .1rem }

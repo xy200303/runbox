@@ -22,6 +22,12 @@ def _node_path(node_id: str) -> str:
     return "/admin/v1/nodes/" + node_id
 
 
+def _group_path(name: str) -> str:
+    if name in (".", "..") or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", name):
+        raise ValueError("invalid group name")
+    return "/admin/v1/groups/" + urllib.parse.quote(name, safe="")
+
+
 def _token_path(token_or_space: str) -> str:
     if (
         token_or_space in (".", "..")
@@ -36,13 +42,25 @@ def _policy_path(namespace: Optional[str], identity_hash: Optional[str]) -> str:
         return "/admin/v1/policies/default"
     if namespace is None and identity_hash is not None and re.fullmatch(r"[0-9a-f]{64}", identity_hash):
         return "/admin/v1/identities/" + identity_hash + "/policy"
-    if (identity_hash is None and namespace is not None and namespace not in (".", "..")
-            and re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", namespace)):
+    if (
+        identity_hash is None
+        and namespace is not None
+        and namespace not in (".", "..")
+        and re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", namespace)
+    ):
         return "/admin/v1/namespaces/" + namespace + "/policy"
     raise ValueError("expected a valid resource policy target")
 
 
-def _monitor_path(name: str, namespace: Optional[str] = None, **filters: Any) -> str:
+def _monitor_path(
+    name: str,
+    namespace: Optional[str] = None,
+    *,
+    group: Optional[str] = None,
+    **filters: Any,
+) -> str:
+    if group is not None:
+        filters["group"] = group
     if namespace is not None:
         filters["namespace"] = namespace
     query = urllib.parse.urlencode({k: v for k, v in filters.items() if v is not None})
@@ -54,6 +72,19 @@ class NetworkMode:
     DENY = 1
     ALLOWLIST = 2
     PUBLIC = 3
+
+
+class GroupNetworkMode:
+    PUBLIC_ONLY = "public_only"
+    NONE = "none"
+    FULL = "full"
+
+
+class TokenRole:
+    SUPERADMIN = "superadmin"
+    GROUP_ADMIN = "group_admin"
+    GROUP_RUNNER = "group_runner"
+    GROUP_VIEWER = "group_viewer"
 
 
 class IsolationMode:
@@ -129,8 +160,101 @@ class AdminClient:
             payload["identity_hash"] = identity_hash
         return self._http._json("POST", _node_path(source_node_id) + "/migrate", payload)
 
+    def list_groups(self) -> List[Dict[str, Any]]:
+        return self._http._json("GET", "/admin/v1/groups")["groups"]
+
+    def get_group(self, name: str) -> Dict[str, Any]:
+        return self._http._json("GET", _group_path(name))
+
+    def create_group(
+        self,
+        name: str,
+        *,
+        description: str = "",
+        workspace_dir: str = "",
+        isolated: bool = False,
+        isolation: str = "",
+        image: str = "",
+        cpus: float = 0.0,
+        memory_mb: int = 0,
+        pids: int = 0,
+        network_mode: str = GroupNetworkMode.PUBLIC_ONLY,
+        network_none: bool = False,
+        runtime: str = "",
+        idle_ttl_seconds: int = 0,
+        default_timeout_seconds: int = 0,
+        max_upload_bytes: int = 0,
+        retention_seconds: int = 0,
+    ) -> Dict[str, Any]:
+        if not name or not name.strip():
+            raise ValueError("group name is required")
+        payload: Dict[str, Any] = {"name": name.strip()}
+        if description:
+            payload["description"] = description
+        if workspace_dir:
+            payload["workspace_dir"] = workspace_dir
+        if isolated:
+            payload["isolated"] = True
+        if isolation:
+            payload["isolation"] = isolation
+        if image:
+            payload["image"] = image
+        if cpus > 0:
+            payload["cpus"] = cpus
+        if memory_mb > 0:
+            payload["memory_mb"] = memory_mb
+        if pids > 0:
+            payload["pids"] = pids
+        if network_none:
+            payload["network_none"] = True
+            payload["network_mode"] = GroupNetworkMode.NONE
+        elif network_mode:
+            payload["network_mode"] = network_mode
+        if runtime:
+            payload["runtime"] = runtime
+        if idle_ttl_seconds > 0:
+            payload["idle_ttl_seconds"] = idle_ttl_seconds
+        if default_timeout_seconds > 0:
+            payload["default_timeout_seconds"] = default_timeout_seconds
+        if max_upload_bytes > 0:
+            payload["max_upload_bytes"] = max_upload_bytes
+        if retention_seconds > 0:
+            payload["retention_seconds"] = retention_seconds
+        return self._http._json("POST", "/admin/v1/groups", payload)
+
+    def update_group(self, name: str, **patch: Any) -> Dict[str, Any]:
+        clean = {k: v for k, v in patch.items() if v is not None}
+        return self._http._json("PATCH", _group_path(name), clean)
+
+    def delete_group(self, name: str) -> None:
+        self._http._json("DELETE", _group_path(name))
+
     def list_tokens(self) -> List[Dict[str, Any]]:
         return self._http._json("GET", "/admin/v1/tokens")["tokens"]
+
+    def create_role_token(
+        self,
+        role: str = TokenRole.GROUP_ADMIN,
+        *,
+        groups: Optional[Sequence[str]] = None,
+        label: str = "",
+        namespaces: Optional[Sequence[str]] = None,
+        expires_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"role": role}
+        if groups is not None:
+            if isinstance(groups, str):
+                raise ValueError("groups must be a sequence of group names")
+            payload["groups"] = list(groups)
+        if label:
+            payload["label"] = label
+        if namespaces is not None:
+            if isinstance(namespaces, str):
+                raise ValueError("namespaces must be a sequence of namespace names")
+            payload["namespaces"] = list(namespaces)
+        if expires_at is not None:
+            payload["expires_at"] = expires_at
+        return self._http._json("POST", "/admin/v1/tokens", payload)
 
     def create_space_token(
         self,
@@ -144,6 +268,7 @@ class AdminClient:
         memory_mb: int = 0,
         pids: int = 0,
         network_none: bool = False,
+        network_mode: str = "",
         runtime: str = "",
         idle_ttl_seconds: int = 0,
         default_timeout_seconds: int = 0,
@@ -171,6 +296,8 @@ class AdminClient:
             payload["pids"] = pids
         if network_none:
             payload["network_none"] = True
+        if network_mode:
+            payload["network_mode"] = network_mode
         if runtime:
             payload["runtime"] = runtime
         if idle_ttl_seconds > 0:
@@ -185,10 +312,13 @@ class AdminClient:
             payload["expires_at"] = expires_at
         return self._http._json("POST", "/admin/v1/tokens", payload)
 
-    def update_space_token(self, token_or_space: str, **patch: Any) -> Dict[str, Any]:
-        """Update workspace_dir or container limits of a space token in-place."""
+    def update_token(self, token_or_space: str, **patch: Any) -> Dict[str, Any]:
         clean = {k: v for k, v in patch.items() if v is not None}
         return self._http._json("PATCH", _token_path(token_or_space), clean)
+
+    def update_space_token(self, token_or_space: str, **patch: Any) -> Dict[str, Any]:
+        """Update workspace_dir or container limits of a space token in-place."""
+        return self.update_token(token_or_space, **patch)
 
     def create_token(
         self,
@@ -208,27 +338,40 @@ class AdminClient:
             payload["expires_at"] = expires_at
         return self._http._json("POST", "/admin/v1/tokens", payload)
 
-    def rotate_token(self, token_or_space: str) -> Dict[str, Any]:
-        return self._http._json("POST", _token_path(token_or_space) + "/rotate")
+    def rotate_token(self, token_or_space: str, *, grace_seconds: int = 0) -> Dict[str, Any]:
+        payload = {"grace_seconds": grace_seconds} if grace_seconds > 0 else None
+        return self._http._json("POST", _token_path(token_or_space) + "/rotate", payload)
 
     def revoke_token(self, token_or_space: str) -> None:
         self._http._json("DELETE", _token_path(token_or_space))
 
-    def list_audit(self) -> List[Dict[str, Any]]:
-        return self._http._json("GET", "/admin/v1/audit")["events"]
+    def list_audit(self, *, group: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self._http._json("GET", _monitor_path("audit", group=group))["events"]
 
-    def get_policy(self, *, namespace: Optional[str] = None,
-                   identity_hash: Optional[str] = None) -> Dict[str, Any]:
+    def get_policy(
+        self,
+        *,
+        namespace: Optional[str] = None,
+        identity_hash: Optional[str] = None,
+    ) -> Dict[str, Any]:
         return self._http._json("GET", _policy_path(namespace, identity_hash))
 
-    def update_policy(self, patch: Dict[str, Optional[int]], *, namespace: Optional[str] = None,
-                      identity_hash: Optional[str] = None) -> Dict[str, Any]:
+    def update_policy(
+        self,
+        patch: Dict[str, Optional[int]],
+        *,
+        namespace: Optional[str] = None,
+        identity_hash: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Pass None for a field to inherit its parent value. Zero is explicit."""
         return self._http._json("PATCH", _policy_path(namespace, identity_hash), patch)
 
     def preview_cleanup(self, retention_seconds: int) -> Dict[str, Any]:
-        return self._http._json("POST", "/admin/v1/settings/preview",
-                                {"retention_seconds": retention_seconds})
+        return self._http._json(
+            "POST",
+            "/admin/v1/settings/preview",
+            {"retention_seconds": retention_seconds},
+        )
 
     def get_settings(self) -> Dict[str, Any]:
         return self._http._json("GET", "/admin/v1/settings")
@@ -237,19 +380,25 @@ class AdminClient:
         """Pass None to remove an override and inherit the deployment setting."""
         return self._http._json("PATCH", "/admin/v1/settings", patch)
 
-    def overview(self, namespace: Optional[str] = None) -> Dict[str, Any]:
-        return self._http._json("GET", _monitor_path("overview", namespace))
+    def overview(self, namespace: Optional[str] = None, *, group: Optional[str] = None) -> Dict[str, Any]:
+        return self._http._json("GET", _monitor_path("overview", namespace, group=group))
 
-    def list_namespaces(self) -> List[Dict[str, Any]]:
-        return _complete(self._http._json("GET", "/admin/v1/namespaces"), "namespaces")
+    def list_namespaces(self, *, group: Optional[str] = None) -> List[Dict[str, Any]]:
+        return _complete(self._http._json("GET", _monitor_path("namespaces", group=group)), "namespaces")
 
-    def list_identities(self, namespace: Optional[str] = None, *, after: Optional[str] = None,
-                        limit: int = 100) -> Dict[str, Any]:
-        path = _monitor_path("identities", namespace, after=after, limit=limit)
+    def list_identities(
+        self,
+        namespace: Optional[str] = None,
+        *,
+        group: Optional[str] = None,
+        after: Optional[str] = None,
+        limit: int = 100,
+    ) -> Dict[str, Any]:
+        path = _monitor_path("identities", namespace, group=group, after=after, limit=limit)
         return self._http._json("GET", path)
 
-    def list_tasks(self, namespace: Optional[str] = None) -> List[Dict[str, Any]]:
-        return _complete(self._http._json("GET", _monitor_path("tasks", namespace)), "tasks")
+    def list_tasks(self, namespace: Optional[str] = None, *, group: Optional[str] = None) -> List[Dict[str, Any]]:
+        return _complete(self._http._json("GET", _monitor_path("tasks", namespace, group=group)), "tasks")
 
     def stop_task(self, task_id: str) -> Dict[str, Any]:
         if not re.fullmatch(r"(?:node_[a-zA-Z0-9_-]{1,123}\.[0-9a-f]{64}\.)?[0-9a-f]{32}", task_id):

@@ -44,6 +44,49 @@ const (
 	NetworkPublic
 )
 
+// Group container network egress modes.
+const (
+	GroupNetworkPublicOnly = "public_only"
+	GroupNetworkNone       = "none"
+	GroupNetworkFull       = "full"
+)
+
+// Built-in Casbin RBAC role names for tokens.
+const (
+	RoleSuperadmin  = "superadmin"
+	RoleGroupAdmin  = "group_admin"
+	RoleGroupRunner = "group_runner"
+	RoleGroupViewer = "group_viewer"
+)
+
+// Structured process termination reasons reported on Result, Job, and TaskInfo.
+const (
+	TerminationOOMKilled = "oom_killed"
+	TerminationTimeout   = "timeout"
+	TerminationPIDsLimit = "pids_limit"
+	TerminationCanceled  = "canceled"
+)
+
+// ValidGroupNetworkMode reports whether mode is an accepted group network egress mode.
+func ValidGroupNetworkMode(mode string) bool {
+	switch mode {
+	case "", GroupNetworkPublicOnly, GroupNetworkNone, GroupNetworkFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidTokenRole reports whether role names one of the built-in Casbin RBAC roles.
+func ValidTokenRole(role string) bool {
+	switch role {
+	case RoleSuperadmin, RoleGroupAdmin, RoleGroupRunner, RoleGroupViewer:
+		return true
+	default:
+		return false
+	}
+}
+
 // ValidIsolation reports whether mode names a supported container tier.
 func ValidIsolation(mode string) bool {
 	switch mode {
@@ -78,10 +121,14 @@ func RuntimeFromPolicy(v int64) string {
 type Identity struct {
 	ID        string `json:"identity"`
 	Namespace string `json:"namespace,omitempty"`
+	Group     string `json:"group,omitempty"`
 }
 
 func NewIdentity(id string) Identity               { return Identity{ID: id} }
 func ScopedIdentity(namespace, id string) Identity { return Identity{ID: id, Namespace: namespace} }
+func GroupScopedIdentity(group, namespace, id string) Identity {
+	return Identity{ID: id, Namespace: namespace, Group: group}
+}
 
 func (i Identity) Validate() *Error {
 	if !ValidIdentity(i.ID) {
@@ -90,10 +137,14 @@ func (i Identity) Validate() *Error {
 	if i.Namespace != "" && !ValidNamespace(i.Namespace) {
 		return BadRequest("invalid namespace")
 	}
+	if i.Group != "" && !ValidNamespace(i.Group) {
+		return BadRequest("invalid group")
+	}
 	return nil
 }
 
-// CanonicalKey hashes the exact namespace and identity bytes into a 64-char hex digest.
+// CanonicalKey hashes the exact group, namespace and identity bytes into a 64-char hex digest.
+// The default group preserves the historical (namespace, identity) hash for backwards compatibility.
 func (i Identity) CanonicalKey() (string, error) {
 	if err := i.Validate(); err != nil {
 		return "", err
@@ -101,6 +152,9 @@ func (i Identity) CanonicalKey() (string, error) {
 	input := i.ID
 	if i.Namespace != "" {
 		input = i.Namespace + "\x00" + input
+	}
+	if i.Group != "" && i.Group != "default" {
+		input = "group:" + i.Group + "\x00" + input
 	}
 	sum := sha256.Sum256([]byte(input))
 	return hex.EncodeToString(sum[:]), nil
@@ -164,11 +218,14 @@ func NormalizeRel(p string) (string, error) {
 // Execution & file models
 
 type Result struct {
-	ExitCode   int      `json:"exit_code"`
-	Stdout     string   `json:"stdout"`
-	Files      []Output `json:"files"`
-	QueueMS    int64    `json:"queue_ms"`
-	DurationMS int64    `json:"duration_ms,omitempty"`
+	ExitCode          int      `json:"exit_code"`
+	Stdout            string   `json:"stdout"`
+	Files             []Output `json:"files"`
+	QueueMS           int64    `json:"queue_ms"`
+	DurationMS        int64    `json:"duration_ms,omitempty"`
+	TerminationReason string   `json:"termination_reason,omitempty"`
+	OOMKilled         bool     `json:"oom_killed,omitempty"`
+	TimedOut          bool     `json:"timed_out,omitempty"`
 }
 
 type Output struct {
@@ -194,12 +251,14 @@ type ExecRequest struct {
 	Command     string
 	Timeout     time.Duration
 	Files       []FileUpload
+	Secrets     map[string]string
 }
 
 type Command struct {
-	SkipOutputs    bool   `json:"skip_outputs,omitempty"`
-	Command        string `json:"command"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	SkipOutputs    bool              `json:"skip_outputs,omitempty"`
+	Command        string            `json:"command"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Secrets        map[string]string `json:"secrets,omitempty"`
 }
 
 type ListEntry struct {
@@ -246,8 +305,9 @@ type SessionOptions struct {
 }
 
 type SessionCode struct {
-	Code           string `json:"code"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
+	Code           string            `json:"code"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Secrets        map[string]string `json:"secrets,omitempty"`
 }
 
 type Session struct {
@@ -261,13 +321,16 @@ type Session struct {
 }
 
 type Job struct {
-	ID          string     `json:"id"`
-	Status      string     `json:"status"`
-	StartedAt   time.Time  `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at,omitempty"`
-	ExitCode    *int       `json:"exit_code,omitempty"`
-	OutputBytes int64      `json:"output_bytes"`
-	Error       string     `json:"error,omitempty"`
+	ID                string     `json:"id"`
+	Status            string     `json:"status"`
+	StartedAt         time.Time  `json:"started_at"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	ExitCode          *int       `json:"exit_code,omitempty"`
+	OutputBytes       int64      `json:"output_bytes"`
+	Error             string     `json:"error,omitempty"`
+	TerminationReason string     `json:"termination_reason,omitempty"`
+	OOMKilled         bool       `json:"oom_killed,omitempty"`
+	TimedOut          bool       `json:"timed_out,omitempty"`
 }
 
 type JobOutput struct {
@@ -353,6 +416,7 @@ type Health struct {
 
 type SpaceSpec struct {
 	Name                  string  `json:"name,omitempty"`
+	Description           string  `json:"description,omitempty"`
 	WorkspaceDir          string  `json:"workspace_dir,omitempty"`
 	Isolated              bool    `json:"isolated,omitempty"`
 	Isolation             string  `json:"isolation,omitempty"`
@@ -361,6 +425,7 @@ type SpaceSpec struct {
 	MemoryMB              int64   `json:"memory_mb,omitempty"`
 	PIDs                  int64   `json:"pids,omitempty"`
 	NetworkNone           bool    `json:"network_none,omitempty"`
+	NetworkMode           string  `json:"network_mode,omitempty"`
 	Runtime               string  `json:"runtime,omitempty"`
 	IdleTTLSeconds        int     `json:"idle_ttl_seconds,omitempty"`
 	DefaultTimeoutSeconds int     `json:"default_timeout_seconds,omitempty"`
@@ -369,6 +434,7 @@ type SpaceSpec struct {
 }
 
 type SpacePatch struct {
+	Description           *string  `json:"description,omitempty"`
 	WorkspaceDir          *string  `json:"workspace_dir,omitempty"`
 	Isolated              *bool    `json:"isolated,omitempty"`
 	Isolation             *string  `json:"isolation,omitempty"`
@@ -377,6 +443,7 @@ type SpacePatch struct {
 	MemoryMB              *int64   `json:"memory_mb,omitempty"`
 	PIDs                  *int64   `json:"pids,omitempty"`
 	NetworkNone           *bool    `json:"network_none,omitempty"`
+	NetworkMode           *string  `json:"network_mode,omitempty"`
 	Runtime               *string  `json:"runtime,omitempty"`
 	IdleTTLSeconds        *int     `json:"idle_ttl_seconds,omitempty"`
 	DefaultTimeoutSeconds *int     `json:"default_timeout_seconds,omitempty"`
@@ -384,12 +451,39 @@ type SpacePatch struct {
 	RetentionSeconds      *int64   `json:"retention_seconds,omitempty"`
 }
 
+// GroupSpec and GroupPatch describe business group container pools and quotas.
+type GroupSpec = SpaceSpec
+type GroupPatch = SpacePatch
+
+type GroupInfo struct {
+	GroupSpec
+	BuiltIn         bool      `json:"built_in,omitempty"`
+	TotalIdentities int       `json:"total_identities,omitempty"`
+	ActiveTokens    int       `json:"active_tokens,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
 type TokenGrant struct {
 	SpaceSpec
+	Label       string     `json:"label,omitempty"`
+	Role        string     `json:"role,omitempty"`
+	Groups      []string   `json:"groups,omitempty"`
 	Purpose     string     `json:"purpose,omitempty"`
 	Permissions []string   `json:"permissions,omitempty"`
 	Namespaces  []string   `json:"namespaces,omitempty"`
 	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+}
+
+type TokenPatch struct {
+	SpacePatch
+	Label  *string   `json:"label,omitempty"`
+	Role   *string   `json:"role,omitempty"`
+	Groups *[]string `json:"groups,omitempty"`
+}
+
+type RotateTokenOptions struct {
+	GraceSeconds int `json:"grace_seconds,omitempty"`
 }
 
 type RevocationStatus struct {
@@ -399,8 +493,11 @@ type RevocationStatus struct {
 }
 
 type TokenInfo struct {
-	Revocation *RevocationStatus `json:"revocation,omitempty"`
-	IsMaster   bool              `json:"is_master,omitempty"`
+	Revocation   *RevocationStatus `json:"revocation,omitempty"`
+	IsMaster     bool              `json:"is_master,omitempty"`
+	TokenPreview string            `json:"token_preview,omitempty"`
+	GraceUntil   *time.Time        `json:"grace_until,omitempty"`
+	ReplacedBy   string            `json:"replaced_by,omitempty"`
 	TokenGrant
 	ID         string     `json:"id"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -420,6 +517,7 @@ type AuditEvent struct {
 	Actor       string    `json:"actor"`
 	Action      string    `json:"action"`
 	Target      string    `json:"target"`
+	Group       string    `json:"group,omitempty"`
 	Changes     string    `json:"changes,omitempty"`
 	Replacement string    `json:"replacement,omitempty"`
 	Namespaces  []string  `json:"namespaces,omitempty"`
@@ -564,6 +662,7 @@ type NamespaceUsage struct {
 type NamespaceInfo struct {
 	Usage NamespaceUsage `json:"usage"`
 	Workload
+	Group      string `json:"group,omitempty"`
 	Namespace  string `json:"namespace"`
 	Identities int    `json:"identities"`
 }
@@ -572,6 +671,7 @@ type IdentityInfo struct {
 	NodeID      string `json:"node_id,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
 	Workload
+	Group        string    `json:"group,omitempty"`
 	IdentityHash string    `json:"identity_hash"`
 	Namespace    string    `json:"namespace"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -585,21 +685,26 @@ type IdentityPage struct {
 }
 
 type IdentityQuery struct {
+	Group     *string
 	Namespace *string
 	After     string
 	Limit     int
 }
 
 type TaskInfo struct {
-	PolicyChanged bool       `json:"policy_changed,omitempty"`
-	NodeID        string     `json:"node_id,omitempty"`
-	JobID         string     `json:"job_id,omitempty"`
-	ID            string     `json:"id"`
-	IdentityHash  string     `json:"identity_hash"`
-	Namespace     string     `json:"namespace"`
-	StartedAt     time.Time  `json:"started_at"`
-	FinishedAt    *time.Time `json:"finished_at,omitempty"`
-	Status        string     `json:"status"`
+	PolicyChanged     bool       `json:"policy_changed,omitempty"`
+	NodeID            string     `json:"node_id,omitempty"`
+	JobID             string     `json:"job_id,omitempty"`
+	ID                string     `json:"id"`
+	Group             string     `json:"group,omitempty"`
+	IdentityHash      string     `json:"identity_hash"`
+	Namespace         string     `json:"namespace"`
+	StartedAt         time.Time  `json:"started_at"`
+	FinishedAt        *time.Time `json:"finished_at,omitempty"`
+	Status            string     `json:"status"`
+	TerminationReason string     `json:"termination_reason,omitempty"`
+	OOMKilled         bool       `json:"oom_killed,omitempty"`
+	TimedOut          bool       `json:"timed_out,omitempty"`
 }
 
 type ResolveRequest struct {

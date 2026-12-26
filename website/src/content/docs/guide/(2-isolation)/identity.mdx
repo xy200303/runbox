@@ -15,12 +15,13 @@ description: 用 identity 与可选 namespace 定位每个终端用户的持久�
 | 多租户 SaaS（按企业客户隔离） | `acme` | `user_42` | `acme` 企业的 `user_42`、`beta` 企业的 `user_42` 与不传命名空间的 `user_42` 落在三个完全独立的目录；管理后台还能按 `acme` 汇总用量与下发配额策略 |
 | 单用户多项目 / 多对话工作区 | `acme`（或省略） | `user_42:project_7` | 把项目 ID 或会话线程 ID 拼进 `identity`，用户在项目 7 和项目 8 之间互不污染文件 |
 
-在底层 HTTP 协议中，这两个字段对应两个标准请求头（使用业务空间密钥 `rb_<space>_...` 时，空间本身已限定所属命名空间，调用方通常只需传 `identity`）：
+在底层 HTTP 协议中，`group`、`namespace` 与 `identity` 对应三个标准请求头（使用单分组令牌时可省略 `X-Runbox-Group`，服务端自动归入该令牌绑定的分组；组内多租户 `X-Runbox-Namespace` 可自由传递）：
 
 ```http
 Authorization: Bearer <token>
-X-Runbox-Identity: user_42
+X-Runbox-Group: uni-agent
 X-Runbox-Namespace: acme
+X-Runbox-Identity: user_42
 ```
 
 在同一个存储目录（`workspace_dir`）下，只要 `(namespace, identity)` 相同，定期轮换 `RUNBOX_TOKEN` 或使用另一把获准访问该命名空间的只读密钥，都会精准进入同一个工作目录，无需搬迁任何文件。
@@ -41,7 +42,7 @@ X-Runbox-Namespace: acme
 
 ### 确定性 SHA-256 目录计算公式
 
-Runbox 不会把原始字符串直接拼进宿主机文件系统路径，而是计算 UTF-8 字节的 64 位小写十六进制 SHA-256 摘要作为工作区目录名（也是管理 API 中按单身份配置策略时用到的 `identity_hash`）。未指定 `namespace` 时直接哈希 `identity`；指定 `namespace` 时在两者中间插入一个零字节 `\0` 防止拼接碰撞：
+Runbox 不会把原始字符串直接拼进宿主机文件系统路径，而是计算 UTF-8 字节的 64 位小写十六进制 SHA-256 摘要作为工作区目录名（也是管理 API 中按单身份配置策略时用到的 `identity_hash`）。内置 `default` 分组保持历史 `(namespace, identity)` 哈希格式 100% 兼容；非 `default` 分组自动加入 `"group:" + group + "\0"` 前缀，彻底杜绝跨分组哈希碰撞：
 
 <Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
 <Tab value="Python">
@@ -49,9 +50,9 @@ Runbox 不会把原始字符串直接拼进宿主机文件系统路径，而是�
 ```python
 from runbox import Identity
 
-# SDK 内置计算方法（等同于 sha256(b"acme\x00user_42").hexdigest()）
 print(Identity("user_42").canonical_key())
 print(Identity("user_42", namespace="acme").canonical_key())
+print(Identity("user_42", namespace="acme", group="uni-agent").canonical_key())
 ```
 
 </Tab>
@@ -62,6 +63,7 @@ import { canonicalKey } from 'runbox-sdk'
 
 console.log(canonicalKey({ identity: 'user_42' }))
 console.log(canonicalKey({ identity: 'user_42', namespace: 'acme' }))
+console.log(canonicalKey({ identity: 'user_42', namespace: 'acme', group: 'uni-agent' }))
 ```
 
 </Tab>
@@ -70,7 +72,8 @@ console.log(canonicalKey({ identity: 'user_42', namespace: 'acme' }))
 ```go
 key1, _ := runbox.NewIdentity("user_42").CanonicalKey()
 key2, _ := runbox.ScopedIdentity("acme", "user_42").CanonicalKey()
-fmt.Println(key1, key2)
+key3, _ := runbox.GroupScopedIdentity("uni-agent", "acme", "user_42").CanonicalKey()
+fmt.Println(key1, key2, key3)
 ```
 
 </Tab>

@@ -14,6 +14,7 @@ type AuditRow struct {
 	Actor       string    `gorm:"index" json:"actor"`
 	Action      string    `json:"action"`
 	Target      string    `gorm:"index" json:"target"`
+	Group       string    `gorm:"size:128;index" json:"group,omitempty"`
 	Changes     string    `json:"changes,omitempty"`
 	Replacement string    `json:"replacement,omitempty"`
 	Namespaces  []string  `gorm:"serializer:json" json:"namespaces,omitempty"`

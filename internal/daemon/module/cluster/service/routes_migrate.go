@@ -32,6 +32,7 @@ type claims struct {
 	jwt.RegisteredClaims
 	Purpose     string   `json:"purpose"`
 	Parent      string   `json:"parent"`
+	Group       string   `json:"group,omitempty"`
 	Namespace   string   `json:"namespace,omitempty"`
 	Epoch       string   `json:"epoch"`
 	Volume      string   `json:"volume"`
@@ -193,7 +194,7 @@ func (c *Controller) ResolveWithOptions(ctx context.Context, parent authcontract
 		return route, sandbox.BadRequest("stateless placement requires ephemeral isolation")
 	}
 	if opts.Stateless {
-		return c.resolveStateless(ctx, parent, id.Namespace, required)
+		return c.resolveStateless(ctx, parent, id.Group, id.Namespace, required)
 	}
 	sub, err := id.CanonicalKey()
 	if err != nil {
@@ -245,10 +246,10 @@ func (c *Controller) ResolveWithOptions(ctx context.Context, parent authcontract
 		tier = sandbox.IsolationFromPolicy(rules["isolation_mode"])
 	}
 	oneShot := tier == sandbox.IsolationEphemeral
-	return c.signRoute(ctx, signing, parent, n, sub, a.Namespace, tier, false, oneShot)
+	return c.signRoute(ctx, signing, parent, n, sub, id.Group, a.Namespace, tier, false, oneShot)
 }
 
-func (c *Controller) resolveStateless(ctx context.Context, parent authcontract.Token, namespace string, required []string) (sandbox.Route, error) {
+func (c *Controller) resolveStateless(ctx context.Context, parent authcontract.Token, group, namespace string, required []string) (sandbox.Route, error) {
 	options, err := c.Nodes(ctx)
 	if err != nil {
 		return sandbox.Route{}, err
@@ -265,10 +266,10 @@ func (c *Controller) resolveStateless(ctx context.Context, parent authcontract.T
 	_, _ = rand.Read(rnd[:])
 	tempSub := hex.EncodeToString(rnd[:])
 	signing := c.signer.Load()
-	return c.signRoute(ctx, signing, parent, n, tempSub, namespace, sandbox.IsolationEphemeral, true, true)
+	return c.signRoute(ctx, signing, parent, n, tempSub, group, namespace, sandbox.IsolationEphemeral, true, true)
 }
 
-func (c *Controller) signRoute(ctx context.Context, signing *signingKeys, parent authcontract.Token, n NodeMeta, sub, namespace, tier string, stateless, oneShot bool) (sandbox.Route, error) {
+func (c *Controller) signRoute(ctx context.Context, signing *signingKeys, parent authcontract.Token, n NodeMeta, sub, group, namespace, tier string, stateless, oneShot bool) (sandbox.Route, error) {
 	var route sandbox.Route
 	now := time.Now().UTC().Truncate(time.Second)
 	expires := now.Add(accessLifetime)
@@ -298,6 +299,7 @@ func (c *Controller) signRoute(ctx context.Context, signing *signingKeys, parent
 		},
 		Purpose:     "worker_access",
 		Parent:      parent.ID,
+		Group:       group,
 		Namespace:   namespace,
 		Epoch:       n.Epoch,
 		Volume:      n.VolumeID,
@@ -348,7 +350,7 @@ func verifyJWT(raw, expectedPurpose string, state *snapshot, member dto.Membersh
 	}, jwt.WithValidMethods([]string{"EdDSA"}), jwt.WithIssuer(member.ClusterID), jwt.WithAudience(member.NodeID), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
 	if err != nil || !parsed.Valid || len(payload.Audience) != 1 || payload.IssuedAt == nil || payload.ExpiresAt.Sub(payload.IssuedAt.Time) > accessLifetime ||
 		payload.Volume != volume || payload.Purpose != expectedPurpose || payload.Parent == "" || payload.Epoch != member.Epoch ||
-		!sandbox.ValidKey(payload.Subject) || (payload.Namespace != "" && !sandbox.ValidNamespace(payload.Namespace)) {
+		!sandbox.ValidKey(payload.Subject) || (payload.Group != "" && !sandbox.ValidNamespace(payload.Group)) || (payload.Namespace != "" && !sandbox.ValidNamespace(payload.Namespace)) {
 		return claims{}, invalid
 	}
 	return payload, nil

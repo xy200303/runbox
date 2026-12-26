@@ -45,34 +45,24 @@ func New(
 
 func HasDedicatedSpacePool(sp sandbox.SpaceSpec) bool {
 	name := strings.TrimSpace(sp.Name)
-	if name == "" || name == "default" {
-		return false
-	}
-	return sp.Isolated ||
-		strings.TrimSpace(sp.WorkspaceDir) != "" ||
-		strings.TrimSpace(sp.Image) != "" ||
-		sp.CPUs > 0 ||
-		sp.MemoryMB > 0 ||
-		sp.PIDs > 0 ||
-		sp.NetworkNone ||
-		strings.TrimSpace(sp.Runtime) != ""
+	return name != "" && name != authcontract.DefaultGroup
 }
 
 func buildSpacePoolSpec(sp sandbox.SpaceSpec, spaceRoot string) contract.SpacePoolSpec {
 	var out contract.SpacePoolSpec
-	if !HasDedicatedSpacePool(sp) {
-		return out
-	}
-	out.PoolKey = "space:" + sp.Name
-	out.SpaceRoot = spaceRoot
 	out.Image = sp.Image
 	out.CPUs = sp.CPUs
 	out.MemoryMB = sp.MemoryMB
 	out.PIDs = sp.PIDs
-	out.NetworkNone = sp.NetworkNone
+	out.NetworkNone = sp.NetworkNone || sp.NetworkMode == sandbox.GroupNetworkNone
+	out.NetworkMode = sp.NetworkMode
 	out.Runtime = sp.Runtime
 	if sp.IdleTTLSeconds > 0 {
 		out.IdleTTL = time.Duration(sp.IdleTTLSeconds) * time.Second
+	}
+	if HasDedicatedSpacePool(sp) {
+		out.PoolKey = "space:" + sp.Name
+		out.SpaceRoot = spaceRoot
 	}
 	return out
 }
@@ -85,6 +75,27 @@ func (h *Handler) ExecChannel(create bool, fallback gin.HandlerFunc) gin.Handler
 		}
 		h.handlePoolProxy(c, create)
 	}
+}
+
+func (h *Handler) resolveGroupSpec(c *gin.Context, id sandbox.Identity) sandbox.SpaceSpec {
+	resolved := middleware.ResolvedGroup(c)
+	if resolved.Name != "" && resolved.Name != authcontract.DefaultGroup {
+		return resolved.GroupSpec
+	}
+	if sp, ok := caller.SpaceFromContext(c.Request.Context()); ok && sp.Name != "" {
+		return sp
+	}
+	if h.tokens != nil {
+		if id.Group != "" && id.Group != authcontract.DefaultGroup {
+			if grp, ok := h.tokens.LookupGroup(id.Group); ok {
+				return grp.GroupSpec
+			}
+		}
+		if grp, ok := h.tokens.LookupGroup(authcontract.DefaultGroup); ok {
+			return grp.GroupSpec
+		}
+	}
+	return resolved.GroupSpec
 }
 
 func (h *Handler) handlePoolProxy(c *gin.Context, create bool) {
@@ -117,13 +128,13 @@ func (h *Handler) handlePoolProxy(c *gin.Context, create bool) {
 	}
 
 	tok := middleware.Caller(c)
-	var spaceSpec sandbox.SpaceSpec
-	if !tok.IsMaster && tok.Name != "" && tok.Name != "default" {
-		spaceSpec = tok.SpaceSpec
-	} else if h.tokens != nil && id.Namespace != "" {
-		if lookedUp, ok := h.tokens.LookupSpace(id.Namespace); ok {
-			spaceSpec = lookedUp
-		}
+	spaceSpec := h.resolveGroupSpec(c, id)
+	grpName := id.Group
+	if grpName == "" {
+		grpName = spaceSpec.Name
+	}
+	if grpName == "" {
+		grpName = authcontract.DefaultGroup
 	}
 
 	if stateless {
@@ -132,11 +143,13 @@ func (h *Handler) handlePoolProxy(c *gin.Context, create bool) {
 		ephemeralKey := hex.EncodeToString(rnd[:])
 		h.pool.ServeHTTP(c.Writer, c.Request, contract.DispatchRequest{
 			Key:         ephemeralKey,
+			Group:       grpName,
 			Namespace:   id.Namespace,
 			UID:         h.host.AllocateEphemeralUID(),
 			Isolation:   sandbox.IsolationEphemeral,
 			Stateless:   true,
 			NetworkNone: true,
+			NetworkMode: sandbox.GroupNetworkNone,
 			Runtime:     spaceSpec.Runtime,
 			Permissions: tok.Permissions,
 			Space:       buildSpacePoolSpec(spaceSpec, ""),
@@ -164,16 +177,27 @@ func (h *Handler) handlePoolProxy(c *gin.Context, create bool) {
 	if spaceSpec.IdleTTLSeconds > 0 {
 		idleTTL = time.Duration(spaceSpec.IdleTTLSeconds) * time.Second
 	}
-	netNone := tier == sandbox.IsolationEphemeral || spaceSpec.NetworkNone || hostID.Budget.Kernel.Network.Mode == uint32(sandbox.NetworkDeny)
+	netNone := tier == sandbox.IsolationEphemeral ||
+		spaceSpec.NetworkNone ||
+		spaceSpec.NetworkMode == sandbox.GroupNetworkNone ||
+		hostID.Budget.Kernel.Network.Mode == uint32(sandbox.NetworkDeny)
+	netMode := spaceSpec.NetworkMode
+	if netNone {
+		netMode = sandbox.GroupNetworkNone
+	} else if netMode == "" {
+		netMode = sandbox.GroupNetworkPublicOnly
+	}
 
 	h.pool.ServeHTTP(c.Writer, c.Request, contract.DispatchRequest{
 		Key:         hostID.Key,
+		Group:       grpName,
 		Namespace:   hostID.Namespace,
 		Workspace:   hostID.Dir,
 		UID:         hostID.UID,
 		Isolation:   tier,
 		Stateless:   false,
 		NetworkNone: netNone,
+		NetworkMode: netMode,
 		Runtime:     rt,
 		IdleTTL:     idleTTL,
 		Permissions: tok.Permissions,

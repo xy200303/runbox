@@ -152,6 +152,25 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(request["headers"]["X-Runbox-Namespace"], "team-a")
         self.assertEqual(request["headers"]["X-Runbox-Identity"], "user-42")
 
+    def test_exec_sends_group_and_secrets(self):
+        host, port = self.server.server_address
+        grouped = Client(
+            f"http://{host}:{port}",
+            token="rb_a81f02c9_secret",
+            group="uni-agent",
+            namespace="tenant-a",
+            identity="user-42",
+        )
+        try:
+            grouped.exec("echo hi", secrets={"API_KEY": "sk-secret-1234"})
+        finally:
+            grouped.close()
+        request = Handler.requests[0]
+        self.assertEqual(request["headers"]["X-Runbox-Group"], "uni-agent")
+        self.assertEqual(request["headers"]["X-Runbox-Namespace"], "tenant-a")
+        payload = json.loads(request["body"])
+        self.assertEqual(payload["secrets"], {"API_KEY": "sk-secret-1234"})
+
     def test_batch_upload_streams_files(self):
         with tempfile.TemporaryDirectory() as directory:
             first = Path(directory, "a.txt")

@@ -25,6 +25,8 @@ type ClientOptions struct {
 	AllowHTTPCluster bool
 	BaseURL          string
 	Token            string
+	// Group selects a business group container pool (optional; defaults to the token's bound group or "default").
+	Group string
 	// Identity can be omitted for Health/Capabilities, or overridden per call via WithIdentity.
 	Identity   Identity
 	Isolation  string
@@ -37,6 +39,7 @@ type Client struct {
 	routes    *routeCache
 	baseURL   string
 	token     string
+	group     string
 	identity  Identity
 	isolation string
 	stateless bool
@@ -54,6 +57,10 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	parsed, err := url.Parse(base)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
 		return nil, BadRequest("base URL must be an absolute http(s) URL")
+	}
+	group := strings.TrimSpace(opts.Group)
+	if group != "" && !ValidNamespace(group) {
+		return nil, BadRequest("invalid group")
 	}
 	isolation := strings.TrimSpace(opts.Isolation)
 	if isolation != "" && !ValidIsolation(isolation) {
@@ -83,6 +90,7 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		routes:    routes,
 		baseURL:   base,
 		token:     opts.Token,
+		group:     group,
 		identity:  opts.Identity,
 		isolation: isolation,
 		stateless: opts.Stateless,
@@ -97,6 +105,21 @@ func (c *Client) WithIdentity(identity Identity) *Client {
 	copied := *c
 	copied.identity = identity
 	return &copied
+}
+
+// WithGroup returns a shallow copy targeting the named business group, sharing the underlying connection pool.
+func (c *Client) WithGroup(group string) *Client {
+	copied := *c
+	copied.group = strings.TrimSpace(group)
+	return &copied
+}
+
+func (c *Client) effectiveIdentity() Identity {
+	id := c.identity
+	if id.Group == "" && c.group != "" {
+		id.Group = c.group
+	}
+	return id
 }
 
 // WithIsolation returns a shallow copy selecting a container tier ("shared", "dedicated", or "ephemeral").
@@ -240,7 +263,12 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 
 	var response *http.Response
 	if len(req.Files) == 0 {
-		payload := Command{Command: req.Command, TimeoutSeconds: wire.SecondsCeil(timeout), SkipOutputs: req.SkipOutputs}
+		payload := Command{
+			Command:        req.Command,
+			TimeoutSeconds: wire.SecondsCeil(timeout),
+			SkipOutputs:    req.SkipOutputs,
+			Secrets:        req.Secrets,
+		}
 		body, err := json.Marshal(payload)
 		if err != nil {
 			return nil, Internal(err.Error())
@@ -272,6 +300,17 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 			}
 			if req.SkipOutputs {
 				if err := writer.WriteField("skip_outputs", "true"); err != nil {
+					pw.CloseWithError(err)
+					return
+				}
+			}
+			if len(req.Secrets) > 0 {
+				secBytes, mErr := json.Marshal(req.Secrets)
+				if mErr != nil {
+					pw.CloseWithError(mErr)
+					return
+				}
+				if err := writer.WriteField("secrets", string(secBytes)); err != nil {
 					pw.CloseWithError(err)
 					return
 				}
@@ -634,13 +673,22 @@ func (c *Client) newRequest(ctx context.Context, method, endpoint string, body i
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	if !direct && c.identity != (Identity{}) {
-		if err := c.identity.Validate(); err != nil {
-			return nil, err
+	if !direct {
+		eff := c.effectiveIdentity()
+		if eff.ID != "" || eff.Namespace != "" {
+			if err := eff.Validate(); err != nil {
+				return nil, err
+			}
+			request.Header.Set("X-Runbox-Identity", eff.ID)
+			if eff.Namespace != "" {
+				request.Header.Set("X-Runbox-Namespace", eff.Namespace)
+			}
 		}
-		request.Header.Set("X-Runbox-Identity", c.identity.ID)
-		if c.identity.Namespace != "" {
-			request.Header.Set("X-Runbox-Namespace", c.identity.Namespace)
+		if eff.Group != "" {
+			if !ValidNamespace(eff.Group) {
+				return nil, BadRequest("invalid group")
+			}
+			request.Header.Set("X-Runbox-Group", eff.Group)
 		}
 	}
 	if !direct && isSandboxPath(endpoint) {

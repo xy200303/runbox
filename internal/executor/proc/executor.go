@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
+
+	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 var (
@@ -25,6 +28,7 @@ type Spec struct {
 	MaxStdout      int
 	PipIndex       string
 	NpmRegistry    string
+	Secrets        map[string]string
 	Tool           string
 	Args           []string
 	Input          io.Reader
@@ -33,11 +37,13 @@ type Spec struct {
 
 // Result keeps the process streams separate until the caller formats them.
 type Result struct {
-	ExitCode int
-	Combined string
-	Stdout   string
-	Stderr   string
-	Duration time.Duration
+	ExitCode          int
+	Combined          string
+	Stdout            string
+	Stderr            string
+	Duration          time.Duration
+	TerminationReason string
+	OOMKilled         bool
 }
 
 type TerminalInput struct {
@@ -46,8 +52,9 @@ type TerminalInput struct {
 }
 
 // Run executes a command in its own process group on Linux. Nonzero exit
-// codes are returned in Result, including signal exits.
+// codes are returned in Result, including signal exits and structured termination reasons.
 func Run(ctx context.Context, spec Spec) (*Result, error) {
+	scrubber := NewSecretScrubber(spec.Secrets)
 	var stdout, stderr *cappedBuffer
 	cmd := commandFor(spec.UID, spec.UID > 0, spec.Dir, spec.Command, spec.mirrorEnv())
 	if spec.Tool != "" {
@@ -57,7 +64,7 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	}
 	cmd.Stdin = spec.Input
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Stdout, cmd.Stderr = spec.Stdout, spec.Stderr
+	cmd.Stdout, cmd.Stderr = scrubber.WrapWriter(spec.Stdout), scrubber.WrapWriter(spec.Stderr)
 	if cmd.Stdout == nil {
 		stdout = newCappedBuffer(spec.MaxStdout)
 		cmd.Stdout = stdout
@@ -69,6 +76,7 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	if ctx.Err() != nil {
 		return nil, ErrCanceled
 	}
+	before := readCgroupCounters()
 	started := time.Now()
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start command: %w", err)
@@ -86,15 +94,20 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	case <-timer.C:
 		return nil, stop(cmd.Process.Pid, done, fmt.Errorf("%w after %s", ErrTimeout, spec.Timeout))
 	}
+	after := readCgroupCounters()
 	outcome := &Result{Duration: time.Since(started)}
 	var first, second string
 	var n, m int64
 	if stdout != nil {
-		first, n = stdout.captured()
+		rawFirst, totalN := stdout.captured()
+		first = scrubber.Scrub(rawFirst)
+		n = max(int64(len(first)), totalN-int64(len(rawFirst)-len(first)))
 		outcome.Stdout = preview(first, n, stdout.limit)
 	}
 	if stderr != nil {
-		second, m = stderr.captured()
+		rawSecond, totalM := stderr.captured()
+		second = scrubber.Scrub(rawSecond)
+		m = max(int64(len(second)), totalM-int64(len(rawSecond)-len(second)))
 		outcome.Stderr = preview(second, m, stderr.limit)
 	}
 	switch {
@@ -103,17 +116,52 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	case m == 0:
 		outcome.Combined = outcome.Stdout
 	default:
-		outcome.Combined = preview(first+"\n"+second, n+m+1, stdout.limit)
+		outcome.Combined = preview(first+"\n"+second, n+1+m, stdout.limit)
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError
 		if errors.As(runErr, &exitErr) {
 			outcome.ExitCode = exitErr.ExitCode()
+			if wasKilledBySIGKILL(exitErr) && outcome.ExitCode <= 0 {
+				outcome.ExitCode = 137
+			}
+			classifyExitReason(outcome, exitErr, before, after)
 			return outcome, nil
 		}
 		return nil, fmt.Errorf("run command: %w", runErr)
 	}
 	return outcome, nil
+}
+
+func classifyExitReason(outcome *Result, exitErr *exec.ExitError, before, after cgroupCounters) {
+	if before.hasOOM && after.hasOOM && after.oomKill > before.oomKill {
+		outcome.TerminationReason = sandbox.TerminationOOMKilled
+		outcome.OOMKilled = true
+		return
+	}
+	if before.hasPIDs && after.hasPIDs && after.pidsMax > before.pidsMax && outcome.ExitCode != 0 {
+		outcome.TerminationReason = sandbox.TerminationPIDsLimit
+		return
+	}
+	lower := strings.ToLower(outcome.Combined)
+	if wasKilledBySIGKILL(exitErr) && (strings.Contains(lower, "killed") || outcome.Combined == "") && before.hasOOM && after.oomKill > 0 {
+		outcome.TerminationReason = sandbox.TerminationOOMKilled
+		outcome.OOMKilled = true
+		return
+	}
+	if outcome.ExitCode != 0 {
+		switch {
+		case strings.Contains(lower, "resource temporarily unavailable") &&
+			(strings.Contains(lower, "fork") || strings.Contains(lower, "new thread") || strings.Contains(lower, "pthread_create")),
+			strings.Contains(lower, "can't start new thread"):
+			outcome.TerminationReason = sandbox.TerminationPIDsLimit
+		case strings.Contains(lower, "javascript heap out of memory"),
+			strings.Contains(lower, "fatal error: runtime: out of memory"),
+			strings.Contains(lower, "memoryerror"):
+			outcome.TerminationReason = sandbox.TerminationOOMKilled
+			outcome.OOMKilled = true
+		}
+	}
 }
 
 func stop(pid int, done <-chan error, cause error) error {

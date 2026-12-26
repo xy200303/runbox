@@ -12,9 +12,63 @@ import (
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
+
+func wrapSessionSecrets(language, code string, secrets map[string]string) string {
+	if len(secrets) == 0 {
+		return code
+	}
+	raw, err := json.Marshal(secrets)
+	if err != nil {
+		return code
+	}
+	switch language {
+	case "python":
+		return "import os as __rb_os, json as __rb_json\n" +
+			"__rb_sec = __rb_json.loads(" + strconv.Quote(string(raw)) + ")\n" +
+			"__rb_prev = {k: __rb_os.environ.get(k) for k in __rb_sec}\n" +
+			"__rb_os.environ.update(__rb_sec)\n" +
+			"try:\n" + indentPythonBlock(code) + "\n" +
+			"finally:\n" +
+			"    for __k, __v in __rb_prev.items():\n" +
+			"        if __v is None: __rb_os.environ.pop(__k, None)\n" +
+			"        else: __rb_os.environ[__k] = __v\n"
+	case "node":
+		return "{ const __rb_sec = " + string(raw) + "; const __rb_prev = {}; " +
+			"for (const [k, v] of Object.entries(__rb_sec)) { __rb_prev[k] = process.env[k]; process.env[k] = v; } " +
+			"try {\n" + code + "\n} finally { " +
+			"for (const [k, v] of Object.entries(__rb_prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } } }"
+	case "shell":
+		var b strings.Builder
+		var unset strings.Builder
+		for k, v := range secrets {
+			b.WriteString("export " + k + "=" + shellSingleQuote(v) + "\n")
+			unset.WriteString("unset " + k + "\n")
+		}
+		b.WriteString(code)
+		b.WriteString("\n__rb_ec=$?\n")
+		b.WriteString(unset.String())
+		b.WriteString("(exit $__rb_ec)")
+		return b.String()
+	default:
+		return code
+	}
+}
+
+func indentPythonBlock(code string) string {
+	lines := strings.Split(code, "\n")
+	for i, l := range lines {
+		lines[i] = "    " + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
 
 var ErrInterpreterClosed = errors.New("interpreter exited")
 var ErrRuntimeUnavailable = errors.New("interpreter unavailable")

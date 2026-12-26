@@ -15,6 +15,7 @@ type Config struct {
 	Pool
 	Addr            string
 	Token           string
+	ReadOnlyToken   string
 	AdminEnabled    bool
 	AdminAddr       string
 	AdminUIEnabled  bool

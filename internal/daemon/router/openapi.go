@@ -52,9 +52,14 @@ func managementEndpoints(cluster, adminUI bool) []adminEndpoint {
 		{"get", "/identities", "listIdentities", authcontract.Monitor, "", "IdentityPage"},
 		{"get", "/tasks", "listTasks", authcontract.Monitor, "", "Tasks"},
 		{"post", "/tasks/{id}/stop", "stopTask", authcontract.StopTasks, "", "Task"},
+		{"get", "/groups", "listGroups", authcontract.GroupsRead, "", "Groups"},
+		{"get", "/groups/{name}", "getGroup", authcontract.GroupsRead, "", "GroupInfo"},
+		{"post", "/groups", "createGroup", authcontract.GroupsWrite, "GroupSpec", "GroupInfo"},
+		{"patch", "/groups/{name}", "updateGroup", authcontract.GroupsWrite, "GroupPatch", "GroupInfo"},
+		{"delete", "/groups/{name}", "deleteGroup", authcontract.GroupsWrite, "", ""},
 		{"get", "/tokens", "listTokens", authcontract.TokensRead, "", "Tokens"},
 		{"post", "/tokens", "createToken", authcontract.TokensWrite, "TokenGrant", "IssuedToken"},
-		{"patch", "/tokens/{id}", "updateToken", authcontract.TokensWrite, "SpacePatch", "TokenInfo"},
+		{"patch", "/tokens/{id}", "updateToken", authcontract.TokensWrite, "TokenPatch", "TokenInfo"},
 		{"post", "/tokens/{id}/rotate", "rotateToken", authcontract.TokensWrite, "", "IssuedToken"},
 		{"delete", "/tokens/{id}", "revokeToken", authcontract.TokensWrite, "", ""},
 		{"get", "/audit", "listAudit", authcontract.AuditRead, "", "Audit"},
@@ -102,7 +107,14 @@ func adminSchemas(cluster, adminUI bool) (gin.H, error) {
 		"CleanupPreview": sandbox.CleanupPreview{},
 		"Error":          sandbox.Error{},
 		"Settings":       sandbox.Settings{},
+		"GroupSpec":      sandbox.GroupSpec{},
+		"GroupPatch":     sandbox.GroupPatch{},
+		"GroupInfo":      sandbox.GroupInfo{},
+		"Groups": struct {
+			Groups []sandbox.GroupInfo `json:"groups"`
+		}{},
 		"TokenGrant":     sandbox.TokenGrant{},
+		"TokenPatch":     sandbox.TokenPatch{},
 		"SpacePatch":     sandbox.SpacePatch{},
 		"TokenInfo":      sandbox.TokenInfo{},
 		"IssuedToken":    sandbox.IssuedToken{},
@@ -241,7 +253,7 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 			res["content"] = gin.H{"text/event-stream": gin.H{"schema": gin.H{"type": "string", "description": "Server-sent overview or cluster events"}}}
 		default:
 			res["content"] = media(ep.output)
-			if ep.operation == "createToken" {
+			if ep.operation == "createToken" || ep.operation == "createGroup" {
 				status = "201"
 			}
 		}
@@ -269,6 +281,15 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 				}
 				params = append(params, gin.H{"name": name, "in": "path", "required": true, "schema": schema})
 			}
+		}
+		switch ep.path {
+		case "/overview", "/tasks", "/namespaces", "/identities", "/events", "/audit":
+			params = append(params, gin.H{
+				"name":        "group",
+				"in":          "query",
+				"schema":      gin.H{"type": "string"},
+				"description": "Omit for all permitted groups.",
+			})
 		}
 		switch ep.path {
 		case "/overview", "/tasks", "/namespaces", "/identities", "/events":

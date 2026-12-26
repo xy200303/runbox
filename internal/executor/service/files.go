@@ -76,7 +76,7 @@ func (s *Service) WritePath(ctx context.Context, id sandbox.Identity, name strin
 		return false, sandbox.BadRequest("missing upload reader")
 	}
 	limit := s.opts.MaxUploadBytes
-	if sp, ok := s.resolveSpace(ctx, c.Namespace()); ok && sp.MaxUploadBytes > 0 {
+	if sp, ok := s.resolveSpace(ctx, c.Group(), c.Namespace()); ok && sp.MaxUploadBytes > 0 {
 		limit = sp.MaxUploadBytes
 	}
 	if c.TransferLimit() > 0 {

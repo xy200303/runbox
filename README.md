@@ -3,9 +3,10 @@
 </p>
 
 <p align="center">
+  <a href="#six-sandbox-pain-points-runbox-eliminates">Why Runbox</a> ·
   <a href="#one-line-installation">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#business-space-isolation">Spaces</a> ·
+  <a href="#group--multi-tenant-isolation">Groups & Tenants</a> ·
   <a href="https://runbox.xyun.dev/en/guide/agent">Agent guide</a> ·
   <a href="https://runbox.xyun.dev/en/guide/api">HTTP API</a> ·
   <a href="https://runbox.xyun.dev/en/validation">Benchmarks</a> ·
@@ -23,7 +24,18 @@
 
 Runbox gives AI agents **persistent Linux workspaces** across **Linux**, **macOS**, and **Windows** hosts. A lightweight host daemon (`runboxd`) exposes a single port (`:8099`) serving bare-disk fast file transfers, presigned browser uploads/downloads, `/mcp` Streamable HTTP, command execution, and the `/admin/` Web Console. Inside each container, the stateless executor (`runbox-exec`) publishes **zero TCP ports**, listening exclusively on a root-owned `0700` `exec.sock` (bind-mounted directly on Linux, or streamed over Docker Engine's native `vsock` / `\\.\pipe\docker_engine` connection on macOS and Windows).
 
-Each identity gets a dedicated Linux UID, `0700` private workspace directory, and isolated package paths. Run workloads in a `shared` warm container, a `dedicated` per-identity container with idle sleep and Wake-on-Traffic, or a one-shot `ephemeral` container (`--network=none`, optional gVisor `runsc`, and warm standby pool). Start on a single host with built-in SQLite and scale out to multi-host clusters anytime. [Security model](docs/security.md) · [How Runbox works](https://runbox.xyun.dev/en/guide/architecture)
+Each identity gets a dedicated Linux UID, `0700` private workspace directory, and isolated package paths. Run workloads in a `shared` warm container, a `dedicated` per-identity container with idle sleep and Wake-on-Traffic, or a one-shot `ephemeral` container (`--network=none`, optional gVisor `runsc`, and warm standby pool). Start on a single host with built-in SQLite and scale out to multi-host clusters anytime without changing SDK initialization parameters. [Security model](docs/security.md) · [How Runbox works](https://runbox.xyun.dev/en/guide/architecture)
+
+## Six sandbox pain points Runbox eliminates
+
+| Common developer complaint | Typical sandbox behavior | How Runbox solves it natively |
+| --- | --- | --- |
+| **Static token sprawl & restart-to-revoke** | Multiple plaintext keys in env vars requiring daemon restarts to revoke or add scopes; or heavy RBAC interpreters adding lock contention on every call | **1 Master `RUNBOX_TOKEN` + online `rb_<8hex>_<secret>` sub-tokens**. Lock-free `< 15 ns` bitmask + precompiled `glob` checks in memory, **zero-downtime grace-period rotation**, instant revocation, optional `RUNBOX_READONLY_TOKEN`, and a separate `rbj_...` cluster Join Token |
+| **Multi-app & SaaS multi-tenancy tangled together** | Either every app on a host shares one rigid container config, or tokens hard-lock `namespace` so 500 SaaS tenants force 500 separate API keys | **`Group -> Namespace -> Identity` 3-tier isolation**. Isolate distinct apps physically by `Group` (separate container pool, image, quotas, directory); pass any `Namespace` freely per SaaS tenant inside a group; scale from single-host to cluster with zero SDK config changes |
+| **Leaked API keys in container env & stdout logs** | Secrets injected via container env vars persist across turns and leak straight to browsers or logs whenever code prints `os.environ` or crashes | **Per-exec ephemeral in-memory `secrets` + automatic output scrubbing**. Secrets exist only in the child process memory for that single run, and any matching values in `stdout`, streams, or job logs are masked to `***` before leaving the gateway |
+| **Either completely offline or wide-open to SSRF & cloud metadata** | `--network=none` breaks LLM APIs and package installs; default bridge networking exposes internal databases and `169.254.169.254` IAM credentials | **`public_only` safe egress by default**. Kernel `rtnetlink` unreachable routes block `RFC1918` private subnets and `169.254.0.0/16` metadata inside the container netns, then irrevocably drop `CAP_NET_ADMIN` before `exec.sock` opens (`none` and `full` selectable per group) |
+| **Mysterious PyTorch / browser crashes & opaque `exit 137`** | Docker's 64 MiB `/dev/shm` crashes PyTorch/Playwright; OpenBLAS/NumPy spawn 64 threads per call and thrash CPU; killed runs return a vague `137` | **AI-ready container defaults + structured `termination_reason`**. Auto-sizes `/dev/shm` from container RAM, clamps scientific thread pools by default, mounts `/proc` with `hidepid=2`, and reports exact `termination_reason` (`oom_killed`, `timeout`, `pids_limit`, `canceled`) |
+| **Per-second cloud billing vs. K8s / microVM ops burden** | Managed cloud sandboxes add cold-start latency, public-internet file hops, and data-residency risk; DIY options demand bare-metal KVM, K8s, and external DBs | **Single-binary self-hosting + bare-disk dual channel**. One-line install on Linux, macOS, and Windows with embedded SQLite and `/admin/` console; **3.09 ms** median warm exec and **1047.5 MiB/s** bare-disk downloads without waking sleeping containers |
 
 ## One-line installation
 
@@ -85,24 +97,33 @@ curl -fsS "http://127.0.0.1:8099/v1/path?path=out/answer.txt" \
   -H "X-Runbox-Identity: alice"
 ```
 
-## Business space isolation
+## Group & multi-tenant isolation
 
-When multiple backend services share one Runbox server, **each `RUNBOX_TOKEN` directly defines one business space**—callers never need extra `Namespace` or `Group` headers:
+When one host or cluster serves multiple backend systems—each with its own multi-tenant customers—Runbox separates boundaries cleanly across `Group -> Namespace -> Identity`:
 
-- **Share an environment**: configure cooperating backends with the **same** `RUNBOX_TOKEN` (passing distinct `identity` values per end user).
-- **Isolate a backend**: issue a dedicated space `RUNBOX_TOKEN` bound to its own host directory, container image, and CPU/memory limits (strictly data-plane only; cannot access `/admin`):
+- **Physical isolation per `Group`**: Each group owns an independent container pool, image (`full`, `toolbox`, `minimal`), CPU/memory limits, storage directory, and egress mode (`public_only` by default). Cooperating services targeting the same `Group` share its container pool; targeting an uncreated group returns `404 group_not_found`.
+- **Unrestricted multi-tenant `Namespace` inside a group**: Tokens do not hard-lock `namespace` to the group name. A SaaS backend holds one `rb_<8hex>_<secret>` token for its group and passes `namespace="tenant_a"` + `identity="user_42"` per customer request.
+- **Role-scoped tokens & zero-downtime rotation**: Mint tokens across four built-in roles (`superadmin`, `group_admin`, `group_runner`, `group_viewer`) via `/admin/`, `AdminClient`, or CLI, and rotate credentials online with `grace_seconds` so old and new tokens stay valid concurrently during rolling deploys:
 
-```bash
-# Dedicated directory + isolated 4C4G full container for BI workloads
-sudo runbox token create bi --dir /data/bi --isolated --image full --cpus 4 --memory 4096
+```python
+from runbox import AdminClient, Client, GroupNetworkMode, TokenRole
 
-# Shared lightweight minimal container for office services
-sudo runbox token create office --dir /data/office --image minimal
+admin = AdminClient("http://127.0.0.1:8099", token=MASTER_TOKEN)
 
-# List, tune limits online without rotating secrets, or revoke
-sudo runbox token list
-sudo runbox token update bi --memory 8192 --idle-ttl 30m
-sudo runbox token revoke office
+# 1. Create an isolated group (blocks RFC1918 & cloud metadata by default)
+admin.create_group("uni-agent", image="full", cpus=4, memory_mb=4096,
+                   network_mode=GroupNetworkMode.PUBLIC_ONLY)
+
+# 2. Issue a least-privilege production backend token (data-plane only, no /admin access)
+issued = admin.create_role_token(TokenRole.GROUP_RUNNER, groups=["uni-agent"], label="prod-backend")
+
+# 3. Isolate SaaS tenants via namespace and inject per-exec scrubbed secrets
+agent_box = Client("http://127.0.0.1:8099", token=issued["token"],
+                   namespace="tenant_acme", identity="user_42")
+res = agent_box.exec("python3 run_task.py", secrets={"OPENAI_API_KEY": "sk-live-..."})
+
+# 4. Rotate with a 1-hour grace window (zero downtime during rolling restarts)
+rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 ```
 
 ## Connect an agent & SDKs
@@ -137,9 +158,9 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. [SDK m
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.0-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.0-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.0` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.5-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.5-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.5` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 

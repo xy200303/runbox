@@ -126,6 +126,7 @@ func (a *activities) finish(j *job, res *proc.Result, err error) {
 
 type job struct {
 	budget    admission.Budget
+	group     string
 	namespace string
 	owner     string
 	cancel    context.CancelFunc
@@ -166,12 +167,17 @@ func (j *job) finish(res *proc.Result, err error) {
 	switch {
 	case errors.Is(err, proc.ErrTimeout):
 		j.state.Status = "timed_out"
+		j.state.TerminationReason = sandbox.TerminationTimeout
+		j.state.TimedOut = true
 	case errors.Is(err, proc.ErrCanceled):
 		j.state.Status = "canceled"
+		j.state.TerminationReason = sandbox.TerminationCanceled
 	case err != nil:
 		j.state.Status = "failed"
 	default:
 		j.state.ExitCode = &res.ExitCode
+		j.state.TerminationReason = res.TerminationReason
+		j.state.OOMKilled = res.OOMKilled
 		if res.ExitCode == 0 {
 			j.state.Status = "succeeded"
 		} else {
@@ -186,6 +192,9 @@ func (j *job) finish(res *proc.Result, err error) {
 }
 
 func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox.Command) (sandbox.Job, error) {
+	if err := proc.ValidateSecrets(req.Secrets); err != nil {
+		return sandbox.Job{}, err
+	}
 	timeout, err := commandTimeout(req.TimeoutSeconds)
 	if err != nil {
 		return sandbox.Job{}, err
@@ -194,12 +203,22 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	if err != nil {
 		return sandbox.Job{}, err
 	}
+	grp := id.Group
+	if grp == "" {
+		if v, ok := caller.Verified(ctx); ok && v.Group() != "" {
+			grp = v.Group()
+		}
+	}
+	if grp == "" {
+		grp = "default"
+	}
 	jobCtx, cancel := context.WithCancel(s.work.ctx)
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	state := sandbox.Job{ID: hex.EncodeToString(nonce[:]), Status: "running", StartedAt: time.Now().UTC()}
-	j := &job{budget: run.budget, state: state, owner: run.key, namespace: id.Namespace, log: make([]byte, min(maxJobLog, run.spec.MaxStdout)), cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
+	j := &job{budget: run.budget, group: grp, state: state, owner: run.key, namespace: id.Namespace, log: make([]byte, min(maxJobLog, run.spec.MaxStdout)), cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	s.work.add(j)
+	run.spec.Secrets = req.Secrets
 	run.spec.Stdout, run.spec.Stderr = j, j
 	go func() {
 		defer cancel()
@@ -340,10 +359,31 @@ func (j *job) outputLocked(offset int64, limit int) sandbox.JobOutput {
 }
 
 func taskInfo(j *job, state sandbox.Job) sandbox.TaskInfo {
-	return sandbox.TaskInfo{ID: state.ID, IdentityHash: j.owner, Namespace: j.namespace, Status: state.Status, StartedAt: state.StartedAt, FinishedAt: state.FinishedAt}
+	grp := j.group
+	if grp == "" {
+		grp = "default"
+	}
+	return sandbox.TaskInfo{
+		ID:                state.ID,
+		Group:             grp,
+		IdentityHash:      j.owner,
+		Namespace:         j.namespace,
+		Status:            state.Status,
+		StartedAt:         state.StartedAt,
+		FinishedAt:        state.FinishedAt,
+		TerminationReason: state.TerminationReason,
+		OOMKilled:         state.OOMKilled,
+		TimedOut:          state.TimedOut,
+	}
 }
 
 func (s *Service) Tasks(allows func(string) bool) []sandbox.TaskInfo {
+	return s.TasksScoped(func(_, ns string) bool {
+		return allows == nil || allows(ns)
+	})
+}
+
+func (s *Service) TasksScoped(allows func(group, namespace string) bool) []sandbox.TaskInfo {
 	s.work.jobsMu.Lock()
 	s.work.trimLocked(time.Now())
 	list := make([]*job, 0, len(s.work.jobs))
@@ -353,7 +393,11 @@ func (s *Service) Tasks(allows func(string) bool) []sandbox.TaskInfo {
 	s.work.jobsMu.Unlock()
 	out := make([]sandbox.TaskInfo, 0)
 	for _, j := range list {
-		if allows(j.namespace) {
+		grp := j.group
+		if grp == "" {
+			grp = "default"
+		}
+		if allows == nil || allows(grp, j.namespace) {
 			task := taskInfo(j, j.snapshot())
 			if task.Status == "running" && s.admission != nil {
 				task.PolicyChanged = s.admission.JobPolicyChanged(j.owner, j.namespace, j.budget)

@@ -20,7 +20,10 @@ type IdentityStore interface {
 	GetIdentity(ctx context.Context, key string) (contract.IdentityRecord, error)
 	TouchIdentities(changed map[string]time.Time) error
 	NamespaceCounts(ctx context.Context, scope []string) ([]contract.NamespaceCount, error)
+	NamespaceCountsScoped(ctx context.Context, groups []string, namespaces []string) ([]contract.NamespaceCount, error)
 	IdentityPage(ctx context.Context, scope []string, after string, limit int) ([]contract.IdentityRecord, error)
+	IdentityPageScoped(ctx context.Context, groups []string, namespaces []string, after string, limit int) ([]contract.IdentityRecord, error)
+	GroupCounts(ctx context.Context) (map[string]int, error)
 	HasTokensTable(ctx context.Context) bool
 	Close() error
 }
@@ -41,6 +44,7 @@ type Registry struct {
 	uidPool       chan int
 	userUID       map[string]int
 	userDir       map[string]string
+	userGroup     map[string]string
 	userNamespace map[string]string
 	pending       map[string]*allocation
 	seen          map[string]time.Time
@@ -67,6 +71,7 @@ func RestoreRegistry(st IdentityStore, ownsStore bool, minUID, maxUID int, log *
 		uidPool:       make(chan int, maxUID-minUID),
 		userUID:       make(map[string]int),
 		userDir:       make(map[string]string),
+		userGroup:     make(map[string]string),
 		userNamespace: make(map[string]string),
 		pending:       make(map[string]*allocation),
 		seen:          map[string]time.Time{},
@@ -117,6 +122,11 @@ func (r *Registry) loadUIDMappings() error {
 		if item.WorkspaceDir != "" {
 			r.userDir[item.Key] = item.WorkspaceDir
 		}
+		grp := item.Group
+		if grp == "" {
+			grp = contract.DefaultGroup
+		}
+		r.userGroup[item.Key] = grp
 		if item.Namespace != nil && *item.Namespace != "" {
 			r.userNamespace[item.Key] = *item.Namespace
 		}
@@ -194,8 +204,10 @@ func (r *Registry) Assign(c caller.Caller) (int, error) {
 		nsCopy := ns
 		nsPtr = &nsCopy
 	}
+	grp := c.EffectiveGroup()
 	err := r.store.CreateIdentity(contract.IdentityRecord{
 		Key:          key,
+		Group:        grp,
 		Namespace:    nsPtr,
 		WorkspaceDir: c.WorkspaceDir(),
 		UID:          int64(uid),
@@ -215,6 +227,7 @@ func (r *Registry) Assign(c caller.Caller) (int, error) {
 		if c.WorkspaceDir() != "" {
 			r.userDir[key] = c.WorkspaceDir()
 		}
+		r.userGroup[key] = grp
 		if c.Namespace() != "" {
 			r.userNamespace[key] = c.Namespace()
 		}
@@ -242,6 +255,7 @@ func (r *Registry) Release(key string, reap func(int) error) error {
 	defer r.mu.Unlock()
 	delete(r.userUID, key)
 	delete(r.userDir, key)
+	delete(r.userGroup, key)
 	delete(r.userNamespace, key)
 	delete(r.dirty, key)
 	delete(r.seen, key)
@@ -260,6 +274,16 @@ func (r *Registry) LookupDir(key string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.userDir[key]
+}
+
+func (r *Registry) LookupGroup(key string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	grp := r.userGroup[key]
+	if grp == "" {
+		return contract.DefaultGroup
+	}
+	return grp
 }
 
 func (r *Registry) LookupNamespace(key string) string {
@@ -320,8 +344,20 @@ func (r *Registry) NamespaceCounts(ctx context.Context, scope []string) ([]contr
 	return r.store.NamespaceCounts(ctx, scope)
 }
 
+func (r *Registry) NamespaceCountsScoped(ctx context.Context, groups []string, namespaces []string) ([]contract.NamespaceCount, error) {
+	return r.store.NamespaceCountsScoped(ctx, groups, namespaces)
+}
+
 func (r *Registry) IdentityPage(ctx context.Context, scope []string, after string, limit int) ([]contract.IdentityRecord, error) {
 	return r.store.IdentityPage(ctx, scope, after, limit)
+}
+
+func (r *Registry) IdentityPageScoped(ctx context.Context, groups []string, namespaces []string, after string, limit int) ([]contract.IdentityRecord, error) {
+	return r.store.IdentityPageScoped(ctx, groups, namespaces, after, limit)
+}
+
+func (r *Registry) GroupCounts(ctx context.Context) (map[string]int, error) {
+	return r.store.GroupCounts(ctx)
 }
 
 func (r *Registry) HasTokensTable(ctx context.Context) bool {

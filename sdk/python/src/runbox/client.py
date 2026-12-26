@@ -19,8 +19,8 @@ import urllib3
 
 from ._routes import Routes, valid_origin
 from ._version import __version__
-from .errors import RunboxError
-from .identity import Identity
+from .errors import IdentityError, RunboxError
+from .identity import Identity, _valid_scope_name
 
 PathLike = Union[str, "os.PathLike[str]"]
 FileLike = Any
@@ -93,6 +93,7 @@ class Client:
         identity: Optional[str] = None,
         timeout: float = DEFAULT_TIMEOUT,
         *,
+        group: Optional[str] = None,
         namespace: Optional[str] = None,
         cluster: bool = False,
         allow_http_cluster: bool = False,
@@ -102,6 +103,8 @@ class Client:
         self.base_url = base_url.rstrip("/")
         if not self.base_url.startswith(("http://", "https://")):
             raise ValueError("base_url must be an absolute http(s) URL")
+        if group is not None and not _valid_scope_name(group):
+            raise IdentityError("invalid group")
         if isolation is not None and isolation not in Isolation.VALID:
             raise ValueError("isolation must be shared, dedicated or ephemeral")
         if stateless:
@@ -113,13 +116,25 @@ class Client:
         self._allow_http_cluster = allow_http_cluster
         self._routes = Routes(self.base_url, allow_http=allow_http_cluster) if cluster else None
         self.token = token
+        self.group = group
         if namespace is not None and identity is None:
             raise ValueError("namespace requires an identity")
-        self.identity = Identity(identity, namespace) if identity is not None else None
+        self.identity = Identity(identity, namespace, group) if identity is not None else None
         self.isolation = isolation
         self.stateless = stateless
         self.timeout = timeout
         self._pool = urllib3.PoolManager(maxsize=10, retries=False)
+
+    def with_group(self, group: str) -> "Client":
+        """Return a shallow client view targeting the named business group."""
+        if not _valid_scope_name(group):
+            raise IdentityError("invalid group")
+        clone = object.__new__(Client)
+        clone.__dict__.update(self.__dict__)
+        clone.group = group
+        if self.identity is not None:
+            clone.identity = Identity(self.identity.identity, self.identity.namespace, group)
+        return clone
 
     def with_isolation(self, isolation: str, *, stateless: bool = False) -> "Client":
         """Return a shallow client view bound to a container isolation tier."""
@@ -143,7 +158,10 @@ class Client:
         self.close()
 
     def _resolve_identity(self, identity: Optional[Identity]) -> Optional[Identity]:
-        return identity or self.identity
+        selected = identity or self.identity
+        if selected is not None and selected.group is None and self.group is not None:
+            return Identity(selected.identity, selected.namespace, self.group)
+        return selected
 
     def _headers(
         self,
@@ -154,6 +172,8 @@ class Client:
         selected = self._resolve_identity(identity)
         if selected is not None:
             headers.update(selected.headers())
+        elif self.group is not None:
+            headers["X-Runbox-Group"] = self.group
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         if extra:
@@ -196,7 +216,11 @@ class Client:
                 return self.base_url + path, outgoing, None
             return self.base_url + path, headers, None
         outgoing = headers.copy()
-        selector = Identity(outgoing.pop("X-Runbox-Identity", ""), outgoing.pop("X-Runbox-Namespace", None))
+        selector = Identity(
+            outgoing.pop("X-Runbox-Identity", ""),
+            outgoing.pop("X-Runbox-Namespace", None),
+            outgoing.pop("X-Runbox-Group", None),
+        )
         route = self.resolve(selector)
         outgoing["Authorization"] = "Bearer " + route["access_token"]
         cache_ref = None if (self.stateless or route.get("one_shot") or route.get("stateless")) else (
@@ -294,20 +318,30 @@ class Client:
         identity: Optional[Identity] = None,
         *,
         skip_outputs: bool = False,
+        secrets: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         file_list = list(files or [])
         request_timeout = max(self.timeout, timeout + 30)
         if not file_list:
+            payload: Dict[str, Any] = {
+                "command": command,
+                "timeout_seconds": timeout,
+                "skip_outputs": skip_outputs,
+            }
+            if secrets:
+                payload["secrets"] = secrets
             return self._json(
                 "POST",
                 "/v1/exec",
-                {"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs},
+                payload,
                 identity=identity,
                 timeout=request_timeout,
             )
         fields: List[Tuple[str, str]] = [("command", command), ("timeout_seconds", str(timeout))]
         if skip_outputs:
             fields.append(("skip_outputs", "true"))
+        if secrets:
+            fields.append(("secrets", json.dumps(secrets, ensure_ascii=False)))
         return self._multipart("/v1/exec", fields, file_list, identity, request_timeout)
 
     def upload(self, path: str, data: bytes) -> Dict[str, Any]:
@@ -407,16 +441,24 @@ class Client:
         return self._json("GET", self._session_path(session_id), identity=identity)
 
     def exec_session(self, session_id: str, code: str, timeout: int = 0,
-                     identity: Optional[Identity] = None) -> Dict[str, Any]:
+                     identity: Optional[Identity] = None, *,
+                     secrets: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"code": code, "timeout_seconds": timeout}
+        if secrets:
+            payload["secrets"] = secrets
         return self._json("POST", self._session_path(session_id) + "/exec",
-                          {"code": code, "timeout_seconds": timeout}, identity,
+                          payload, identity,
                           timeout=max(self.timeout, timeout + 30))
 
     def close_session(self, session_id: str, identity: Optional[Identity] = None) -> Dict[str, Any]:
         return self._json("DELETE", self._session_path(session_id), identity=identity)
 
-    def start_job(self, command: str, timeout=0, identity=None) -> Dict[str, Any]:
-        return self._json("POST", "/v1/jobs", {"command": command, "timeout_seconds": timeout}, identity)
+    def start_job(self, command: str, timeout=0, identity=None, *,
+                  secrets: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"command": command, "timeout_seconds": timeout}
+        if secrets:
+            payload["secrets"] = secrets
+        return self._json("POST", "/v1/jobs", payload, identity)
 
     def jobs(self, identity=None) -> List[Dict[str, Any]]:
         return self._json("GET", "/v1/jobs", identity=identity)["jobs"]
@@ -432,9 +474,14 @@ class Client:
         query = {"offset": offset, "limit": limit, "wait_ms": wait_ms}
         return self._json("GET", self._url_path(path, query), identity=identity)
 
-    def exec_stream(self, command: str, timeout=0, identity=None, *, skip_outputs: bool = False) -> Iterator[Dict[str, Any]]:
+    def exec_stream(self, command: str, timeout=0, identity=None, *,
+                    skip_outputs: bool = False,
+                    secrets: Optional[Dict[str, str]] = None) -> Iterator[Dict[str, Any]]:
         headers = self._headers(identity, {"Accept": "application/x-ndjson", "Content-Type": "application/json"})
-        body = json.dumps({"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs}).encode()
+        payload: Dict[str, Any] = {"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs}
+        if secrets:
+            payload["secrets"] = secrets
+        body = json.dumps(payload).encode()
         with self._request("POST", "/v1/exec/stream", headers=headers, body=body,
                            timeout=max(self.timeout, timeout + 30), stream=True) as response:
             pending = bytearray()

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -89,7 +91,7 @@ func New(deps Dependencies) *Server {
 		logger = slog.Default()
 	}
 	cfg := deps.Config
-	cfg.Token = ""
+	cfg.Token, cfg.ReadOnlyToken = "", ""
 	cfg.JoinToken, cfg.DBDSN, cfg.RedisURL = "", "", ""
 	if cfg.AllowAnonymous || cfg.Role == config.Worker {
 		cfg.AdminEnabled = false
@@ -272,14 +274,7 @@ func (s *Server) buildControllersLocked() controllerSet {
 				return sandbox.Identity{}, caller.Permissions{}, err
 			}
 			tok := middleware.Caller(c)
-			return id, caller.Permissions{
-				ID:          tok.ID,
-				Name:        tok.Name,
-				IsMaster:    tok.IsMaster,
-				Permissions: tok.Permissions,
-				Namespaces:  tok.Namespaces,
-				SpaceSpec:   tok.SpaceSpec,
-			}, nil
+			return id, tok.ToPermissions(), nil
 		},
 		execcontroller.Options{
 			Features: feats,
@@ -389,31 +384,32 @@ func (s *Server) buildMainEngine(cs controllerSet) *gin.Engine {
 
 	mcp := cs.execCtrl.MCPHandler()
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
-		engine.Handle(method, "/mcp", cs.access.RequireAuth(""), cs.poolCtrl.ExecChannel(true, mcp))
+		engine.Handle(method, "/mcp", cs.access.RequireAuth(""), s.clusterForwardMiddleware(cs), cs.poolCtrl.ExecChannel(true, mcp))
 	}
 
 	reqAuth := cs.access.RequireAuth
+	fwd := s.clusterForwardMiddleware(cs)
 	execCh := cs.poolCtrl.ExecChannel
-	engine.POST("/v1/exec", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleExec))
-	engine.POST("/v1/exec/stream", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleStream))
-	engine.POST("/v1/sessions", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleSessions))
-	engine.GET("/v1/sessions", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleSessions))
-	engine.GET("/v1/sessions/:id", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleSessions))
-	engine.POST("/v1/sessions/:id/exec", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleSessions))
-	engine.DELETE("/v1/sessions/:id", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleSessions))
-	engine.POST("/v1/jobs", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleJobs))
-	engine.GET("/v1/jobs", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleJobs))
-	engine.GET("/v1/jobs/:id", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleJobs))
-	engine.DELETE("/v1/jobs/:id", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleJobs))
-	engine.GET("/v1/jobs/:id/output", reqAuth(authcontract.Execute), execCh(false, cs.execCtrl.HandleJobOutput))
-	engine.POST("/v1/patch", reqAuth(authcontract.Write), execCh(true, cs.execCtrl.HandlePatch))
-	engine.GET("/v1/terminal", reqAuth(authcontract.Execute), execCh(true, cs.execCtrl.HandleTerminal))
-	engine.GET("/v1/text", reqAuth(authcontract.Read), httpx.SinglePathQuery, execCh(false, cs.execCtrl.HandleReadText))
-	engine.PUT("/v1/text", reqAuth(authcontract.Write), httpx.SinglePathQuery, execCh(true, cs.execCtrl.HandleChangeText))
-	engine.PATCH("/v1/text", reqAuth(authcontract.Write), httpx.SinglePathQuery, execCh(true, cs.execCtrl.HandleChangeText))
-	engine.GET("/v1/list", reqAuth(authcontract.Read), execCh(false, cs.execCtrl.HandleList))
+	engine.POST("/v1/exec", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleExec))
+	engine.POST("/v1/exec/stream", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleStream))
+	engine.POST("/v1/sessions", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleSessions))
+	engine.GET("/v1/sessions", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleSessions))
+	engine.GET("/v1/sessions/:id", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleSessions))
+	engine.POST("/v1/sessions/:id/exec", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleSessions))
+	engine.DELETE("/v1/sessions/:id", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleSessions))
+	engine.POST("/v1/jobs", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleJobs))
+	engine.GET("/v1/jobs", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleJobs))
+	engine.GET("/v1/jobs/:id", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleJobs))
+	engine.DELETE("/v1/jobs/:id", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleJobs))
+	engine.GET("/v1/jobs/:id/output", reqAuth(authcontract.Execute), fwd, execCh(false, cs.execCtrl.HandleJobOutput))
+	engine.POST("/v1/patch", reqAuth(authcontract.Write), fwd, execCh(true, cs.execCtrl.HandlePatch))
+	engine.GET("/v1/terminal", reqAuth(authcontract.Execute), fwd, execCh(true, cs.execCtrl.HandleTerminal))
+	engine.GET("/v1/text", reqAuth(authcontract.Read), httpx.SinglePathQuery, fwd, execCh(false, cs.execCtrl.HandleReadText))
+	engine.PUT("/v1/text", reqAuth(authcontract.Write), httpx.SinglePathQuery, fwd, execCh(true, cs.execCtrl.HandleChangeText))
+	engine.PATCH("/v1/text", reqAuth(authcontract.Write), httpx.SinglePathQuery, fwd, execCh(true, cs.execCtrl.HandleChangeText))
+	engine.GET("/v1/list", reqAuth(authcontract.Read), fwd, execCh(false, cs.execCtrl.HandleList))
 
-	cs.transferCtrl.RegisterRoutes(engine, execCh(false, cs.execCtrl.HandleDeletePath))
+	cs.transferCtrl.RegisterRoutes(engine, fwd, execCh(false, cs.execCtrl.HandleDeletePath))
 
 	engine.NoRoute(func(c *gin.Context) {
 		httpx.Fail(c, s.log, sandbox.NotFound("not found"))
@@ -422,6 +418,62 @@ func (s *Server) buildMainEngine(cs controllerSet) *gin.Engine {
 		httpx.Fail(c, s.log, sandbox.NewError(http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed"))
 	})
 	return engine
+}
+
+func (s *Server) clusterForwardMiddleware(cs controllerSet) gin.HandlerFunc {
+	if s.controller == nil {
+		return func(c *gin.Context) { c.Next() }
+	}
+	return func(c *gin.Context) {
+		if _, delegated := caller.Verified(c.Request.Context()); delegated {
+			c.Next()
+			return
+		}
+		id, err := cs.access.Identity(c)
+		if err != nil {
+			httpx.Fail(c, s.log, err)
+			c.Abort()
+			return
+		}
+		sh := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Runbox-Stateless")))
+		route, err := s.controller.ResolveWithOptions(c.Request.Context(), middleware.Caller(c), id, sandbox.ResolveRequest{
+			Isolation: strings.TrimSpace(c.GetHeader("X-Runbox-Isolation")),
+			Stateless: sh == "1" || sh == "true",
+		})
+		if err != nil {
+			httpx.Fail(c, s.log, err)
+			c.Abort()
+			return
+		}
+		if s.localNode != nil && route.NodeID == s.localNode.NodeID() {
+			c.Next()
+			return
+		}
+		targetURL, parseErr := url.Parse(route.Endpoint)
+		if parseErr != nil || targetURL.Host == "" {
+			httpx.Fail(c, s.log, sandbox.NewError(http.StatusBadGateway, "invalid_worker_endpoint", "invalid worker endpoint"))
+			c.Abort()
+			return
+		}
+		proxy := &httputil.ReverseProxy{
+			FlushInterval: -1,
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(targetURL)
+				pr.Out.Header.Set("Authorization", "Bearer "+route.AccessToken)
+				pr.Out.Header.Del("X-Runbox-Identity")
+				pr.Out.Header.Del("X-Runbox-Namespace")
+				pr.Out.Header.Del("X-Runbox-Group")
+				pr.Out.Header.Del("X-Runbox-Principal")
+				pr.Out.Header.Del("X-Runbox-Isolation")
+				pr.Out.Header.Del("X-Runbox-Stateless")
+			},
+			ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) {
+				httpx.Fail(c, s.log, sandbox.NewError(http.StatusBadGateway, "worker_unreachable", "assigned cluster worker unreachable"))
+			},
+		}
+		proxy.ServeHTTP(c.Writer, c.Request)
+		c.Abort()
+	}
 }
 
 // AdminHandler builds a standalone management handler when an optional separate RUNBOX_ADMIN_ADDR listener is configured.

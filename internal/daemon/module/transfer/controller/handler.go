@@ -62,18 +62,21 @@ func New(
 	}
 }
 
-func (h *Handler) RegisterRoutes(engine *gin.Engine, deletePathHandler gin.HandlerFunc) {
+func (h *Handler) RegisterRoutes(engine *gin.Engine, forward gin.HandlerFunc, deletePathHandler gin.HandlerFunc) {
+	if forward == nil {
+		forward = func(c *gin.Context) { c.Next() }
+	}
 	if !h.cfg.AllowAnonymous {
-		engine.POST("/v1/transfers", h.access.RequireAuth(""), h.createTransfer)
+		engine.POST("/v1/transfers", h.access.RequireAuth(""), forward, h.createTransfer)
 		engine.OPTIONS("/v1/path", h.transferPreflight)
 	}
-	engine.PUT("/v1/path", h.pathAuth(authcontract.Write), httpx.SinglePathQuery, h.handleUpload)
-	engine.POST("/v1/files/batch", h.access.RequireAuth(authcontract.Write), h.handleUploadBatch)
-	engine.GET("/v1/path", h.pathAuth(authcontract.Read), httpx.SinglePathQuery, h.handlePath)
-	engine.HEAD("/v1/path", h.access.RequireAuth(authcontract.Read), httpx.SinglePathQuery, h.handlePath)
-	engine.DELETE("/v1/path", h.access.RequireAuth(authcontract.Write), httpx.SinglePathQuery, deletePathHandler)
-	engine.GET("/v1/archive", h.access.RequireAuth(authcontract.Read), h.handleBatchDownload)
-	engine.DELETE("/v1/workspace", h.access.RequireAuth(authcontract.DeleteWorkspace), h.handleDeleteWorkspace)
+	engine.PUT("/v1/path", h.pathAuth(authcontract.Write), httpx.SinglePathQuery, forward, h.handleUpload)
+	engine.POST("/v1/files/batch", h.access.RequireAuth(authcontract.Write), forward, h.handleUploadBatch)
+	engine.GET("/v1/path", h.pathAuth(authcontract.Read), httpx.SinglePathQuery, forward, h.handlePath)
+	engine.HEAD("/v1/path", h.access.RequireAuth(authcontract.Read), httpx.SinglePathQuery, forward, h.handlePath)
+	engine.DELETE("/v1/path", h.access.RequireAuth(authcontract.Write), httpx.SinglePathQuery, forward, deletePathHandler)
+	engine.GET("/v1/archive", h.access.RequireAuth(authcontract.Read), forward, h.handleBatchDownload)
+	engine.DELETE("/v1/workspace", h.access.RequireAuth(authcontract.DeleteWorkspace), forward, h.handleDeleteWorkspace)
 }
 
 func (h *Handler) createTransfer(c *gin.Context) {
@@ -103,6 +106,7 @@ func (h *Handler) createTransfer(c *gin.Context) {
 	out, err := h.svc.IssueTransfer(
 		c.Request.Context(),
 		key,
+		id.Group,
 		id.Namespace,
 		middleware.Caller(c),
 		req.TransferRequest,
@@ -202,14 +206,19 @@ func (h *Handler) consumeTransfer(c *gin.Context, raw, permission, relPath strin
 	if err != nil {
 		return err
 	}
-	if !parent.Has(permission) || !parent.Allows(g.Namespace) {
+	if !parent.Has(permission) || !parent.Allows(g.Namespace) || (g.Group != "" && !parent.AllowsGroup(g.Group)) {
 		return sandbox.Forbidden("transfer no longer permitted")
 	}
-	ctx, err = caller.WithVerified(ctx, g.Subject, g.Namespace, g.MaxBytes)
+	ctx, err = caller.WithVerifiedGroup(ctx, g.Subject, g.Group, g.Namespace, g.MaxBytes)
 	if err != nil {
 		return err
 	}
-	if !parent.IsMaster && parent.Name != "" && parent.Name != "default" {
+	if g.Group != "" && g.Group != authcontract.DefaultGroup && h.tokens != nil {
+		if grp, ok := h.tokens.LookupGroup(g.Group); ok {
+			ctx = caller.WithSpace(ctx, grp.GroupSpec)
+			middleware.SetResolvedGroup(c, grp)
+		}
+	} else if !parent.IsMaster && parent.Name != "" && parent.Name != authcontract.DefaultGroup {
 		ctx = caller.WithSpace(ctx, parent.SpaceSpec)
 	}
 	c.Request = c.Request.WithContext(ctx)

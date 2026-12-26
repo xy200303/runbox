@@ -1,50 +1,29 @@
-// Adapted from shadcn/ui's Radix dialog composition (MIT).
-import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
+import { cn } from '@/lib/utils'
 
-export function Dialog({
-  title,
-  description,
-  closeLabel,
-  onClose,
-  children,
-  wide = false,
-}: {
-  title: string
-  description?: string
-  closeLabel: string
-  onClose: () => void
-  children: ReactNode
-  wide?: boolean
-}) {
+export const Dialog = DialogPrimitive.Root
+export const DialogTrigger = DialogPrimitive.Trigger
+export const DialogTitle = DialogPrimitive.Title
+export const DialogDescription = DialogPrimitive.Description
+export const DialogClose = DialogPrimitive.Close
+
+export function DialogContent({ className, ...props }: DialogPrimitive.Popup.Props) {
   return (
-    <DialogPrimitive.Root
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="overlay" />
-        <DialogPrimitive.Content
-          className={'dialog' + (wide ? ' wide' : '')}
-          {...(!description ? { 'aria-describedby': undefined } : {})}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <DialogPrimitive.Title>{title}</DialogPrimitive.Title>
-            <DialogPrimitive.Close className="icon" aria-label={closeLabel}>
-              <X />
-            </DialogPrimitive.Close>
-          </div>
-          {description && (
-            <DialogPrimitive.Description className="muted">
-              {description}
-            </DialogPrimitive.Description>
-          )}
-          {children}
-        </DialogPrimitive.Content>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    <DialogPrimitive.Portal>
+      <DialogPrimitive.Backdrop
+        forceRender
+        data-slot="dialog-overlay"
+        className="fixed inset-0 z-[1110] bg-black/45 backdrop-blur-[2px] transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 motion-reduce:transition-none dark:bg-black/65"
+      />
+      <DialogPrimitive.Popup
+        data-slot="dialog-content"
+        className={cn(
+          'fixed top-1/2 left-1/2 z-[1110] grid max-h-[90dvh] w-[min(28rem,92vw)] -translate-x-1/2 -translate-y-1/2 content-start gap-4 overflow-auto overscroll-contain rounded-2xl border border-solid border-border/90 bg-popover p-6 font-sans text-sm leading-5 text-popover-foreground shadow-[0_28px_64px_-12px_rgb(15_23_42/0.34),0_10px_24px_-6px_rgb(15_23_42/0.16),0_0_0_1px_rgb(15_23_42/0.04)] outline-none dark:shadow-[0_32px_72px_-12px_rgb(0_0_0/0.72),0_12px_28px_-6px_rgb(0_0_0/0.45)]',
+          '[&_h2]:m-0 [&_h2]:text-[1.0625rem] [&_h2]:font-semibold [&_h2]:tracking-tight [&_p]:m-0 [&_p]:text-muted-foreground',
+          className
+        )}
+        {...props}
+      />
+    </DialogPrimitive.Portal>
   )
 }

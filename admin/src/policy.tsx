@@ -1,9 +1,13 @@
 import { useState } from 'react'
-import { Save, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { ChevronDown, Save, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { cache, refresh, request, useAdmin } from './api'
-import { bytes, Pending, Problem, useAction, useAuth, useUI } from './ui'
+import { Field, FormDialog } from './components/modals'
 import { Button } from './components/ui/button'
-import { Dialog } from './components/ui/dialog'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './components/ui/collapsible'
+import { Input } from './components/ui/input'
+import { Select } from './components/ui/select'
+import { bytes, Pending, useAction, useAuth, useUI } from './ui'
 import type { Usage } from './types'
 
 type Source = 'identity' | 'namespace' | 'default' | 'gateway'
@@ -18,7 +22,7 @@ interface Policy {
   effective: Record<string, number>
   sources: Record<string, Source>
 }
-type Field = [key: string, label: string, hint: string, max?: number]
+type FieldSpec = [key: string, label: string, hint: string, max?: number]
 
 export function invalidatePolicies() {
   return cache.invalidateQueries({
@@ -37,127 +41,126 @@ export function PolicyButton({
   small?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const { t } = useUI()
   return (
     <>
       <Button
         type="button"
-        size={small ? 'sm' : 'default'}
-        variant={small ? 'ghost' : 'outline'}
+        size={small ? 'link' : 'default'}
+        variant={small ? 'link' : 'outline'}
         onClick={() => setOpen(true)}
       >
-        <SlidersHorizontal />
+        {!small && <SlidersHorizontal />}
         {label}
       </Button>
-      {open && (
-        <Dialog
-          wide
-          title={label}
-          closeLabel={t('关闭', 'Close')}
-          onClose={() => setOpen(false)}
-          description={t(
-            '留空继承上级设置。保存后，新请求使用更新的策略，运行中的任务继续执行。',
-            'Leave blank to inherit. New requests use updated policies. Running jobs continue.'
-          )}
-        >
-          <PolicyEditor key={path} path={path} />
-        </Dialog>
-      )}
+      {open && <PolicyModal key={path} path={path} label={label} onClose={() => setOpen(false)} />}
     </>
   )
 }
 
-function PolicyEditor({ path }: { path: string }) {
+function PolicySection({
+  title,
+  tag,
+  defaultOpen,
+  children,
+}: {
+  title: string
+  tag?: string
+  defaultOpen?: boolean
+  children: React.ReactNode
+}) {
+  const [open, setOpen] = useState(Boolean(defaultOpen))
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="group/sec">
+      <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-muted/50 px-3 py-2 text-left font-sans text-[0.8125rem] font-medium text-foreground outline-none hover:bg-muted">
+        <span>{title}</span>
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          {tag && <span>{tag}</span>}
+          <ChevronDown className="size-4 transition-transform duration-150 group-data-[open]/sec:rotate-180" />
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="divide-y divide-border/65 pt-2">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+function PolicyModal({
+  path,
+  label,
+  onClose,
+}: {
+  path: string
+  label: string
+  onClose: () => void
+}) {
   const { can, cluster } = useAuth()
   const { t } = useUI()
   const writable = can('policies.write')
   const { data, error, isPending } = useAdmin<Policy>(path)
   const [edits, edit] = useState<Patch>({})
   const [rollback, undo] = useState<Patch | null>(null)
-  const [saved, notify] = useState(false)
   const action = useAction()
-  if (!data) return <Pending error={error} loading={isPending} />
 
   const source = {
     gateway: t('资源网关', 'Gateway'),
     default: t('默认策略', 'Default'),
     namespace: t('命名空间', 'Namespace'),
-    identity: t('身份', 'Identity'),
+    identity: t('工作区', 'Identity'),
   }
-  const basic: Field[] = [
+  const basic: FieldSpec[] = [
     [
       'max_identity_concurrency',
-      t('单身份并行上限', 'Per-identity concurrency'),
-      t('0 表示由调用方协调', '0 lets callers coordinate work'),
+      t('单工作区并发上限', 'Per-workspace concurrency'),
+      t('0 为不限', '0 for unlimited'),
       4096,
     ],
     [
       'max_upload_bytes',
       t('单次上传上限', 'Upload limit'),
-      t('字节，0 沿用部署上限', 'Bytes, 0 uses the deployment limit'),
+      t('字节，0 沿用部署值', 'Bytes, 0 inherits default'),
     ],
     [
       'max_stdout_bytes',
       t('输出截取上限', 'Captured output'),
-      t('字节，至少 1024 或填 0', 'Bytes, 1024 or more, or 0'),
+      t('字节，0 沿用部署值', 'Bytes, 0 inherits default'),
       2147483647,
     ],
     [
       'max_timeout_seconds',
-      t('执行超时', 'Execution timeout'),
-      t('秒，0 沿用部署上限', 'Seconds, 0 uses the deployment limit'),
+      t('执行超时 (秒)', 'Timeout (s)'),
+      t('0 沿用部署值', '0 inherits default'),
       9223372036,
     ],
   ]
-  const sessionFields: Field[] = [
+  const poolFields: FieldSpec[] = [
+    ['isolation_mode', t('容器隔离模式', 'Isolation tier'), '', 2],
+    ['container_runtime', t('容器运行时', 'OCI runtime'), '', 1],
     [
-      'max_session_idle_seconds',
-      t('最长空闲时间', 'Maximum idle time'),
-      t('秒，0 沿用会话设置', 'Seconds, 0 uses the session setting'),
-      9223372036,
-    ],
-    [
-      'max_session_lifetime_seconds',
-      t('会话总时限', 'Maximum lifetime'),
-      t('秒，受节点超时上限约束', 'Seconds, bounded by node timeout'),
-      9223372036,
+      'idle_ttl_seconds',
+      t('独享空闲回收 (秒)', 'Idle TTL (s)'),
+      t('0 沿用宿主机默认值', '0 inherits default'),
+      86400,
     ],
   ]
-  const kernel: Field[] = [
-    [
-      'memory_high_bytes',
-      t('内存回收阈值', 'Memory high'),
-      t('字节，至少 4096 或填 0', 'Bytes, 4096 or more, or 0'),
-    ],
-    [
-      'memory_max_bytes',
-      t('内存上限', 'Memory limit'),
-      t('字节，至少 4096 或填 0', 'Bytes, 4096 or more, or 0'),
-    ],
-    [
-      'memory_swap_max_bytes',
-      t('交换空间上限', 'Swap limit'),
-      t('字节，0 禁用交换空间', 'Bytes, 0 disables swap'),
-    ],
-    [
-      'cpu_millis',
-      t('CPU 配额', 'CPU quota'),
-      t('1000 对应 1 核，至少 10 或填 0', '1000 per core, at least 10 or 0'),
-      2147483647,
-    ],
-    [
-      'cpu_weight',
-      t('CPU 权重', 'CPU weight'),
-      t('1 至 10000，0 恢复默认值 100', '1 to 10000, 0 resets to 100'),
-      10000,
-    ],
-    [
-      'pids_max',
-      t('进程与线程上限', 'Process and thread limit'),
-      t('0 不增加限制', '0 adds no limit'),
-      2147483647,
-    ],
+  const sessionFields: FieldSpec[] = [
+    ['max_session_idle_seconds', t('会话空闲超时 (秒)', 'Session idle (s)'), '', 9223372036],
+    ['max_session_lifetime_seconds', t('会话总时长 (秒)', 'Session lifetime (s)'), '', 9223372036],
   ]
+  const kernel: FieldSpec[] = [
+    ['memory_high_bytes', t('内存回收阈值 (B)', 'Memory high'), ''],
+    ['memory_max_bytes', t('内存上限 (B)', 'Memory limit'), ''],
+    ['memory_swap_max_bytes', t('交换区上限 (B)', 'Swap limit'), ''],
+    ['cpu_millis', t('CPU 配额 (毫核)', 'CPU millis'), '1000 = 1 Core', 2147483647],
+    ['cpu_weight', t('CPU 权重', 'CPU weight'), '1–10000', 10000],
+    ['pids_max', t('最大进程数', 'Max PIDs'), '', 2147483647],
+  ]
+  const network: FieldSpec[] = [
+    ['network_mode', t('网络范围', 'Network access'), '', 3],
+    ['network_ingress_bytes_per_second', t('下载限速 (B/s)', 'Ingress cap'), '', 10000000000],
+    ['network_egress_bytes_per_second', t('上传限速 (B/s)', 'Egress cap'), '', 10000000000],
+  ]
+
   const modes = [
     t('开放', 'Open'),
     t('禁网', 'Deny'),
@@ -165,64 +168,19 @@ function PolicyEditor({ path }: { path: string }) {
     t('仅公网', 'Public only'),
   ]
   const isolations = [
-    t('共享常驻 (shared)', 'Shared warm (shared)'),
-    t('按需单租户 (dedicated)', 'Per-identity (dedicated)'),
-    t('一次性强隔离 (ephemeral)', 'One-shot (ephemeral)'),
+    t('共享热容器 (shared)', 'Warm shared'),
+    t('独享容器 (dedicated)', 'Dedicated'),
+    t('一次性容器 (ephemeral)', 'Ephemeral'),
   ]
-  const runtimes = [
-    t('runc (标准容器)', 'runc (standard OCI)'),
-    t('runsc (gVisor 沙箱内核)', 'runsc (gVisor kernel)'),
-  ]
-  const poolFields: Field[] = [
-    [
-      'isolation_mode',
-      t('容器隔离形态', 'Container isolation tier'),
-      t('默认使用共享常驻容器', 'Defaults to the shared warm container'),
-      2,
-    ],
-    [
-      'container_runtime',
-      t('容器运行时', 'Container runtime'),
-      t('宿主机未安装 runsc 时自动回退 runc', 'Falls back to runc when runsc is absent'),
-      1,
-    ],
-    [
-      'idle_ttl_seconds',
-      t('按需容器空闲回收', 'Dedicated idle TTL'),
-      t('秒，0 沿用宿主机默认值', 'Seconds, 0 uses the host default'),
-      86400,
-    ],
-  ]
-  const network: Field[] = [
-    [
-      'network_mode',
-      t('访问范围', 'Access'),
-      t('白名单由执行节点配置', 'Allowlist configured by the worker'),
-      3,
-    ],
-    [
-      'network_ingress_bytes_per_second',
-      t('下载带宽', 'Ingress rate'),
-      t('字节/秒，0 不限速', 'Bytes/s, 0 removes the cap'),
-      10000000000,
-    ],
-    [
-      'network_egress_bytes_per_second',
-      t('上传带宽', 'Egress rate'),
-      t('字节/秒，0 不限速', 'Bytes/s, 0 removes the cap'),
-      10000000000,
-    ],
-  ]
-  const net = data.usage?.network
-  const hasNetworkOverride = network.some(([key]) => key in data.overrides)
-  const hasKernelOverride = kernel.some(([key]) => key in data.overrides)
+  const runtimes = ['runc', 'gVisor (runsc)']
+
   function change(k: string, value: number | null) {
     const next = { ...edits }
     if (value === (data?.overrides[k] ?? null)) delete next[k]
     else next[k] = value
-    notify(false)
     edit(next)
   }
+
   async function apply(patch: Patch) {
     if (!data) return
     const before: Patch = {}
@@ -231,11 +189,17 @@ function PolicyEditor({ path }: { path: string }) {
     cache.setQueryData([path], next)
     edit({})
     undo(before)
-    notify(true)
+    toast.success(
+      cluster
+        ? t('已保存，等待节点确认。', 'Saved. Awaiting worker confirmation.')
+        : t('策略已生效。', 'Policy applied.')
+    )
     void invalidatePolicies()
     void refresh('nodes', 'audit')
   }
-  const row = ([key, label, hint, max]: Field, unavailable = false) => {
+
+  const renderRow = ([key, fieldLabel, hint, max]: FieldSpec, unavailable = false) => {
+    if (!data) return null
     const value = data.effective[key]
     const enumOptions =
       key === 'network_mode'
@@ -255,201 +219,131 @@ function PolicyEditor({ path }: { path: string }) {
             : key.endsWith('_bytes') && value > 0
               ? bytes(value)
               : value
+    const rawCurrent = (key in edits ? edits[key] : data.overrides[key]) ?? ''
+
     return (
-      <div key={key} className="setting">
-        <label htmlFor={'policy-' + key}>
-          {label}
-          <small>{hint}</small>
-        </label>
-        <div className="effective">
-          <strong title={value == null ? undefined : String(value)}>{display}</strong>
-          <small>{source[data.sources[key]] ?? t('部署上限', 'Deployment')}</small>
+      <div key={key} className="grid items-center gap-2.5 py-2.5 sm:grid-cols-[1fr_7.5rem_11rem]">
+        <div>
+          <label htmlFor={'policy-' + key} className="text-[0.84375rem] font-medium">
+            {fieldLabel}
+          </label>
+          {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          <strong
+            className="block text-foreground"
+            title={value == null ? undefined : String(value)}
+          >
+            {display}
+          </strong>
+          <span>{source[data.sources[key]] ?? t('部署默认', 'Default')}</span>
         </div>
         {enumOptions ? (
-          <select
+          <Select
             id={'policy-' + key}
+            aria-label={fieldLabel}
             disabled={!writable || unavailable || action.pending}
-            value={(key in edits ? edits[key] : data.overrides[key]) ?? ''}
-            onChange={(e) => change(key, e.target.value === '' ? null : Number(e.target.value))}
-          >
-            <option value="">{t('继承', 'Inherit')}</option>
-            {enumOptions.map((name, n) => (
-              <option key={n} value={n}>
-                {name}
-              </option>
-            ))}
-          </select>
+            value={rawCurrent === '' ? '__inherit__' : String(rawCurrent)}
+            onValueChange={(val) => change(key, val === '__inherit__' ? null : Number(val))}
+            options={[
+              { value: '__inherit__', label: t('跟随上级', 'Inherit') },
+              ...enumOptions.map((name, idx) => ({ value: String(idx), label: name })),
+            ]}
+          />
         ) : (
-          <input
+          <Input
             type="number"
             min={0}
             step={1}
             max={max ?? Number.MAX_SAFE_INTEGER}
             id={'policy-' + key}
             disabled={!writable || unavailable || action.pending}
-            placeholder={t('继承', 'Inherit')}
-            value={(key in edits ? edits[key] : data.overrides[key]) ?? ''}
+            placeholder={t('跟随上级', 'Inherit')}
+            value={rawCurrent}
             onChange={(e) => change(key, e.target.value === '' ? null : Number(e.target.value))}
           />
         )}
       </div>
     )
   }
+
   return (
-    <form
-      className="policy"
-      onSubmit={(e) => {
-        e.preventDefault()
-        void action.run(() => apply(edits))
-      }}
-    >
-      <div className="policy-heading">
-        <span>
-          {data.namespace ||
-            (data.identity_hash ? t('未分组', 'Unscoped') : t('全部身份', 'All identities'))}
-          {data.identity_hash && (
-            <code title={data.identity_hash}> / {data.identity_hash.slice(0, 12)}…</code>
-          )}
-        </span>
-        <span>{t('生效值与来源', 'Effective / source')}</span>
-        <span>{writable ? t('本层设置', 'Override') : t('只读', 'Read only')}</span>
-      </div>
-      {basic.map((f) => row(f))}
-      <details open={poolFields.some(([k]) => k in data.overrides) || undefined}>
-        <summary>{t('三态容器池', 'Container pool')}</summary>
-        {poolFields.map((f) => row(f))}
-      </details>
-      <details open={sessionFields.some(([k]) => k in data.overrides) || undefined}>
-        <summary>{t('可复用会话', 'Interpreter sessions')}</summary>
-        {sessionFields.map((f) => row(f))}
-      </details>
-      <details open={hasKernelOverride || undefined}>
-        <summary>
-          {t('内核资源限制', 'Kernel limits')}{' '}
-          <small>{data.kernel_available ? 'cgroup v2' : t('暂不可用', 'Unavailable')}</small>
-        </summary>
-        {data.usage && (
-          <p className="muted">
-            {t('当前内存', 'Memory')} {bytes(data.usage.memory_bytes)} · {t('进程与线程', 'Tasks')}{' '}
-            {data.usage.pids ?? '—'}
-            <br />
-            {t('内存回收', 'Memory high')} {data.usage.memory_high_events ?? '—'} · OOM{' '}
-            {data.usage.oom_kills ?? '—'} · {t('进程上限触发', 'PID limit events')}{' '}
-            {data.usage.pid_limit_events ?? '—'}
-            <br />
-            {t('CPU 累计', 'CPU time')}{' '}
-            {data.usage.cpu_usage_us == null
-              ? '—'
-              : (data.usage.cpu_usage_us / 1e6).toFixed(2) + ' s'}{' '}
-            · {t('节流', 'Throttled')}{' '}
-            {data.usage.cpu_throttled_us == null
-              ? '—'
-              : (data.usage.cpu_throttled_us / 1e6).toFixed(2) + ' s'}
-          </p>
-        )}
-        {!data.kernel_available && (
-          <p className="warning">
-            {t(
-              '此范围缺少已委派的 cgroup v2，无法设置内核限制。',
-              'This scope needs a delegated cgroup v2 subtree to enforce kernel limits.'
+    <FormDialog
+      wide
+      title={label}
+      busy={action.pending}
+      onClose={onClose}
+      onSubmit={
+        writable
+          ? (e) => {
+              e.preventDefault()
+              void action.run(() => apply(edits))
+            }
+          : undefined
+      }
+      footer={
+        writable ? (
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-0 border-t border-solid border-border/70 bg-popover px-6 py-3.5">
+            {rollback && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={action.pending}
+                onClick={() => void action.run(() => apply(rollback))}
+              >
+                <Undo2 />
+                {t('恢复上次策略', 'Restore previous')}
+              </Button>
             )}
-          </p>
-        )}
-        {kernel.map((f) => row(f, !data.kernel_available))}
-        {!data.kernel_available && writable && hasKernelOverride && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={action.pending}
-            onClick={() => {
-              const next = { ...edits }
-              for (const [k] of kernel) if (k in data.overrides) next[k] = null
-              edit(next)
-              notify(false)
-            }}
-          >
-            {t('清除本层内核限制', 'Clear kernel overrides')}
-          </Button>
-        )}
-      </details>
-      <details open={hasNetworkOverride || undefined}>
-        <summary>
-          {t('进程网络', 'Process network')}{' '}
-          <small>{data.network_available ? 'eBPF' : t('暂不可用', 'Unavailable')}</small>
-        </summary>
-        {net && (
-          <div className="muted">
-            <p>
-              {t('当前应用', 'Applied')} · {modes[net.mode]}
-            </p>
-            <p>
-              {t('接收 / 发送', 'Received / sent')}　{bytes(net.ingress_bytes)} /{' '}
-              {bytes(net.egress_bytes)}
-            </p>
-            <p>
-              {t('丢弃 / 其中限速', 'Dropped / rate limited')}　
-              {bytes(net.ingress_dropped_bytes + net.egress_dropped_bytes)} /{' '}
-              {bytes(net.ingress_throttled_bytes + net.egress_throttled_bytes)}
-            </p>
-          </div>
-        )}
-        {!data.network_available && (
-          <p className="warning">
-            {t(
-              '此范围的节点未全部启用网络过滤。',
-              'Network filtering is unavailable on one or more workers.'
-            )}
-          </p>
-        )}
-        {network.map((f) => row(f, !data.network_available))}
-        {!data.network_available && writable && hasNetworkOverride && (
-          <Button
-            variant="outline"
-            type="button"
-            disabled={action.pending}
-            onClick={() => {
-              const next = { ...edits }
-              for (const [k] of network) if (k in data.overrides) next[k] = null
-              edit(next)
-              notify(false)
-            }}
-          >
-            {t('清除本层网络限制', 'Clear network overrides')}
-          </Button>
-        )}
-      </details>
-      <Problem error={action.error || error} />
-      {writable && (
-        <div className="actions">
-          {saved && (
-            <span className="success me-auto" role="status">
-              {cluster
-                ? t('已保存，等待节点确认。', 'Saved. Awaiting worker confirmation.')
-                : t('策略已生效。', 'Policy applied.')}
-            </span>
-          )}
-          {rollback && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={action.pending}
-              onClick={() => void action.run(() => apply(rollback))}
-            >
-              <Undo2 />
-              {t('恢复上次策略', 'Restore previous')}
+            <Button type="submit" disabled={action.pending || !Object.keys(edits).length}>
+              <Save />
+              {t('保存策略', 'Save policy')}
             </Button>
-          )}
-          <Button type="submit" disabled={action.pending || !Object.keys(edits).length}>
-            <Save />
-            {t('保存策略', 'Save policy')}
-          </Button>
-        </div>
+          </div>
+        ) : null
+      }
+    >
+      {!data ? (
+        <Pending error={error} loading={isPending} />
+      ) : (
+        <>
+          <div className="divide-y divide-border/65">{basic.map((f) => renderRow(f))}</div>
+
+          <PolicySection
+            title={t('容器池隔离', 'Container pool')}
+            defaultOpen={poolFields.some(([k]) => k in data.overrides)}
+          >
+            {poolFields.map((f) => renderRow(f))}
+          </PolicySection>
+
+          <PolicySection
+            title={t('持久化会话', 'Interpreter sessions')}
+            defaultOpen={sessionFields.some(([k]) => k in data.overrides)}
+          >
+            {sessionFields.map((f) => renderRow(f))}
+          </PolicySection>
+
+          <PolicySection
+            title={t('内核资源限制', 'Kernel limits')}
+            tag={data.kernel_available ? 'cgroup v2' : t('不可用', 'Unavailable')}
+            defaultOpen={kernel.some(([k]) => k in data.overrides)}
+          >
+            {kernel.map((f) => renderRow(f, !data.kernel_available))}
+          </PolicySection>
+
+          <PolicySection
+            title={t('进程网络', 'Process network')}
+            tag={data.network_available ? 'eBPF' : t('不可用', 'Unavailable')}
+            defaultOpen={network.some(([k]) => k in data.overrides)}
+          >
+            {network.map((f) => renderRow(f, !data.network_available))}
+          </PolicySection>
+        </>
       )}
-    </form>
+    </FormDialog>
   )
 }
 
-// A policy writer may have no permission to list other users or jobs.
 export function PolicyLookup() {
   const { t } = useUI()
   const { session } = useAuth()
@@ -457,34 +351,48 @@ export function PolicyLookup() {
   const [hash, setHash] = useState('')
   const valid = /^[A-Za-z0-9_.-]{1,128}$/.test(ns) && ns !== '.' && ns !== '..'
   return (
-    <section className="panel p-5 space-y-4">
-      <label>
-        {t('命名空间', 'Namespace')}
+    <section className="grid gap-4 rounded-2xl border border-solid border-border/85 bg-card p-5">
+      <Field id="pl-ns" label={t('命名空间', 'Namespace')}>
         {session.namespaces?.length ? (
-          <select value={ns} onChange={(e) => setNS(e.target.value)}>
-            {session.namespaces.map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
+          <Select
+            id="pl-ns"
+            aria-label={t('命名空间', 'Namespace')}
+            value={ns}
+            onValueChange={setNS}
+            options={session.namespaces.map((n) => ({ value: n, label: n }))}
+          />
         ) : (
-          <input value={ns} onChange={(e) => setNS(e.target.value.trim())} maxLength={128} />
+          <Input
+            id="pl-ns"
+            value={ns}
+            onChange={(e) => setNS(e.target.value.trim())}
+            maxLength={128}
+          />
         )}
-      </label>
+      </Field>
       {valid && (
-        <PolicyButton
-          path={'namespaces/' + ns + '/policy'}
-          label={t('命名空间策略', 'Namespace policy')}
-        />
+        <div>
+          <PolicyButton
+            path={'namespaces/' + ns + '/policy'}
+            label={t('命名空间策略', 'Namespace policy')}
+          />
+        </div>
       )}
-      <label>
-        {t('身份哈希', 'Identity hash')}
-        <input value={hash} maxLength={64} onChange={(e) => setHash(e.target.value.trim())} />
-      </label>
-      {/^[0-9a-f]{64}$/.test(hash) && (
-        <PolicyButton
-          path={'identities/' + hash + '/policy'}
-          label={t('身份策略', 'Identity policy')}
+      <Field id="pl-hash" label={t('工作区哈希', 'Workspace hash')}>
+        <Input
+          id="pl-hash"
+          value={hash}
+          maxLength={64}
+          onChange={(e) => setHash(e.target.value.trim())}
         />
+      </Field>
+      {/^[0-9a-f]{64}$/.test(hash) && (
+        <div>
+          <PolicyButton
+            path={'identities/' + hash + '/policy'}
+            label={t('身份策略', 'Identity policy')}
+          />
+        </div>
       )}
     </section>
   )

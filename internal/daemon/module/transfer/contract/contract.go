@@ -12,6 +12,7 @@ import (
 // HostIdentity holds resolved host storage metadata for container pool dispatch.
 type HostIdentity struct {
 	Key       string
+	Group     string
 	Namespace string
 	Dir       string
 	SpaceRoot string
@@ -32,6 +33,7 @@ type WorkspaceHost interface {
 	AbortExport(key string)
 	ImportWorkspaceTar(ctx context.Context, key, namespace string, in io.Reader) (int64, error)
 	Tasks(allows func(string) bool) []sandbox.TaskInfo
+	TasksScoped(allows func(group, namespace string) bool) []sandbox.TaskInfo
 	StopTask(ctx context.Context, id string, allows func(namespace, key string) bool) (sandbox.TaskInfo, error)
 	Fence()
 }

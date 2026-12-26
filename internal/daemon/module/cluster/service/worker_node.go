@@ -251,7 +251,7 @@ func (l *LocalNode) Authorize(ctx context.Context, raw string) (context.Context,
 			l.leases.Store(p.Subject, p.Namespace)
 		}
 	}
-	ctx, err = caller.WithVerified(ctx, p.Subject, p.Namespace, 0)
+	ctx, err = caller.WithVerifiedGroup(ctx, p.Subject, p.Group, p.Namespace, 0)
 	if err != nil {
 		return ctx, authcontract.Token{}, err
 	}
@@ -580,7 +580,7 @@ func (w *Worker) Authorize(ctx context.Context, raw string) (context.Context, au
 			return ctx, authcontract.Token{}, sandbox.Unauthorized("inactive worker grant")
 		}
 	}
-	ctx, err = caller.WithVerified(ctx, p.Subject, p.Namespace, 0)
+	ctx, err = caller.WithVerifiedGroup(ctx, p.Subject, p.Group, p.Namespace, 0)
 	if err != nil {
 		return ctx, authcontract.Token{}, err
 	}
@@ -753,15 +753,17 @@ func streamWorkspaceOut(ctx context.Context, client http.Client, host transferco
 	transferClient.Timeout = 2 * time.Minute
 	resp, doErr := transferClient.Do(req)
 	out := <-expCh
+	if doErr != nil && (out.err == nil || errors.Is(out.err, io.ErrClosedPipe)) {
+		if out.commit != nil {
+			host.AbortExport(order.Subject)
+		}
+		return 0, doErr
+	}
 	if out.err != nil {
 		if resp != nil {
 			resp.Body.Close()
 		}
 		return 0, out.err
-	}
-	if doErr != nil {
-		host.AbortExport(order.Subject)
-		return 0, doErr
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

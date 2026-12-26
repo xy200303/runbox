@@ -1,55 +1,57 @@
-import * as React from 'react'
-import { Slot } from '@radix-ui/react-slot'
+import type { ComponentProps } from 'react'
+import { mergeProps } from '@base-ui/react/merge-props'
+import { useRender } from '@base-ui/react/use-render'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 
-const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-all disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0 outline-none focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px] aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive",
+export const buttonVariants = cva(
+  'inline-flex shrink-0 cursor-pointer touch-manipulation items-center justify-center gap-2 rounded-lg border-0 font-sans text-sm font-medium no-underline outline-none transition-[background-color,border-color,color,box-shadow] duration-150 motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-55 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
+        default:
+          'bg-primary text-primary-foreground shadow-[0_1px_2px_rgb(15_23_42/0.12),inset_0_1px_0_rgb(255_255_255/0.14)] hover:bg-primary/92',
         destructive:
-          'bg-destructive text-white shadow-xs hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60',
+          'bg-destructive text-background shadow-[0_1px_2px_rgb(15_23_42/0.12)] hover:bg-destructive/90',
         outline:
-          'border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50',
-        secondary: 'bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
-        ghost: 'hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50',
-        link: 'text-primary underline-offset-4 hover:underline',
+          'border border-solid border-[color-mix(in_srgb,var(--input)_42%,var(--border))] bg-background text-foreground shadow-[0_1px_2px_rgb(15_23_42/0.03)] hover:border-input/80 hover:bg-muted/65',
+        secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
+        ghost: 'bg-transparent text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+        link: 'bg-transparent text-primary underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-9 px-4 py-2 has-[>svg]:px-3',
-        sm: 'h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5',
-        lg: 'h-10 rounded-md px-6 has-[>svg]:px-4',
-        icon: 'size-9',
+        default: 'min-h-11 px-3.5 py-1.5 pointer-fine:min-h-9',
+        sm: 'min-h-9 px-2.5 py-1 text-xs pointer-fine:min-h-8',
+        lg: 'min-h-11 px-5 py-2 pointer-fine:min-h-10',
+        icon: 'size-11 p-0 pointer-fine:size-9',
+        link: 'min-h-11 p-0 pointer-fine:min-h-7',
       },
     },
-    defaultVariants: {
-      variant: 'default',
-      size: 'default',
-    },
+    defaultVariants: { variant: 'default', size: 'default' },
   }
 )
 
-function Button({
+export function Button({
   className,
   variant,
   size,
-  asChild = false,
+  type = 'button',
+  render,
   ...props
-}: React.ComponentProps<'button'> &
+}: ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
-    asChild?: boolean
+    render?: useRender.RenderProp
   }) {
-  const Comp = asChild ? Slot : 'button'
-
-  return (
-    <Comp
-      data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
-    />
-  )
+  return useRender({
+    defaultTagName: 'button',
+    render,
+    props: mergeProps<'button'>(
+      {
+        type: render ? undefined : type,
+        className: cn(buttonVariants({ variant, size, className })),
+        'data-slot': 'button',
+      } as ComponentProps<'button'>,
+      props
+    ),
+  })
 }
-
-export { Button, buttonVariants }

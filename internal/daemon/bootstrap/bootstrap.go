@@ -84,7 +84,8 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	var tokens *authservice.Service
 	if cfg.Role != config.Worker {
 		tokens, err = authservice.Open(authStore, authservice.Bootstrap{
-			MasterToken: cfg.Token,
+			MasterToken:   cfg.Token,
+			ReadOnlyToken: cfg.ReadOnlyToken,
 		})
 		if err != nil {
 			return fmt.Errorf("initialize authentication: %w", err)
@@ -95,6 +96,7 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			}
 		}()
 	}
+	cfg.ReadOnlyToken = ""
 
 	hostSvc, err := transferservice.Open(transferservice.Options{
 		Runner:     cfg.Runner,

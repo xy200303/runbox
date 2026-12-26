@@ -15,12 +15,13 @@ After authenticating a user in your backend, pass a stable internal user or proj
 | Multi-tenant SaaS (isolated by customer org) | `acme` | `user_42` | Unscoped `user_42`, `acme` `user_42`, and `beta` `user_42` map to three distinct directories; Admin can aggregate usage and apply quotas per `namespace` |
 | Multi-project or multi-thread per user | `acme` (or omitted) | `user_42:project_7` | Encoding a project or chat-thread ID inside `identity` gives each project its own clean folder |
 
-On the wire, these values travel as two HTTP headers (when authenticating with a space-bound `rb_<space>_...` token, the space already pins its namespace, so callers typically pass `identity` alone):
+On the wire, `group`, `namespace`, and `identity` travel as three standard HTTP headers (callers authenticating with a single-group token can omit `X-Runbox-Group` while passing any multi-tenant `X-Runbox-Namespace` freely):
 
 ```http
 Authorization: Bearer <token>
-X-Runbox-Identity: user_42
+X-Runbox-Group: uni-agent
 X-Runbox-Namespace: acme
+X-Runbox-Identity: user_42
 ```
 
 Within the same host `workspace_dir`, any two authorized tokens specifying the exact same `(namespace, identity)` reach the exact same directory—so rotating `RUNBOX_TOKEN` secrets or pairing a read-write agent service with a read-only download service never requires moving files.
@@ -41,7 +42,7 @@ Your backend holds a `RUNBOX_TOKEN` authorized across the entire space. If an en
 
 ### Deterministic SHA-256 directory formula
 
-Runbox never interpolates raw caller strings into filesystem paths. Instead, it hashes the UTF-8 bytes into a 64-character lowercase hex SHA-256 digest used both as the on-disk folder name and as `identity_hash` in Admin policy APIs. Unscoped identities hash `identity` directly; scoped identities insert a single NUL byte (`\0`) between `namespace` and `identity` so boundaries can never collide:
+Runbox never interpolates raw caller strings into filesystem paths. Instead, it hashes the UTF-8 bytes into a 64-character lowercase hex SHA-256 digest used both as the on-disk folder name and as `identity_hash` in Admin policy APIs. The built-in `default` group preserves the historical `(namespace, identity)` digest for 100% backwards compatibility, while non-`default` groups prepend `"group:" + group + "\0"` so keys never collide across groups:
 
 <Tabs items={["Python", "Node.js", "Go"]} groupId="runbox-sdk" persist>
 <Tab value="Python">
@@ -49,9 +50,9 @@ Runbox never interpolates raw caller strings into filesystem paths. Instead, it 
 ```python
 from runbox import Identity
 
-# Built-in SDK helper — equivalent to sha256(b"acme\x00user_42").hexdigest()
 print(Identity("user_42").canonical_key())
 print(Identity("user_42", namespace="acme").canonical_key())
+print(Identity("user_42", namespace="acme", group="uni-agent").canonical_key())
 ```
 
 </Tab>
@@ -62,6 +63,7 @@ import { canonicalKey } from 'runbox-sdk'
 
 console.log(canonicalKey({ identity: 'user_42' }))
 console.log(canonicalKey({ identity: 'user_42', namespace: 'acme' }))
+console.log(canonicalKey({ identity: 'user_42', namespace: 'acme', group: 'uni-agent' }))
 ```
 
 </Tab>
@@ -70,7 +72,8 @@ console.log(canonicalKey({ identity: 'user_42', namespace: 'acme' }))
 ```go
 key1, _ := runbox.NewIdentity("user_42").CanonicalKey()
 key2, _ := runbox.ScopedIdentity("acme", "user_42").CanonicalKey()
-fmt.Println(key1, key2)
+key3, _ := runbox.GroupScopedIdentity("uni-agent", "acme", "user_42").CanonicalKey()
+fmt.Println(key1, key2, key3)
 ```
 
 </Tab>

@@ -1,4 +1,4 @@
-// Package caller carries verified workspace identity, UID, and space policy in request contexts.
+// Package caller carries verified workspace identity, group, UID, and space policy in request contexts.
 package caller
 
 import (
@@ -30,7 +30,7 @@ func ResolveContext(ctx context.Context, id sandbox.Identity) (Caller, error) {
 		return Caller{}, sandbox.NewError(408, "canceled", "request canceled")
 	}
 	if c, ok := Verified(ctx); ok {
-		if id.ID != "" || id.Namespace != c.Namespace() {
+		if id.ID != "" || id.Namespace != c.Namespace() || (id.Group != "" && id.Group != c.Group() && !(id.Group == "default" && c.Group() == "")) {
 			return Caller{}, sandbox.Forbidden("cannot override delegated identity")
 		}
 		return c, nil
@@ -38,8 +38,15 @@ func ResolveContext(ctx context.Context, id sandbox.Identity) (Caller, error) {
 	return Resolve(id)
 }
 
-func (c Caller) Key() string                        { return c.key }
-func (c Caller) Identity() sandbox.Identity         { return c.id }
+func (c Caller) Key() string                { return c.key }
+func (c Caller) Identity() sandbox.Identity { return c.id }
+func (c Caller) Group() string              { return c.id.Group }
+func (c Caller) EffectiveGroup() string {
+	if c.id.Group == "" {
+		return "default"
+	}
+	return c.id.Group
+}
 func (c Caller) Namespace() string                  { return c.id.Namespace }
 func (c Caller) WorkspaceDir() string               { return c.workspaceDir }
 func (c Caller) WithWorkspaceDir(dir string) Caller { c.workspaceDir = dir; return c }
@@ -50,19 +57,29 @@ type verifiedKey struct{}
 
 // WithVerified binds a server-verified subject. A positive limit narrows the subject to a file transfer.
 func WithVerified(ctx context.Context, key, namespace string, limit int64) (context.Context, error) {
-	if !sandbox.ValidKey(key) || (namespace != "" && !sandbox.ValidNamespace(namespace)) || limit < 0 {
+	return WithVerifiedGroup(ctx, key, "", namespace, limit)
+}
+
+// WithVerifiedGroup binds a server-verified subject, group, and namespace.
+func WithVerifiedGroup(ctx context.Context, key, group, namespace string, limit int64) (context.Context, error) {
+	if !sandbox.ValidKey(key) || (group != "" && !sandbox.ValidNamespace(group)) || (namespace != "" && !sandbox.ValidNamespace(namespace)) || limit < 0 {
 		return nil, sandbox.Unauthorized("invalid delegated identity")
 	}
-	c := Caller{id: sandbox.Identity{Namespace: namespace}, key: key, transferLimit: limit}
+	c := Caller{id: sandbox.Identity{Group: group, Namespace: namespace}, key: key, transferLimit: limit}
 	return context.WithValue(ctx, verifiedKey{}, c), nil
 }
 
 // WithDelegated binds a host-verified subject and assigned Linux UID for a stateless container executor.
 func WithDelegated(ctx context.Context, key, namespace string, uid int, limit int64) (context.Context, error) {
-	if !sandbox.ValidKey(key) || (namespace != "" && !sandbox.ValidNamespace(namespace)) || uid < 0 || limit < 0 {
+	return WithDelegatedGroup(ctx, key, "", namespace, uid, limit)
+}
+
+// WithDelegatedGroup binds a host-verified subject, group, namespace, and assigned Linux UID.
+func WithDelegatedGroup(ctx context.Context, key, group, namespace string, uid int, limit int64) (context.Context, error) {
+	if !sandbox.ValidKey(key) || (group != "" && !sandbox.ValidNamespace(group)) || (namespace != "" && !sandbox.ValidNamespace(namespace)) || uid < 0 || limit < 0 {
 		return nil, sandbox.Unauthorized("invalid delegated identity")
 	}
-	c := Caller{id: sandbox.Identity{Namespace: namespace}, key: key, uid: uid, transferLimit: limit}
+	c := Caller{id: sandbox.Identity{Group: group, Namespace: namespace}, key: key, uid: uid, transferLimit: limit}
 	return context.WithValue(ctx, verifiedKey{}, c), nil
 }
 
@@ -92,21 +109,23 @@ func RouteHints(ctx context.Context) (RouteHint, bool) {
 
 type spaceCtxKey struct{}
 
-// WithSpace attaches a SpaceSpec to ctx for space-scoped RUNBOX_TOKEN requests.
+// WithSpace attaches a GroupSpec/SpaceSpec to ctx for group-scoped requests.
 func WithSpace(ctx context.Context, sp sandbox.SpaceSpec) context.Context {
 	return context.WithValue(ctx, spaceCtxKey{}, sp)
 }
 
-// SpaceFromContext returns the SpaceSpec attached to ctx, if any.
+// SpaceFromContext returns the GroupSpec/SpaceSpec attached to ctx, if any.
 func SpaceFromContext(ctx context.Context) (sandbox.SpaceSpec, bool) {
 	sp, ok := ctx.Value(spaceCtxKey{}).(sandbox.SpaceSpec)
 	return sp, ok
 }
 
-// Permissions carries granted permission strings for an authenticated caller.
+// Permissions carries granted permission strings and Casbin role/groups for an authenticated caller.
 type Permissions struct {
 	ID          string
 	Name        string
+	Role        string
+	Groups      []string
 	IsMaster    bool
 	Permissions []string
 	Namespaces  []string

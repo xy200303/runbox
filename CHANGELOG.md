@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.5 — 2026-12-26
+
+- Introduce 3-tier **`Group -> Namespace -> Identity`** isolation and a **lock-free infrastructure authorization engine** (`sync/atomic.Pointer` snapshot + compile-time `CapMask uint64` bitflags + precompiled `gobwas/glob` matchers + `crypto/subtle.ConstantTimeCompare`):
+  - Isolate distinct backend systems physically by `Group` (`/admin/v1/groups`, `X-Runbox-Group`, dedicated container pools, storage roots, and `404 group_not_found` on uncreated groups) while freeing `X-Runbox-Namespace` inside every group for unrestricted SaaS multi-tenancy.
+  - Pair one Master `RUNBOX_TOKEN` with online structured **`rb_<8hex>_<secret>`** sub-tokens (`O(1)` lookup by public `rb_<8hex>` preview, 4 built-in roles: `superadmin`, `group_admin`, `group_runner`, `group_viewer`), **zero-downtime grace-period rotation** (`grace_seconds`), optional `RUNBOX_READONLY_TOKEN`, and an independent `rbj_...` cluster Join Token.
+  - Support `HttpOnly` `HS256` JWT session cookies for the `/admin/` Web Console alongside single-string `Bearer` SDK auth, and add transparent streaming reverse-proxy forwarding on cluster Servers so single-host and multi-host cluster SDK calls share identical initialization parameters.
+- Harden container egress, secrets, and AI workload diagnostics:
+  - Enforce **`public_only` safe egress by default** on group containers (blocking `RFC1918` private subnets and `169.254.0.0/16` cloud IAM metadata via Linux netns `rtnetlink` unreachable routes, then irrevocably dropping `CAP_NET_ADMIN` before `exec.sock` opens; `none` and `full` selectable per group).
+  - Add per-execution ephemeral in-memory `secrets` injection with automatic `***` scrubbing across `stdout`, NDJSON streams, and background job logs.
+  - Auto-size container `/dev/shm` from memory limits, clamp default scientific thread pools (`OPENBLAS`, `OMP`, `MKL`, `NUMEXPR`, `VECLIB`, `RAYON`), remount `/proc` with `hidepid=2` where supported, and report structured `termination_reason` (`oom_killed`, `timeout`, `pids_limit`, `canceled`) across Go, Python, and Node.js SDKs.
+- Rebuild the embedded `/admin/` Web Console on **`@base-ui/react`** + `@tanstack/react-table` + `sonner` with a split-screen login view, topbar `GroupPicker`, unified **Groups & Tokens** management (`Groups`, `Access Tokens` with `rb_<8hex>` previews and grace rotation, `Audit Log`), crisp 1px focus rings, and responsive mobile toast positioning.
+
 ## 0.6.4 — 2026-12-26
 
 - Configure a dedicated Unix-socket Docker `HEALTHCHECK` (`runbox-exec -ping -socket /run/runbox-sock/exec.sock`) on host-managed `shared`, `dedicated`, and `ephemeral` sandbox containers so container dashboards (Docker CLI, 1Panel, Portainer) report `(healthy)` instead of probing `:8099` inside zero-port executors.

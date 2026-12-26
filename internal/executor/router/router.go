@@ -46,7 +46,7 @@ func New(cfg config.Config, svc *service.Service, opts Options, logger *slog.Log
 		if !ok {
 			return sandbox.Identity{}, perms, sandbox.Unauthorized("missing delegated identity")
 		}
-		return sandbox.Identity{Namespace: sub.Namespace()}, perms, nil
+		return sandbox.Identity{Group: sub.Group(), Namespace: sub.Namespace()}, perms, nil
 	}
 
 	h := controller.New(cfg, svc, resolve, controller.Options{
@@ -118,8 +118,8 @@ func requireExecAuth(containerID, permission string, logger *slog.Logger) gin.Ha
 	return func(c *gin.Context) {
 		hdr := c.Request.Header
 		q := c.Request.URL.Query()
-		if len(hdr.Values("X-Runbox-Identity"))+len(hdr.Values("X-Runbox-Namespace"))+len(hdr.Values("X-Runbox-Principal")) != 0 ||
-			q.Has("identity") || q.Has("namespace") || q.Has("identity_hash") {
+		if len(hdr.Values("X-Runbox-Identity"))+len(hdr.Values("X-Runbox-Namespace"))+len(hdr.Values("X-Runbox-Group"))+len(hdr.Values("X-Runbox-Principal")) != 0 ||
+			q.Has("identity") || q.Has("namespace") || q.Has("group") || q.Has("identity_hash") {
 			httpx.Fail(c, logger, sandbox.Forbidden("cannot override delegated identity"))
 			c.Abort()
 			return
@@ -130,6 +130,7 @@ func requireExecAuth(containerID, permission string, logger *slog.Logger) gin.Ha
 			c.Abort()
 			return
 		}
+		grp := strings.TrimSpace(hdr.Get(protocol.HeaderExecGroup))
 		ns := strings.TrimSpace(hdr.Get(protocol.HeaderExecNamespace))
 		var uid int
 		if rawUID := strings.TrimSpace(hdr.Get(protocol.HeaderExecUID)); rawUID != "" {
@@ -141,7 +142,7 @@ func requireExecAuth(containerID, permission string, logger *slog.Logger) gin.Ha
 			}
 			uid = parsedUID
 		}
-		delegatedCtx, err := caller.WithDelegated(c.Request.Context(), sub, ns, uid, 0)
+		delegatedCtx, err := caller.WithDelegatedGroup(c.Request.Context(), sub, grp, ns, uid, 0)
 		if err != nil {
 			httpx.Fail(c, logger, err)
 			c.Abort()

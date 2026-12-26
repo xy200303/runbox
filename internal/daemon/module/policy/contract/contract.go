@@ -37,6 +37,7 @@ type AuditEvent struct {
 	Actor       string    `json:"actor"`
 	Action      string    `json:"action"`
 	Target      string    `json:"target"`
+	Group       string    `json:"group,omitempty"`
 	Changes     string    `json:"changes,omitempty"`
 	Replacement string    `json:"replacement,omitempty"`
 	Namespaces  []string  `json:"namespaces,omitempty"`

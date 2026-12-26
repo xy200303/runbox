@@ -97,6 +97,7 @@ func toAuditRow(e contract.AuditEvent) database.AuditRow {
 		Actor:       e.Actor,
 		Action:      e.Action,
 		Target:      e.Target,
+		Group:       e.Group,
 		Changes:     e.Changes,
 		Replacement: e.Replacement,
 		Namespaces:  e.Namespaces,
@@ -111,6 +112,7 @@ func fromAuditRow(r database.AuditRow) contract.AuditEvent {
 		Actor:       r.Actor,
 		Action:      r.Action,
 		Target:      r.Target,
+		Group:       r.Group,
 		Changes:     r.Changes,
 		Replacement: r.Replacement,
 		Namespaces:  r.Namespaces,
@@ -155,6 +157,12 @@ func (s *Store) RecordAudit(ctx context.Context, e contract.AuditEvent) error {
 }
 
 func (s *Store) ListAudit(ctx context.Context, covers func([]string) bool, limit int) ([]contract.AuditEvent, error) {
+	return s.ListAuditScoped(ctx, func(_ string, ns []string) bool {
+		return covers == nil || covers(ns)
+	}, limit)
+}
+
+func (s *Store) ListAuditScoped(ctx context.Context, covers func(group string, namespaces []string) bool, limit int) ([]contract.AuditEvent, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -170,7 +178,7 @@ func (s *Store) ListAudit(ctx context.Context, covers func([]string) bool, limit
 			return nil, err
 		}
 		for _, r := range page {
-			if covers == nil || covers(r.Namespaces) {
+			if covers == nil || covers(r.Group, r.Namespaces) {
 				events = append(events, fromAuditRow(r))
 			}
 			if len(events) == limit {

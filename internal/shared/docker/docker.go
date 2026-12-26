@@ -145,6 +145,7 @@ type ContainerSpec struct {
 	SocketDirBind string
 	Runtime       string
 	NetworkNone   bool
+	NetworkMode   string
 	CPUs          float64
 	MemoryMB      int64
 	PIDs          int64
@@ -585,8 +586,16 @@ func (d *DockerClient) CreateAndStart(ctx context.Context, spec ContainerSpec) (
 	if spec.Runtime != "" {
 		env = append(env, "RUNBOX_RUNTIME="+spec.Runtime)
 	}
+	egressMode := strings.ToLower(strings.TrimSpace(spec.NetworkMode))
+	if spec.NetworkNone || egressMode == "none" {
+		egressMode = "none"
+	} else if egressMode != "full" {
+		egressMode = "public_only"
+	}
+	env = append(env, "RUNBOX_NETWORK_MODE="+egressMode)
+
 	netMode := "bridge"
-	if spec.NetworkNone {
+	if egressMode == "none" {
 		netMode = "none"
 	}
 	nanoCPUs := int64(spec.CPUs * 1e9)
@@ -597,6 +606,7 @@ func (d *DockerClient) CreateAndStart(ctx context.Context, spec ContainerSpec) (
 	if memBytes <= 0 {
 		memBytes = 2048 << 20
 	}
+	shmBytes := max(int64(64<<20), min(memBytes/4, int64(1024<<20)))
 	pids := spec.PIDs
 	if pids <= 0 {
 		pids = 256
@@ -621,12 +631,20 @@ func (d *DockerClient) CreateAndStart(ctx context.Context, spec ContainerSpec) (
 		binds = append(binds, spec.SocketDirBind+":/run/runbox-sock:rw")
 	}
 
+	capAdd := []string{"CHOWN", "FOWNER", "SETUID", "SETGID", "DAC_OVERRIDE", "KILL"}
+	if egressMode == "public_only" && !strings.Contains(spec.Runtime, "runsc") {
+		// Granted strictly for PID 1 startup egress filtering; runbox-exec permanently drops
+		// CAP_NET_ADMIN from all capability sets + bounding set before opening exec.sock.
+		capAdd = append(capAdd, "NET_ADMIN")
+	}
+
 	hostCfg := map[string]any{
 		"Binds":          binds,
 		"ReadonlyRootfs": true,
 		"Tmpfs":          tmpfs,
+		"ShmSize":        shmBytes,
 		"CapDrop":        []string{"ALL"},
-		"CapAdd":         []string{"CHOWN", "FOWNER", "SETUID", "SETGID", "DAC_OVERRIDE", "KILL"},
+		"CapAdd":         capAdd,
 		"SecurityOpt":    []string{"no-new-privileges:true"},
 		"NetworkMode":    netMode,
 		"Runtime":        spec.Runtime,

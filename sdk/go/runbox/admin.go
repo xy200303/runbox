@@ -41,7 +41,57 @@ func (a *AdminClient) OpenAPI(ctx context.Context) (json.RawMessage, error) {
 	return result, err
 }
 
-// Spaces & tokens
+// Groups, spaces & tokens
+
+func (a *AdminClient) ListGroups(ctx context.Context) ([]GroupInfo, error) {
+	var result struct {
+		Groups []GroupInfo `json:"groups"`
+	}
+	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/groups", nil, &result)
+	return result.Groups, err
+}
+
+func (a *AdminClient) GetGroup(ctx context.Context, name string) (GroupInfo, error) {
+	var result GroupInfo
+	if !ValidNamespace(name) {
+		return result, BadRequest("invalid group name")
+	}
+	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/groups/"+url.PathEscape(name), nil, &result)
+	return result, err
+}
+
+func (a *AdminClient) CreateGroup(ctx context.Context, spec GroupSpec) (GroupInfo, error) {
+	var result GroupInfo
+	if strings.TrimSpace(spec.Name) == "" {
+		return result, BadRequest("group name is required")
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		return result, err
+	}
+	err = a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/groups", bytes.NewReader(data), &result)
+	return result, err
+}
+
+func (a *AdminClient) UpdateGroup(ctx context.Context, name string, patch GroupPatch) (GroupInfo, error) {
+	var result GroupInfo
+	if !ValidNamespace(name) {
+		return result, BadRequest("invalid group name")
+	}
+	data, err := json.Marshal(patch)
+	if err != nil {
+		return result, err
+	}
+	err = a.transport.doJSON(ctx, http.MethodPatch, "/admin/v1/groups/"+url.PathEscape(name), bytes.NewReader(data), &result)
+	return result, err
+}
+
+func (a *AdminClient) DeleteGroup(ctx context.Context, name string) error {
+	if !ValidNamespace(name) {
+		return BadRequest("invalid group name")
+	}
+	return a.transport.doJSON(ctx, http.MethodDelete, "/admin/v1/groups/"+url.PathEscape(name), nil, nil)
+}
 
 func (a *AdminClient) ListTokens(ctx context.Context) ([]TokenInfo, error) {
 	var result struct {
@@ -72,10 +122,10 @@ func validTokenOrSpaceRef(id string) bool {
 	return len(id) > 0 && ValidNamespace(id)
 }
 
-func (a *AdminClient) UpdateSpaceToken(ctx context.Context, idOrName string, patch SpacePatch) (TokenInfo, error) {
+func (a *AdminClient) UpdateToken(ctx context.Context, idOrName string, patch TokenPatch) (TokenInfo, error) {
 	var result TokenInfo
 	if !validTokenOrSpaceRef(idOrName) {
-		return result, BadRequest("invalid token id or space name")
+		return result, BadRequest("invalid token id or group name")
 	}
 	data, err := json.Marshal(patch)
 	if err != nil {
@@ -85,10 +135,28 @@ func (a *AdminClient) UpdateSpaceToken(ctx context.Context, idOrName string, pat
 	return result, err
 }
 
+func (a *AdminClient) UpdateSpaceToken(ctx context.Context, idOrName string, patch SpacePatch) (TokenInfo, error) {
+	return a.UpdateToken(ctx, idOrName, TokenPatch{SpacePatch: patch})
+}
+
 func (a *AdminClient) RotateToken(ctx context.Context, idOrName string) (IssuedToken, error) {
+	return a.RotateTokenWithGrace(ctx, idOrName, 0)
+}
+
+func (a *AdminClient) RotateTokenWithGrace(ctx context.Context, idOrName string, graceSeconds int) (IssuedToken, error) {
 	var result IssuedToken
 	if !validTokenOrSpaceRef(idOrName) {
 		return result, BadRequest("invalid token id or space name")
+	}
+	var body *bytes.Reader
+	if graceSeconds > 0 {
+		raw, err := json.Marshal(RotateTokenOptions{GraceSeconds: graceSeconds})
+		if err != nil {
+			return result, err
+		}
+		body = bytes.NewReader(raw)
+		err = a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/tokens/"+url.PathEscape(idOrName)+"/rotate", body, &result)
+		return result, err
 	}
 	err := a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/tokens/"+url.PathEscape(idOrName)+"/rotate", nil, &result)
 	return result, err
@@ -102,10 +170,14 @@ func (a *AdminClient) RevokeToken(ctx context.Context, idOrName string) error {
 }
 
 func (a *AdminClient) ListAudit(ctx context.Context) ([]AuditEvent, error) {
+	return a.ListAuditForGroup(ctx, nil)
+}
+
+func (a *AdminClient) ListAuditForGroup(ctx context.Context, group *string) ([]AuditEvent, error) {
 	var result struct {
 		Events []AuditEvent `json:"events"`
 	}
-	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/audit", nil, &result)
+	err := a.transport.doJSON(ctx, http.MethodGet, scopedGroupURL("/admin/v1/audit", group, nil), nil, &result)
 	return result.Events, err
 }
 
@@ -177,24 +249,43 @@ func (a *AdminClient) UpdatePolicy(ctx context.Context, t PolicyTarget, patch Po
 // Workload monitoring & task cancellation
 
 func scopedURL(path string, namespace *string) string {
-	if namespace != nil {
-		return path + "?namespace=" + url.QueryEscape(*namespace)
+	return scopedGroupURL(path, nil, namespace)
+}
+
+func scopedGroupURL(path string, group, namespace *string) string {
+	q := url.Values{}
+	if group != nil && *group != "" {
+		q.Set("group", *group)
 	}
-	return path
+	if namespace != nil {
+		q.Set("namespace", *namespace)
+	}
+	if len(q) == 0 {
+		return path
+	}
+	return path + "?" + q.Encode()
 }
 
 func (a *AdminClient) Overview(ctx context.Context, namespace *string) (Overview, error) {
+	return a.OverviewForGroup(ctx, nil, namespace)
+}
+
+func (a *AdminClient) OverviewForGroup(ctx context.Context, group, namespace *string) (Overview, error) {
 	var result Overview
-	err := a.transport.doJSON(ctx, http.MethodGet, scopedURL("/admin/v1/overview", namespace), nil, &result)
+	err := a.transport.doJSON(ctx, http.MethodGet, scopedGroupURL("/admin/v1/overview", group, namespace), nil, &result)
 	return result, err
 }
 
 func (a *AdminClient) ListNamespaces(ctx context.Context) ([]NamespaceInfo, error) {
+	return a.ListNamespacesForGroup(ctx, nil)
+}
+
+func (a *AdminClient) ListNamespacesForGroup(ctx context.Context, group *string) ([]NamespaceInfo, error) {
 	var result struct {
 		Partial    bool            `json:"partial"`
 		Namespaces []NamespaceInfo `json:"namespaces"`
 	}
-	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/namespaces", nil, &result)
+	err := a.transport.doJSON(ctx, http.MethodGet, scopedGroupURL("/admin/v1/namespaces", group, nil), nil, &result)
 	if err == nil && result.Partial {
 		return nil, NewError(503, "partial_result", "one or more workers did not report")
 	}
@@ -203,6 +294,9 @@ func (a *AdminClient) ListNamespaces(ctx context.Context) ([]NamespaceInfo, erro
 
 func (a *AdminClient) ListIdentities(ctx context.Context, query IdentityQuery) (IdentityPage, error) {
 	params := url.Values{}
+	if query.Group != nil && *query.Group != "" {
+		params.Set("group", *query.Group)
+	}
 	if query.Namespace != nil {
 		params.Set("namespace", *query.Namespace)
 	}
@@ -218,11 +312,15 @@ func (a *AdminClient) ListIdentities(ctx context.Context, query IdentityQuery) (
 }
 
 func (a *AdminClient) ListTasks(ctx context.Context, namespace *string) ([]TaskInfo, error) {
+	return a.ListTasksForGroup(ctx, nil, namespace)
+}
+
+func (a *AdminClient) ListTasksForGroup(ctx context.Context, group, namespace *string) ([]TaskInfo, error) {
 	var result struct {
 		Partial bool       `json:"partial"`
 		Tasks   []TaskInfo `json:"tasks"`
 	}
-	err := a.transport.doJSON(ctx, http.MethodGet, scopedURL("/admin/v1/tasks", namespace), nil, &result)
+	err := a.transport.doJSON(ctx, http.MethodGet, scopedGroupURL("/admin/v1/tasks", group, namespace), nil, &result)
 	if err == nil && result.Partial {
 		return nil, NewError(503, "partial_result", "one or more workers did not report")
 	}
