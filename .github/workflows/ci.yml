@@ -66,7 +66,7 @@ jobs:
         working-directory: sdk/node
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "20"
           cache: npm
@@ -81,7 +81,7 @@ jobs:
         working-directory: website
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: npm
@@ -118,7 +118,7 @@ jobs:
           test "$(docker run --rm --network none runbox:ci -version)" = "$RUNBOX_CI_VERSION"
       - name: test Linux runner in the image
         run: make test-integration TEST_VARIANT=minimal
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "24"
       - uses: actions/setup-go@v7
