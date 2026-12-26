@@ -4,10 +4,12 @@
   Runbox Windows host installer and lossless in-place upgrader (x64 & ARM64).
 
 .DESCRIPTION
-  Downloads Runbox directly from the Gitee Release mainland China CDN or GitHub
-  Release (SHA-256 verified full archive), detects existing installations for
-  lossless upgrades, registers PATH and Windows Service (RunboxDaemon), checks
-  Docker Desktop, and launches the Charm TUI setup wizard.
+  Performs upfront privilege & Docker Desktop preflight checks (launching Docker
+  Desktop in the user session if needed and requesting Windows UAC Administrator
+  elevation automatically when invoked from a normal non-admin terminal),
+  downloads Runbox from Gitee Release mainland China CDN or GitHub Release
+  (SHA-256 verified), registers PATH and the RunboxDaemon Windows Service, and
+  launches the Charm TUI setup wizard.
 
 .EXAMPLE
   # Mainland China one-line install or upgrade (PowerShell):
@@ -21,6 +23,7 @@ param(
   [switch]$NonInteractive,
   [switch]$Reconfigure,
   [switch]$Force,
+  [switch]$UserScope,
   [string]$Lang = "",
   [ValidateSet("auto", "cn", "global")]
   [string]$Mirror = "auto",
@@ -33,7 +36,9 @@ param(
   [string]$Controller = "",
   [string]$JoinToken = "",
   [string]$Advertise = "",
-  [switch]$AllowHttp
+  [switch]$AllowHttp,
+  [switch]$ElevatedChild,
+  [string]$CallerLocalAppData = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,28 +47,39 @@ $DefaultVersion = "v0.6.5"
 # Pure-ASCII Unicode message table so BOM-less `irm -OutFile` and `iex (irm ...)`
 # render identically without mojibake on CP936 (GBK) and CP65001 (UTF-8) consoles.
 $Script:Messages = @{
-  okMark    = "\u2713"
-  errMark   = "\u2717"
-  step1     = "[1/4] \u68c0\u6d4b\u7f51\u7edc\u4e0b\u8f7d\u6e90\u4e0e\u6700\u65b0\u53d1\u884c\u7248 / Checking mirror and latest version"
-  mirrorCn  = "\u5df2\u542f\u7528\u56fd\u5185\u9ad8\u901f\u4e0b\u8f7d\u6e90 (Gitee CDN \u00b7 \u76ee\u6807\u7248\u672c {0})"
-  mirrorGlb = "\u5df2\u9009\u62e9\u5168\u7403\u4e0b\u8f7d\u6e90 (GitHub Release \u00b7 \u76ee\u6807\u7248\u672c {0})"
-  updCfg    = "\u5df2\u5b89\u88c5\u6700\u65b0 Runbox v{0}\uff0c\u6b63\u5728\u66f4\u65b0\u914d\u7f6e\u53c2\u6570..."
-  upToDate  = "\u5f53\u524d\u5df2\u5b89\u88c5\u6700\u65b0\u7248\u672c Runbox v{0}\uff0c\u65e0\u9700\u91cd\u590d\u5347\u7ea7\uff08\u52a0 -Force \u53ef\u5f3a\u5236\u91cd\u88c5\uff09\u3002"
-  upgMode   = "\u68c0\u6d4b\u5230\u5df2\u5b89\u88c5 Runbox v{0} -> \u8fdb\u5165\u65e0\u635f\u5e73\u6ed1\u5347\u7ea7\u6a21\u5f0f\uff08\u4fdd\u7559 {1} \u4e0e\u5168\u90e8\u5de5\u4f5c\u533a\uff09"
-  step2     = "[2/4] \u68c0\u67e5 Windows \u5bb9\u5668\u8fd0\u884c\u65f6 (Docker Desktop)"
-  pipeOk    = "Docker Desktop \u547d\u540d\u7ba1\u9053 (\\\\.\\pipe\\docker_engine) \u5df2\u5c31\u7eea"
-  startDd   = "\u68c0\u6d4b\u5230 Docker Desktop \u5c1a\u672a\u542f\u52a8\uff0c\u6b63\u5728\u540e\u53f0\u62c9\u8d77 Docker Desktop..."
-  noDd      = "\u5c1a\u672a\u68c0\u6d4b\u5230 Docker Desktop\u3002\u6c99\u7bb1\u5bb9\u5668\u8fd0\u884c\u4f9d\u8d56 Docker Desktop (\u53ef\u901a\u8fc7 'winget install Docker.DockerDesktop' \u5b89\u88c5)\u3002"
-  dlAct     = "\u4e0b\u8f7d\u53d1\u884c\u5305 {0}"
-  fbGh      = "Gitee Release \u6682\u4e0d\u53ef\u7528\uff0c\u81ea\u52a8\u56de\u9000 GitHub Release: {0}"
-  fbGt      = "GitHub \u4e0b\u8f7d\u8d85\u65f6\uff0c\u81ea\u52a8\u5207\u6362 Gitee Release \u56fd\u5185\u6e90..."
-  step3     = "[3/4] \u4e0b\u8f7d Windows \u53d1\u884c\u5305 {0}"
-  dlOk      = "\u5b89\u88c5\u5305\u4e0b\u8f7d\u5e76\u6821\u9a8c\u5b8c\u6210"
-  step4     = "[4/4] \u5b89\u88c5\u7a0b\u5e8f\u5230 {0}"
-  pathOk    = "\u5df2\u5c06 {0} \u6dfb\u52a0\u5230 PATH"
-  upgDone   = "Runbox \u5df2\u4ece v{0} \u5e73\u6ed1\u5347\u7ea7\u81f3 {1}\uff08\u539f\u6709\u914d\u7f6e\u3001\u7aef\u53e3\u3001\u5bc6\u94a5\u4e0e\u5de5\u4f5c\u533a\u5b8c\u6574\u4fdd\u7559\uff09"
-  needAdmin = "\u68c0\u6d4b\u5230\u7cfb\u7edf\u76ee\u5f55\u5b89\u88c5 ({0})\uff0c\u8bf7\u4f7f\u7528\u7ba1\u7406\u5458\u6743\u9650 PowerShell \u6267\u884c\u5347\u7ea7\u3002"
-  errPrefix = "\u5b89\u88c5\u811a\u672c\u6267\u884c\u51fa\u9519: {0}"
+  okMark       = "\u2713"
+  errMark      = "\u2717"
+  preflight    = "[\u9884\u68c0] \u68c0\u6d4b\u8fd0\u884c\u6743\u9650\u4e0e Docker \u72b6\u6001 / Preflight & Privilege Check"
+  preStartDd   = "\u68c0\u6d4b\u5230 Docker Desktop \u5c1a\u672a\u8fd0\u884c\uff0c\u6b63\u5728\u5f53\u524d\u7528\u6237\u4f1a\u8bdd\u63d0\u524d\u542f\u52a8 Docker Desktop..."
+  needUac      = "\u5f53\u524d\u7ec8\u7aef\u4e3a\u666e\u901a\u7528\u6237\u6743\u9650\u3002\u6ce8\u518c Windows \u670d\u52a1 (RunboxDaemon)\u3001\u914d\u7f6e\u7cfb\u7edf PATH \u4e0e\u7ba1\u7406\u5bb9\u5668\u670d\u52a1\u9700\u8981\u7ba1\u7406\u5458\u6743\u9650\u3002"
+  askUac       = "\u6b63\u5728\u8bf7\u6c42 Windows UAC \u7ba1\u7406\u5458\u6388\u6743\uff08\u8bf7\u5728\u5f39\u7a97\u4e2d\u70b9\u51fb [\u662f]\uff1b\u82e5\u4ec5\u9700\u5f53\u524d\u7528\u6237\u76ee\u5f55\u514d\u63d0\u6743\u8fd0\u884c\uff0c\u8bf7\u52a0 -UserScope\uff09..."
+  uacCanceled  = "\u672a\u83b7\u5f97\u7ba1\u7406\u5458\u6388\u6743\uff0c\u5b89\u88c5\u5df2\u53d6\u6d88\u3002\u8bf7\u91cd\u65b0\u8fd0\u884c\u5e76\u5728 UAC \u5f39\u7a97\u70b9\u51fb [\u662f]\uff0c\u6216\u6267\u884c .\\install.ps1 -UserScope \u4ee5\u7528\u6237\u76ee\u5f55\u6a21\u5f0f\u8fd0\u884c\u3002"
+  uacDoneSync  = "\u7ba1\u7406\u5458\u5b89\u88c5\u6d41\u7a0b\u5df2\u5b8c\u6210\uff0c\u5f53\u524d\u7ec8\u7aef PATH \u5df2\u540c\u6b65\u5237\u65b0\u3002"
+  migratedUser = "\u5df2\u505c\u6b62\u65e7\u7248\u7528\u6237\u6001\u540e\u53f0\u8fdb\u7a0b\u5e76\u5c06\u914d\u7f6e\u5e73\u6ed1\u8fc1\u79fb\u81f3\u7cfb\u7edf\u76ee\u5f55 ({0})"
+  step1        = "[1/4] \u68c0\u6d4b\u7f51\u7edc\u4e0b\u8f7d\u6e90\u4e0e\u6700\u65b0\u53d1\u884c\u7248 / Checking mirror and latest version"
+  mirrorCn     = "\u5df2\u542f\u7528\u56fd\u5185\u9ad8\u901f\u4e0b\u8f7d\u6e90 (Gitee CDN \u00b7 \u76ee\u6807\u7248\u672c {0})"
+  mirrorGlb    = "\u5df2\u9009\u62e9\u5168\u7403\u4e0b\u8f7d\u6e90 (GitHub Release \u00b7 \u76ee\u6807\u7248\u672c {0})"
+  updCfg       = "\u5df2\u5b89\u88c5\u6700\u65b0 Runbox v{0}\uff0c\u6b63\u5728\u66f4\u65b0\u914d\u7f6e\u53c2\u6570..."
+  upToDate     = "\u5f53\u524d\u5df2\u5b89\u88c5\u6700\u65b0\u7248\u672c Runbox v{0}\uff0c\u65e0\u9700\u91cd\u590d\u5347\u7ea7\uff08\u52a0 -Force \u53ef\u5f3a\u5236\u91cd\u88c5\uff09\u3002"
+  upgMode      = "\u68c0\u6d4b\u5230\u5df2\u5b89\u88c5 Runbox v{0} -> \u8fdb\u5165\u65e0\u635f\u5e73\u6ed1\u5347\u7ea7\u6a21\u5f0f\uff08\u4fdd\u7559 {1} \u4e0e\u5168\u90e8\u5de5\u4f5c\u533a\uff09"
+  step2        = "[2/4] \u68c0\u67e5 Windows \u5bb9\u5668\u8fd0\u884c\u65f6 (Docker Desktop)"
+  pipeReady    = "Docker Desktop \u5bb9\u5668\u5f15\u64ce ({0}) \u5df2\u5c31\u7eea"
+  waitDd       = "\u6b63\u5728\u542f\u52a8\u5e76\u7b49\u5f85 Docker Desktop \u5bb9\u5668\u5f15\u64ce\u5c31\u7eea..."
+  waitDdAct    = "\u7b49\u5f85 Docker Desktop \u5f15\u64ce\u542f\u52a8"
+  ddReadyNow   = "Docker Desktop \u5bb9\u5668\u5f15\u64ce ({0}) \u5df2\u542f\u52a8\u5c31\u7eea"
+  ddTimeout    = "\u7b49\u5f85 Docker Desktop \u5f15\u64ce\u8d85\u65f6\uff08WSL2 \u53ef\u80fd\u4ecd\u5728\u521d\u59cb\u5316\uff09\uff0c\u8bf7\u5f85 Docker Desktop \u663e\u793a Engine running \u540e\u6267\u884c runbox restart\u3002"
+  noDd         = "\u5c1a\u672a\u68c0\u6d4b\u5230 Docker Desktop\u3002\u6c99\u7bb1\u5bb9\u5668\u8fd0\u884c\u4f9d\u8d56 Docker Desktop (\u53ef\u901a\u8fc7 'winget install Docker.DockerDesktop' \u5b89\u88c5)\u3002"
+  dlAct        = "\u4e0b\u8f7d\u53d1\u884c\u5305 {0}"
+  fbGh         = "Gitee Release \u6682\u4e0d\u53ef\u7528\uff0c\u81ea\u52a8\u56de\u9000 GitHub Release: {0}"
+  fbGt         = "GitHub \u4e0b\u8f7d\u8d85\u65f6\uff0c\u81ea\u52a8\u5207\u6362 Gitee Release \u56fd\u5185\u6e90..."
+  step3        = "[3/4] \u4e0b\u8f7d Windows \u53d1\u884c\u5305 {0}"
+  dlOk         = "\u5b89\u88c5\u5305\u4e0b\u8f7d\u5e76\u6821\u9a8c\u5b8c\u6210"
+  step4        = "[4/4] \u5b89\u88c5\u7a0b\u5e8f\u5230 {0}"
+  pathOk       = "\u5df2\u5c06 {0} \u6dfb\u52a0\u5230 PATH"
+  upgDone      = "Runbox \u5df2\u4ece v{0} \u5e73\u6ed1\u5347\u7ea7\u81f3 {1}\uff08\u539f\u6709\u914d\u7f6e\u3001\u7aef\u53e3\u3001\u5bc6\u94a5\u4e0e\u5de5\u4f5c\u533a\u5b8c\u6574\u4fdd\u7559\uff09"
+  needAdmin    = "\u68c0\u6d4b\u5230\u7cfb\u7edf\u76ee\u5f55\u5b89\u88c5 ({0})\uff0c\u8bf7\u4f7f\u7528\u7ba1\u7406\u5458\u6743\u9650 PowerShell \u6267\u884c\u5347\u7ea7\u3002"
+  elevPause    = "\u6309 Enter \u952e\u5173\u95ed\u6b64\u7ba1\u7406\u5458\u5b89\u88c5\u7a97\u53e3\u5e76\u8fd4\u56de\u539f\u7ec8\u7aef / Press Enter to close and return"
+  errPrefix    = "\u5b89\u88c5\u811a\u672c\u6267\u884c\u51fa\u9519: {0}"
 }
 
 function Format-Msg([string]$Key, [object[]]$FmtArgs = @()) {
@@ -97,12 +113,196 @@ function Normalize-Ver([object]$Val) {
   return ($s -replace "^[vV]+", "")
 }
 
+function Quote-WinArg([string]$Val) {
+  $escaped = ([string]$Val) -replace '"', '\"'
+  return ('"' + $escaped + '"')
+}
+
 $Script:OkGlyph  = Format-Msg "okMark"
 $Script:ErrGlyph = Format-Msg "errMark"
 
 function Write-Step([string]$Msg) { Write-Host "`n==> $Msg" -ForegroundColor Cyan }
 function Write-Ok([string]$Msg)   { Write-Host "  $($Script:OkGlyph) $Msg" -ForegroundColor Green }
 function Write-Note([string]$Msg) { Write-Host "  ! $Msg" -ForegroundColor Yellow }
+
+function Complete-AndExit([int]$Code) {
+  if ($ElevatedChild -and (-not $NonInteractive)) {
+    try {
+      Write-Host ""
+      $null = Read-Host (Format-Msg "elevPause")
+    } catch {}
+  }
+  exit $Code
+}
+
+function Test-DockerPipePing([string]$PipeName) {
+  $pipe = $null
+  try {
+    if (-not (Test-Path "\\.\pipe\$PipeName")) { return $false }
+    $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $PipeName, [System.IO.Pipes.PipeDirection]::InOut)
+    if ($null -eq $pipe) { return $false }
+    $pipe.Connect(1200)
+    $reqBytes = [System.Text.Encoding]::ASCII.GetBytes("GET /_ping HTTP/1.0`r`nHost: docker`r`n`r`n")
+    $pipe.Write($reqBytes, 0, $reqBytes.Length)
+    $pipe.Flush()
+    $buf = New-Object byte[] 256
+    $n = $pipe.Read($buf, 0, $buf.Length)
+    if ($n -le 0) { return $false }
+    $resp = [System.Text.Encoding]::ASCII.GetString($buf, 0, $n)
+    return [bool]($resp -match "HTTP/1\.[01]\s+200")
+  } catch {
+    return $false
+  } finally {
+    if ($null -ne $pipe) { try { $pipe.Dispose() } catch {} }
+  }
+}
+
+function Test-DockerEngineReady() {
+  if (Test-DockerPipePing "docker_engine") {
+    return "//./pipe/docker_engine"
+  }
+  if (Test-DockerPipePing "dockerDesktopLinuxEngine") {
+    return "//./pipe/dockerDesktopLinuxEngine"
+  }
+  return ""
+}
+
+function Find-DockerCliExe([string]$PfDir) {
+  $cmd = Get-Command docker.exe -ErrorAction SilentlyContinue
+  if ($null -ne $cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
+    return $cmd.Source
+  }
+  $cand = Join-Path $PfDir "Docker\Docker\resources\bin\docker.exe"
+  if (Test-Path $cand) { return $cand }
+  return ""
+}
+
+function Find-DockerDesktopExe([string]$PfDir, [string]$LaDir, [string]$DockerCli) {
+  $candidates = @(
+    (Join-Path $PfDir "Docker\Docker\Docker Desktop.exe"),
+    (Join-Path $LaDir "Docker\Docker Desktop.exe")
+  )
+  if ($DockerCli -and (Test-Path $DockerCli)) {
+    $binDir = Split-Path $DockerCli -Parent
+    if ($binDir) {
+      $resDir = Split-Path $binDir -Parent
+      if ($resDir) {
+        $rootDir = Split-Path $resDir -Parent
+        if ($rootDir) {
+          $candidates += (Join-Path $rootDir "Docker Desktop.exe")
+        }
+      }
+    }
+  }
+  $regPaths = @(
+    "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Docker Desktop",
+    "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Docker Desktop"
+  )
+  foreach ($rp in $regPaths) {
+    try {
+      if (Test-Path $rp) {
+        $prop = Get-ItemProperty $rp -ErrorAction SilentlyContinue
+        if ($null -ne $prop) {
+          if ($prop.InstallLocation) {
+            $candidates += (Join-Path (Safe-Trim $prop.InstallLocation) "Docker Desktop.exe")
+          }
+          if ($prop.DisplayIcon) {
+            $iconPath = ((Safe-Trim $prop.DisplayIcon) -replace '^"|"$|,.*$', "")
+            if ($iconPath -like "*Docker Desktop.exe") {
+              $candidates += $iconPath
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+  foreach ($c in $candidates) {
+    if ($c -and (Test-Path $c)) { return $c }
+  }
+  return ""
+}
+
+function Start-DockerDesktopNonBlocking([string]$DdExe, [string]$DockerCli, [bool]$AdminMode) {
+  $alreadyProc = Get-Process -Name "Docker Desktop" -ErrorAction SilentlyContinue
+  if (-not $alreadyProc -and $DdExe -and (Test-Path $DdExe)) {
+    $ddDir = Split-Path $DdExe -Parent
+    if ($AdminMode -and $env:WINDIR -and (Test-Path (Join-Path $env:WINDIR "explorer.exe"))) {
+      try {
+        Start-Process -FilePath (Join-Path $env:WINDIR "explorer.exe") -ArgumentList @(Quote-WinArg $DdExe) | Out-Null
+        return $true
+      } catch {}
+    }
+    try {
+      Start-Process -FilePath $DdExe -WorkingDirectory $ddDir | Out-Null
+      return $true
+    } catch {}
+  }
+  if ($DockerCli -and (Test-Path $DockerCli)) {
+    try {
+      Start-Process -FilePath $DockerCli -ArgumentList @("desktop", "start") -WindowStyle Hidden | Out-Null
+      return $true
+    } catch {}
+  }
+  return [bool]$alreadyProc
+}
+
+function Ensure-DockerEngine([string]$PfDir, [string]$LaDir, [bool]$AdminMode) {
+  $ready = Test-DockerEngineReady
+  if ($ready) {
+    Write-Ok (Format-Msg "pipeReady" @($ready))
+    return $ready
+  }
+  $dockerCli = Find-DockerCliExe -PfDir $PfDir
+  $ddExe     = Find-DockerDesktopExe -PfDir $PfDir -LaDir $LaDir -DockerCli $dockerCli
+  if ((-not $ddExe) -and (-not $dockerCli)) {
+    Write-Note (Format-Msg "noDd")
+    return ""
+  }
+  Write-Note (Format-Msg "waitDd")
+  $null = Start-DockerDesktopNonBlocking -DdExe $ddExe -DockerCli $dockerCli -AdminMode $AdminMode
+
+  $waitAct = Format-Msg "waitDdAct"
+  $maxWait = 90
+  $elapsed = 0
+  while ($elapsed -lt $maxWait) {
+    Start-Sleep -Seconds 2
+    $elapsed += 2
+    $pct = [int](($elapsed * 100) / $maxWait)
+    if ($pct -gt 99) { $pct = 99 }
+    Write-Progress -Activity $waitAct -Status "${elapsed}s / ${maxWait}s" -PercentComplete $pct
+    $ready = Test-DockerEngineReady
+    if ($ready) { break }
+  }
+  Write-Progress -Activity $waitAct -Completed
+  if ($ready) {
+    Write-Ok (Format-Msg "ddReadyNow" @($ready))
+    return $ready
+  }
+  Write-Note (Format-Msg "ddTimeout")
+  return ""
+}
+
+function Sync-CallerSessionPath() {
+  $mPath = [string][Environment]::GetEnvironmentVariable("Path", [System.EnvironmentVariableTarget]::Machine)
+  $uPath = [string][Environment]::GetEnvironmentVariable("Path", [System.EnvironmentVariableTarget]::User)
+  $combined = @()
+  $seen = @{}
+  foreach ($part in (($mPath + ";" + $uPath) -split ";")) {
+    $clean = Safe-TrimSlash $part
+    if (-not $clean) { continue }
+    if (($clean -like "*\Programs\Runbox") -and (-not (Test-Path (Join-Path $clean "runbox.exe")))) {
+      continue
+    }
+    $key = Safe-Lower $clean
+    if (-not $seen[$key]) {
+      $seen[$key] = $true
+      $combined += $clean
+    }
+  }
+  if ($combined.Count -gt 0) {
+    $env:Path = ($combined -join ";")
+  }
+}
 
 function Download-FileWithProgress([string]$Url, [string]$OutFile, [string]$Activity, [string]$VerLabel) {
   $req = $null
@@ -203,6 +403,13 @@ function Download-RunboxZip([string]$ZipName, [string]$DestZip, [string]$TagLabe
 
 try {
   try {
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [Console]::InputEncoding  = $utf8NoBom
+    [Console]::OutputEncoding = $utf8NoBom
+    $OutputEncoding = $utf8NoBom
+  } catch {}
+
+  try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   } catch {}
 
@@ -234,63 +441,186 @@ try {
   $pdRoot   = if ($env:ProgramData)  { $env:ProgramData }  else { "C:\ProgramData" }
   $laRoot   = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $userHome "AppData\Local" }
 
+  # Upfront Preflight when run from a normal (non-Administrator) terminal:
+  # 1. Pre-start Docker Desktop under the normal user's desktop session if it isn't running yet.
+  # 2. Request Windows UAC Administrator elevation so RunboxDaemon Windows Service & Machine PATH work natively.
+  if ((-not $IsAdmin) -and (-not $UserScope)) {
+    Write-Step (Format-Msg "preflight")
+    if (-not (Test-DockerEngineReady)) {
+      $preCli = Find-DockerCliExe -PfDir $pfRoot
+      $preDd  = Find-DockerDesktopExe -PfDir $pfRoot -LaDir $laRoot -DockerCli $preCli
+      if ($preDd -or $preCli) {
+        Write-Note (Format-Msg "preStartDd")
+        $null = Start-DockerDesktopNonBlocking -DdExe $preDd -DockerCli $preCli -AdminMode $false
+      }
+    }
+
+    Write-Note (Format-Msg "needUac")
+    Write-Note (Format-Msg "askUac")
+
+    $psExe = ""
+    try {
+      $curProc = [System.Diagnostics.Process]::GetCurrentProcess()
+      if ($null -ne $curProc -and $null -ne $curProc.MainModule -and $curProc.MainModule.FileName) {
+        $psExe = $curProc.MainModule.FileName
+      }
+    } catch {}
+    if (-not $psExe -or (-not (Test-Path $psExe))) {
+      $candPwsh = Join-Path $PSHOME "pwsh.exe"
+      $candPs5  = Join-Path $PSHOME "powershell.exe"
+      if (Test-Path $candPwsh) { $psExe = $candPwsh }
+      elseif (Test-Path $candPs5) { $psExe = $candPs5 }
+      else { $psExe = "powershell.exe" }
+    }
+
+    $tempScript = ""
+    $scriptToRun = $PSCommandPath
+    if ((-not $scriptToRun) -or (-not (Test-Path $scriptToRun))) {
+      $randTmp = ([System.IO.Path]::GetRandomFileName() -replace "[^a-zA-Z0-9]", "")
+      $tempScript = Join-Path ([System.IO.Path]::GetTempPath()) ("runbox-uac-" + $randTmp + ".ps1")
+      $sbText = [string]$MyInvocation.MyCommand.ScriptBlock
+      [System.IO.File]::WriteAllText($tempScript, $sbText, [System.Text.Encoding]::ASCII)
+      $scriptToRun = $tempScript
+    }
+
+    $childArgs = @(
+      "-NoProfile",
+      "-ExecutionPolicy", "Bypass",
+      "-File", (Quote-WinArg $scriptToRun),
+      "-ElevatedChild",
+      "-CallerLocalAppData", (Quote-WinArg $laRoot)
+    )
+    if ($Interactive)    { $childArgs += "-Interactive" }
+    if ($NonInteractive) { $childArgs += "-NonInteractive" }
+    if ($Reconfigure)    { $childArgs += "-Reconfigure" }
+    if ($Force)          { $childArgs += "-Force" }
+    if ($ChinaMirror)    { $childArgs += "-ChinaMirror" }
+    if ($AllowHttp)      { $childArgs += "-AllowHttp" }
+    if ($Mirror -and $Mirror -ne "auto") { $childArgs += @("-Mirror", (Quote-WinArg $Mirror)) }
+    if ($Lang)       { $childArgs += @("-Lang",       (Quote-WinArg $Lang)) }
+    if ($Port)       { $childArgs += @("-Port",       (Quote-WinArg $Port)) }
+    if ($AdminPort)  { $childArgs += @("-AdminPort",  (Quote-WinArg $AdminPort)) }
+    if ($Version)    { $childArgs += @("-Version",    (Quote-WinArg $Version)) }
+    if ($Role)       { $childArgs += @("-Role",       (Quote-WinArg $Role)) }
+    if ($Image)      { $childArgs += @("-Image",      (Quote-WinArg $Image)) }
+    if ($Controller) { $childArgs += @("-Controller", (Quote-WinArg $Controller)) }
+    if ($JoinToken)  { $childArgs += @("-JoinToken",  (Quote-WinArg $JoinToken)) }
+    if ($Advertise)  { $childArgs += @("-Advertise",  (Quote-WinArg $Advertise)) }
+
+    $elevProc = $null
+    try {
+      try {
+        $elevProc = Start-Process -FilePath $psExe -Verb RunAs -ArgumentList ($childArgs -join " ") -Wait -PassThru
+      } catch {
+        Write-Host ""
+        Write-Note (Format-Msg "uacCanceled")
+        exit 1
+      }
+    } finally {
+      if ($tempScript -and (Test-Path $tempScript)) {
+        Remove-Item -Force $tempScript -ErrorAction SilentlyContinue
+      }
+    }
+
+    Sync-CallerSessionPath
+    $exitCode = if ($null -ne $elevProc) { [int]$elevProc.ExitCode } else { 0 }
+    if ($exitCode -eq 0) {
+      Write-Ok (Format-Msg "uacDoneSync")
+      $sysInstalledExe = Join-Path $pfRoot "Runbox\runbox.exe"
+      if (Test-Path $sysInstalledExe) {
+        try { & $sysInstalledExe status } catch {}
+      }
+    }
+    exit $exitCode
+  }
+
   $sysInstallDir = Join-Path $pfRoot "Runbox"
   $sysDataRoot   = Join-Path $pdRoot "Runbox"
   $sysExe        = Join-Path $sysInstallDir "runbox.exe"
   $sysEnv        = Join-Path $sysDataRoot "runboxd.env"
 
-  $usrInstallDir = Join-Path $laRoot "Programs\Runbox"
-  $usrDataRoot   = Join-Path $laRoot "Runbox"
+  $origUserLa    = if ($CallerLocalAppData) { $CallerLocalAppData } else { $laRoot }
+  $usrInstallDir = Join-Path $origUserLa "Programs\Runbox"
+  $usrDataRoot   = Join-Path $origUserLa "Runbox"
   $usrExe        = Join-Path $usrInstallDir "runbox.exe"
   $usrEnv        = Join-Path $usrDataRoot "runboxd.env"
 
-  if ($IsAdmin) {
+  if ($IsAdmin -and (-not $UserScope)) {
     $InstallDir = $sysInstallDir
     $DataRoot   = $sysDataRoot
     $PathTarget = [System.EnvironmentVariableTarget]::Machine
+    $EnvFile    = $sysEnv
+    $RunboxExe  = $sysExe
+
+    # Cleanly migrate any legacy user-scope background process & config into the system service directory.
+    $legacyPidFile = Join-Path $usrDataRoot "runboxd.pid"
+    $didStopLegacy = $false
+    if (Test-Path $legacyPidFile) {
+      try {
+        $rawPid = Safe-Trim (Get-Content -Raw $legacyPidFile -ErrorAction SilentlyContinue)
+        if ($rawPid -match "^\d+$") {
+          $pObj = Get-Process -Id ([int]$rawPid) -ErrorAction SilentlyContinue
+          if ($null -ne $pObj -and (Safe-Lower $pObj.ProcessName) -eq "runboxd") {
+            Stop-Process -Id ([int]$rawPid) -Force -ErrorAction SilentlyContinue
+            $didStopLegacy = $true
+          }
+        }
+      } catch {}
+      Remove-Item -Force $legacyPidFile -ErrorAction SilentlyContinue
+    }
+    $normUsrInst = Safe-Lower (Safe-TrimSlash $usrInstallDir)
+    if ($normUsrInst) {
+      $runningDaemons = Get-Process -Name "runboxd" -ErrorAction SilentlyContinue
+      foreach ($rd in $runningDaemons) {
+        try {
+          if ($null -ne $rd -and $rd.Path -and ((Safe-Lower $rd.Path) -like "$normUsrInst*")) {
+            Stop-Process -Id $rd.Id -Force -ErrorAction SilentlyContinue
+            $didStopLegacy = $true
+          }
+        } catch {}
+      }
+    }
+    $didMigrateEnv = $false
+    if ((-not (Test-Path $sysEnv)) -and (Test-Path $usrEnv)) {
+      New-Item -ItemType Directory -Force -Path $sysDataRoot | Out-Null
+      $legacyRaw = [string](Get-Content -Raw $usrEnv)
+      $sysRootSlash = ($sysDataRoot -replace "\\", "/")
+      $migratedRaw = $legacyRaw -replace "(?m)^RUNBOX_ROOT=.*$", ("RUNBOX_ROOT=" + $sysRootSlash)
+      Set-Content -Path $sysEnv -Value $migratedRaw -Encoding UTF8
+      $didMigrateEnv = $true
+    }
+    if (Test-Path $usrInstallDir) {
+      Remove-Item -Force (Join-Path $usrInstallDir "runbox.exe") -ErrorAction SilentlyContinue
+      Remove-Item -Force (Join-Path $usrInstallDir "runboxd.exe") -ErrorAction SilentlyContinue
+      try {
+        $uCurPath = [string][Environment]::GetEnvironmentVariable("Path", [System.EnvironmentVariableTarget]::User)
+        if ($uCurPath) {
+          $keptUserPaths = @()
+          $removedShadow = $false
+          foreach ($up in ($uCurPath -split ";")) {
+            $trimmedUp = Safe-TrimSlash $up
+            if (-not $trimmedUp) { continue }
+            if ((Safe-Lower $trimmedUp) -eq $normUsrInst) {
+              $removedShadow = $true
+              continue
+            }
+            $keptUserPaths += $up
+          }
+          if ($removedShadow) {
+            [Environment]::SetEnvironmentVariable("Path", ($keptUserPaths -join ";"), [System.EnvironmentVariableTarget]::User)
+          }
+        }
+      } catch {}
+    }
+    if ($didStopLegacy -or $didMigrateEnv) {
+      Write-Ok (Format-Msg "migratedUser" @($sysDataRoot))
+    }
   } else {
     $InstallDir = $usrInstallDir
     $DataRoot   = $usrDataRoot
     $PathTarget = [System.EnvironmentVariableTarget]::User
-  }
-  $EnvFile   = Join-Path $DataRoot "runboxd.env"
-  $RunboxExe = Join-Path $InstallDir "runbox.exe"
-
-  # Keep InstallDir, DataRoot, EnvFile, and PathTarget aligned when an existing installation is present.
-  if (-not (Test-Path $RunboxExe)) {
-    if (Test-Path $sysExe) {
-      $InstallDir = $sysInstallDir
-      $DataRoot   = $sysDataRoot
-      $EnvFile    = $sysEnv
-      $RunboxExe  = $sysExe
-      $PathTarget = if ($IsAdmin) { [System.EnvironmentVariableTarget]::Machine } else { [System.EnvironmentVariableTarget]::User }
-    } elseif ((Test-Path $usrExe) -and (Test-Path $usrEnv)) {
-      $InstallDir = $usrInstallDir
-      $DataRoot   = $usrDataRoot
-      $EnvFile    = $usrEnv
-      $RunboxExe  = $usrExe
-      $PathTarget = [System.EnvironmentVariableTarget]::User
-    } else {
-      $cmd = Get-Command runbox.exe -ErrorAction SilentlyContinue
-      if ($null -ne $cmd -and $cmd.Source -and (Test-Path $cmd.Source)) {
-        $RunboxExe  = $cmd.Source
-        $InstallDir = Split-Path $RunboxExe -Parent
-        $normInst   = Safe-Lower (Safe-TrimSlash $InstallDir)
-        $normLa     = Safe-Lower (Safe-TrimSlash $laRoot)
-        $normPf     = Safe-Lower (Safe-TrimSlash $pfRoot)
-        if ($normLa -and ($normInst -like "$normLa*")) {
-          $DataRoot   = $usrDataRoot
-          $EnvFile    = $usrEnv
-          $PathTarget = [System.EnvironmentVariableTarget]::User
-        } elseif ($normPf -and ($normInst -like "$normPf*")) {
-          $DataRoot   = $sysDataRoot
-          $EnvFile    = $sysEnv
-        } elseif (Test-Path (Join-Path $InstallDir "runboxd.env")) {
-          $DataRoot   = $InstallDir
-          $EnvFile    = Join-Path $InstallDir "runboxd.env"
-        }
-      }
-    }
+    $EnvFile    = $usrEnv
+    $RunboxExe  = $usrExe
   }
 
   $InstalledVer = ""
@@ -349,6 +679,10 @@ try {
     Write-Ok (Format-Msg "mirrorGlb" @($Tag))
   }
 
+  # Always verify and auto-start Docker Desktop BEFORE launching setup/upgrade!
+  Write-Step (Format-Msg "step2")
+  $ReadyDockerPipe = Ensure-DockerEngine -PfDir $pfRoot -LaDir $origUserLa -AdminMode $IsAdmin
+
   $PortArgs = @()
   if ($Port)      { $PortArgs += @("--port", $Port) }
   if ($AdminPort) { $PortArgs += @("--admin-port", $AdminPort) }
@@ -361,13 +695,15 @@ try {
         Write-Ok (Format-Msg "updCfg" @($InstalledVer))
       } elseif ($UseWizard -and (-not $Reconfigure)) {
         & $RunboxExe setup --already-installed --env-file $EnvFile @PortArgs
-        exit $LASTEXITCODE
+        $code = [int]$LASTEXITCODE
+        Complete-AndExit $code
       } elseif ($Reconfigure) {
         & $RunboxExe setup --env-file $EnvFile @PortArgs
-        exit $LASTEXITCODE
+        $code = [int]$LASTEXITCODE
+        Complete-AndExit $code
       } else {
         Write-Ok (Format-Msg "upToDate" @($InstalledVer))
-        exit 0
+        Complete-AndExit 0
       }
     } else {
       if ((-not $IsAdmin) -and ((Safe-Lower $InstallDir) -eq (Safe-Lower $sysInstallDir))) {
@@ -375,20 +711,6 @@ try {
       }
       $IsUpgrade = $true
       Write-Ok (Format-Msg "upgMode" @($InstalledVer, $EnvFile))
-    }
-  }
-
-  Write-Step (Format-Msg "step2")
-  $PipeExists = Test-Path "\\.\pipe\docker_engine"
-  if ($PipeExists) {
-    Write-Ok (Format-Msg "pipeOk")
-  } else {
-    $DockerDesktopExe = Join-Path $pfRoot "Docker\Docker\Docker Desktop.exe"
-    if (Test-Path $DockerDesktopExe) {
-      Write-Note (Format-Msg "startDd")
-      Start-Process -FilePath $DockerDesktopExe | Out-Null
-    } else {
-      Write-Note (Format-Msg "noDd")
     }
   }
 
@@ -433,6 +755,13 @@ try {
           Set-Content -Path $EnvFile -Value $rawEnv -Encoding UTF8
         }
       }
+      if ($ReadyDockerPipe -eq "//./pipe/dockerDesktopLinuxEngine" -and (-not (Test-DockerPipePing "docker_engine")) -and (Test-Path $EnvFile)) {
+        $curEnvRaw = [string](Get-Content -Raw $EnvFile)
+        if ($curEnvRaw -match "(?m)^RUNBOX_DOCKER_SOCKET=npipe:////\./pipe/docker_engine\s*$") {
+          $curEnvRaw = $curEnvRaw -replace "(?m)^RUNBOX_DOCKER_SOCKET=npipe:////\./pipe/docker_engine\s*$", "RUNBOX_DOCKER_SOCKET=npipe:////./pipe/dockerDesktopLinuxEngine"
+          Set-Content -Path $EnvFile -Value $curEnvRaw -Encoding UTF8
+        }
+      }
 
       $curPath = [string][Environment]::GetEnvironmentVariable("Path", $PathTarget)
       $normTargetDir = Safe-TrimSlash $InstallDir
@@ -449,18 +778,7 @@ try {
         [Environment]::SetEnvironmentVariable("Path", $newPath, $PathTarget)
         Write-Ok (Format-Msg "pathOk" @($InstallDir))
       }
-      # Ensure the current PowerShell session can invoke `runbox` immediately too.
-      $inSessionPath = $false
-      foreach ($sEntry in (([string]$env:Path) -split ";")) {
-        $cleanSEntry = Safe-TrimSlash $sEntry
-        if ($cleanSEntry -and ($cleanSEntry -ieq $normTargetDir)) {
-          $inSessionPath = $true
-          break
-        }
-      }
-      if (-not $inSessionPath) {
-        $env:Path = if (Safe-Trim $env:Path) { "$env:Path;$InstallDir" } else { $InstallDir }
-      }
+      Sync-CallerSessionPath
     } finally {
       Remove-Item -Recurse -Force $TempDir -ErrorAction SilentlyContinue
     }
@@ -468,7 +786,7 @@ try {
 
   # Seamless upgrade flow when an existing installation was detected.
   if ($IsUpgrade -and (-not $ExplicitConfig) -and (-not $Reconfigure)) {
-    if (Test-Path "\\.\pipe\docker_engine") {
+    if ($ReadyDockerPipe -or (Test-DockerEngineReady)) {
       $envLines = Get-Content $EnvFile -ErrorAction SilentlyContinue
       $rawImgLine = ""
       if ($null -ne $envLines) {
@@ -488,7 +806,7 @@ try {
     & $RunboxExe restart --env-file $EnvFile
     Write-Ok (Format-Msg "upgDone" @($InstalledVer, $Tag))
     & $RunboxExe status --env-file $EnvFile
-    exit 0
+    Complete-AndExit 0
   }
 
   $SetupArgs = @("--env-file", $EnvFile) + $PortArgs
@@ -498,10 +816,10 @@ try {
   if ($UseWizard) {
     & $RunboxExe setup @SetupArgs
     & $RunboxExe doctor --env-file $EnvFile
-    exit 0
+    Complete-AndExit 0
   }
 
-  if (Test-Path "\\.\pipe\docker_engine") {
+  if ($ReadyDockerPipe -or (Test-DockerEngineReady)) {
     $pullTier = if ($Image) { $Image } else { "full" }
     & $RunboxExe pull $pullTier --save --env-file $EnvFile
   }
@@ -515,9 +833,10 @@ try {
     & $RunboxExe mode server --env-file $EnvFile @PortArgs --restart
   }
   & $RunboxExe doctor --env-file $EnvFile
+  Complete-AndExit 0
 } catch {
   $errMsg = if ($_.Exception -and $_.Exception.Message) { $_.Exception.Message } else { "$_" }
   $posMsg = if ($_.InvocationInfo -and $_.InvocationInfo.PositionMessage) { "`n" + $_.InvocationInfo.PositionMessage } else { "" }
   Write-Host ("`n  " + $Script:ErrGlyph + " " + (Format-Msg "errPrefix" @($errMsg)) + $posMsg) -ForegroundColor Red
-  exit 1
+  Complete-AndExit 1
 }
