@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"time"
 
+	"github.com/xy200303/runbox/internal/daemon/module/cluster/contract"
 	"github.com/xy200303/runbox/internal/shared/admission"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
@@ -64,7 +65,25 @@ type NodeMeta struct {
 	LeaseUntil *time.Time
 }
 
+type MonitorScope = contract.MonitorScope
+
+// Migration is the durable handoff decision. A subject can have only one pending move.
+type Migration struct {
+	Subject                                  string
+	ID                                       string
+	Source, SourceEpoch, Target, TargetEpoch string
+	Phase                                    string
+	Deadline                                 time.Time
+}
+
+const (
+	Copying   = "copying"
+	Committed = "committed"
+	Aborting  = "aborting"
+)
+
 type Assignment struct {
+	Group        string
 	Delivery     string
 	PolicyFailed bool
 	Rules        sandbox.PolicyValues
@@ -94,6 +113,7 @@ type AssignmentTotal struct {
 }
 
 type NamespaceNodeCount struct {
+	GroupName string
 	NodeID    string
 	Epoch     string
 	Namespace string
@@ -106,6 +126,7 @@ type NodeEpochTarget struct {
 }
 
 type ReceiptAck struct {
+	Group    string
 	Subject  string
 	Delivery string
 	Failed   bool
@@ -129,17 +150,21 @@ type Store interface {
 	SaveLocalNodeBeat(ctx context.Context, nodeID, version string, features map[string]bool, healthy bool, expires time.Time) (NodeMeta, error)
 	PendingAssignments(ctx context.Context, nodeID, epoch, boot string, limit int) ([]Assignment, error)
 	AckLocalAssignment(ctx context.Context, subject, nodeID, boot string, failed bool) error
-	FindOrCreateAssignment(ctx context.Context, sub, ns, chosenNodeID string) (Assignment, error)
+	FindOrCreateAssignment(ctx context.Context, sub, group, ns, chosenNodeID string) (Assignment, error)
+	BindAssignmentGroup(ctx context.Context, subject, group string) error
 	GetAssignment(ctx context.Context, sub string) (Assignment, error)
 	GetNodeAssignment(ctx context.Context, sub, nodeID string) (Assignment, error)
 	ListNodeAssignments(ctx context.Context, sourceNodeID, identityHash, namespace string) ([]Assignment, error)
-	CutoverAssignment(ctx context.Context, subject, srcNodeID, dstNodeID, dstEpoch, actor, requestID string, migratedBytes int64) error
+	StartMigration(context.Context, Migration) error
+	DecideMigration(context.Context, Migration, string, string, int64) error
+	PendingMigrations(context.Context, time.Time) ([]Migration, error)
+	ForgetMigration(context.Context, Migration) error
 	InvalidateAssignments(ctx context.Context, scope admission.Scope) error
-	NamespaceAssignmentCounts(ctx context.Context, scope []string) ([]NamespaceNodeCount, error)
-	DistinctAssignedTargets(ctx context.Context, scope []string) ([]NodeEpochTarget, error)
-	AssignmentsForSubjects(ctx context.Context, scope, subjects []string) (map[string]Assignment, error)
-	AssignmentPage(ctx context.Context, scope []string, after string, limit int) ([]Assignment, error)
-	FindScopedAssignment(ctx context.Context, scope []string, subject, nodeID string) (Assignment, error)
+	NamespaceAssignmentCounts(ctx context.Context, scope MonitorScope) ([]NamespaceNodeCount, error)
+	DistinctAssignedTargets(ctx context.Context, scope MonitorScope) ([]NodeEpochTarget, error)
+	AssignmentsForSubjects(ctx context.Context, scope MonitorScope, subjects []string) (map[string]Assignment, error)
+	AssignmentPage(ctx context.Context, scope MonitorScope, after string, limit int) ([]Assignment, error)
+	FindScopedAssignment(ctx context.Context, scope MonitorScope, subject, nodeID string) (Assignment, error)
 	RecordAudit(ctx context.Context, actor, requestID, action, target string, namespaces []string) error
 }
 

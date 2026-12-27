@@ -13,6 +13,8 @@ function diagrams(en: boolean): Record<'cluster' | 'transfer' | 'admin', Flow> {
       title: t('首次选路与后续请求', 'Route discovery and subsequent calls'),
       actors: [t('后端 SDK', 'Backend SDK'), 'Server', 'Worker'],
       steps: [
+        [0, 1, t('首次探测 · GET /v1/capabilities', 'Discover · GET /v1/capabilities')],
+        [1, 0, t('支持路由 · features.routes = true', 'features.routes = true')],
         [0, 1, t('请求路由 · 身份和 RUNBOX_TOKEN', 'Resolve identity + RUNBOX_TOKEN')],
         [1, 0, t('返回节点地址和短期 JWT', 'Worker endpoint + short-lived JWT')],
         [0, 2, t('直传文件 · PUT /v1/path', 'Upload · PUT /v1/path'), true],

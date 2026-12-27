@@ -120,7 +120,7 @@ func (m *SessionManager) CheckLoginLimit(ctx context.Context, r *http.Request, c
 }
 
 // Create issues a short-lived signed HS256 JWT stored in an HttpOnly cookie.
-// Subsequent console API requests verify the JWT signature and in-memory token state without hitting SQLite/PostgreSQL.
+// Subsequent Admin API requests verify the JWT signature and in-memory token state without hitting SQLite/PostgreSQL.
 func (m *SessionManager) Create(_ context.Context, tok contract.Token) (rawCookie string, sess SessionData, maxAge int, err error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	end := now.Add(SessionLifetime)

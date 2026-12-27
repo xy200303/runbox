@@ -20,8 +20,10 @@ import (
 
 // ClientOptions configures a Runbox HTTP client.
 type ClientOptions struct {
-	// Cluster resolves each identity at the cluster Server and connects directly to its assigned Worker.
-	Cluster          bool
+	// Cluster forces Worker routing without discovery. By default the SDK detects it automatically.
+	Cluster bool
+	// DisableDirect keeps data requests on the Server, e.g. when Workers are unreachable from the client.
+	DisableDirect    bool
 	AllowHTTPCluster bool
 	BaseURL          string
 	Token            string
@@ -73,12 +75,16 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		isolation = IsolationEphemeral
 	}
 	var routes *routeCache
-	if opts.Cluster {
-		validScheme := parsed.Scheme == "https" || (opts.AllowHTTPCluster && parsed.Scheme == "http")
-		if !validScheme || parsed.Hostname() == "" || base != parsed.Scheme+"://"+parsed.Host || strings.TrimSpace(opts.Token) == "" {
-			return nil, BadRequest("cluster requires an HTTPS controller origin and token")
-		}
-		routes = &routeCache{entries: make(map[string]*routeEntry), allowHTTP: opts.AllowHTTPCluster}
+	eligible := (parsed.Scheme == "https" || opts.AllowHTTPCluster) && parsed.Hostname() != "" &&
+		base == parsed.Scheme+"://"+parsed.Host && strings.TrimSpace(opts.Token) != ""
+	if opts.Cluster && opts.DisableDirect {
+		return nil, BadRequest("Cluster and DisableDirect are mutually exclusive")
+	}
+	if opts.Cluster && !eligible {
+		return nil, BadRequest("cluster requires an HTTPS controller origin and token")
+	}
+	if eligible && !opts.DisableDirect {
+		routes = &routeCache{entries: make(map[string]*routeEntry), allowHTTP: opts.AllowHTTPCluster, forced: opts.Cluster}
 	}
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
@@ -166,6 +172,16 @@ func (c *Client) Health(ctx context.Context) (*Health, error) {
 }
 
 func (c *Client) Capabilities(ctx context.Context) (*Capabilities, error) {
+	caps, err := c.fetchCapabilities(ctx)
+	if err == nil && c.routes != nil && !c.routes.forced {
+		c.routes.mu.Lock()
+		c.routes.observeLocked(caps)
+		c.routes.mu.Unlock()
+	}
+	return caps, err
+}
+
+func (c *Client) fetchCapabilities(ctx context.Context) (*Capabilities, error) {
 	var caps Capabilities
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/capabilities", nil, &caps); err != nil {
 		return nil, err
@@ -600,7 +616,7 @@ func (c *Client) Presign(ctx context.Context, request TransferRequest) (string, 
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(result.URL, "/v1/path?") && c.routes == nil {
+	if strings.HasPrefix(result.URL, "/v1/path?") && !c.routes.enabled() {
 		return c.baseURL + result.URL, nil
 	}
 	if !strings.HasPrefix(result.URL, "https://") {
@@ -655,14 +671,23 @@ func (c *Client) doJSON(ctx context.Context, method, endpoint string, body io.Re
 
 func (c *Client) newRequest(ctx context.Context, method, endpoint string, body io.Reader, contentType string) (*http.Request, error) {
 	base, token := c.baseURL, c.token
-	direct := c.isDataPath(endpoint)
+	var direct bool
+	if isSandboxPath(endpoint) {
+		var err error
+		direct, err = c.useWorker(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if direct {
-		route, err := c.Resolve(ctx)
+		route, err := c.resolveRoute(ctx)
 		if err != nil {
 			return nil, err
 		}
 		base, token = route.Endpoint, route.AccessToken
-		ctx = context.WithValue(ctx, workerRequest{}, endpoint)
+		if !route.OneShot && !route.Stateless && c.isolation != IsolationEphemeral && !c.stateless {
+			ctx = context.WithValue(ctx, workerRequest{}, endpoint)
+		}
 	}
 	request, err := http.NewRequestWithContext(ctx, method, base+endpoint, body)
 	if err != nil {
@@ -722,7 +747,7 @@ func (c *Client) doRaw(request *http.Request) (*http.Response, error) {
 func (c *Client) send(request *http.Request) (*http.Response, error) {
 	var response *http.Response
 	var err error
-	if endpoint, ok := request.Context().Value(workerRequest{}).(string); ok && c.isDataPath(endpoint) && request.Header.Get("X-Runbox-Identity") == "" {
+	if endpoint, ok := request.Context().Value(workerRequest{}).(string); ok && isSandboxPath(endpoint) && request.Header.Get("X-Runbox-Identity") == "" {
 		response, err = c.sendWorker(request, endpoint)
 	} else {
 		response, err = c.doRaw(request)

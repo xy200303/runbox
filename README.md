@@ -22,7 +22,7 @@
 
 # Runbox
 
-Runbox gives AI agents **persistent Linux workspaces** across **Linux**, **macOS**, and **Windows** hosts. A lightweight host daemon (`runboxd`) exposes a single port (`:8099`) serving bare-disk fast file transfers, presigned browser uploads/downloads, `/mcp` Streamable HTTP, command execution, and the `/admin/` Web Console. Inside each container, the stateless executor (`runbox-exec`) publishes **zero TCP ports**, listening exclusively on a root-owned `0700` `exec.sock` (bind-mounted directly on Linux, or streamed over Docker Engine's native `vsock` / `\\.\pipe\docker_engine` connection on macOS and Windows).
+Runbox gives AI agents **persistent Linux workspaces** across **Linux**, **macOS**, and **Windows** hosts. A lightweight host daemon (`runboxd`) exposes a single port (`:8099`) serving bare-disk fast file transfers, presigned browser uploads/downloads, `/mcp` Streamable HTTP, command execution, and the `/admin/` Admin UI. Inside each container, the stateless executor (`runbox-exec`) publishes **zero TCP ports**, listening exclusively on a root-owned `0700` `exec.sock` (bind-mounted directly on Linux, or streamed over Docker Engine's native `vsock` / `\\.\pipe\docker_engine` connection on macOS and Windows).
 
 Each identity gets a dedicated Linux UID, `0700` private workspace directory, and isolated package paths. Run workloads in a `shared` warm container, a `dedicated` per-identity container with idle sleep and Wake-on-Traffic, or a one-shot `ephemeral` container (`--network=none`, optional gVisor `runsc`, and warm standby pool). Start on a single host with built-in SQLite and scale out to multi-host clusters anytime without changing SDK initialization parameters. [Security model](docs/security.md) · [How Runbox works](https://runbox.xyun.dev/en/guide/architecture)
 
@@ -35,7 +35,7 @@ Each identity gets a dedicated Linux UID, `0700` private workspace directory, an
 | **Leaked API keys in container env & stdout logs** | Secrets injected via container env vars persist across turns and leak straight to browsers or logs whenever code prints `os.environ` or crashes | **Per-exec ephemeral in-memory `secrets` + automatic output scrubbing**. Secrets exist only in the child process memory for that single run, and any matching values in `stdout`, streams, or job logs are masked to `***` before leaving the gateway |
 | **Either completely offline or wide-open to SSRF & cloud metadata** | `--network=none` breaks LLM APIs and package installs; default bridge networking exposes internal databases and `169.254.169.254` IAM credentials | **`public_only` safe egress by default**. Kernel `rtnetlink` unreachable routes block `RFC1918` private subnets and `169.254.0.0/16` metadata inside the container netns, then irrevocably drop `CAP_NET_ADMIN` before `exec.sock` opens (`none` and `full` selectable per group) |
 | **Mysterious PyTorch / browser crashes & opaque `exit 137`** | Docker's 64 MiB `/dev/shm` crashes PyTorch/Playwright; OpenBLAS/NumPy spawn 64 threads per call and thrash CPU; killed runs return a vague `137` | **AI-ready container defaults + structured `termination_reason`**. Auto-sizes `/dev/shm` from container RAM, clamps scientific thread pools by default, mounts `/proc` with `hidepid=2`, and reports exact `termination_reason` (`oom_killed`, `timeout`, `pids_limit`, `canceled`) |
-| **Per-second cloud billing vs. K8s / microVM ops burden** | Managed cloud sandboxes add cold-start latency, public-internet file hops, and data-residency risk; DIY options demand bare-metal KVM, K8s, and external DBs | **Single-binary self-hosting + bare-disk dual channel**. One-line install on Linux, macOS, and Windows with embedded SQLite and `/admin/` console; **3.09 ms** median warm exec and **1047.5 MiB/s** bare-disk downloads without waking sleeping containers |
+| **Per-second cloud billing vs. K8s / microVM ops burden** | Managed cloud sandboxes add cold-start latency, public-internet file hops, and data-residency risk; DIY options demand bare-metal KVM, K8s, and external DBs | **Single-binary self-hosting + bare-disk dual channel**. One-line install on Linux, macOS, and Windows with embedded SQLite and `/admin/` Admin UI; **3.09 ms** median warm exec and **1047.5 MiB/s** bare-disk downloads without waking sleeping containers |
 
 ## One-line installation
 
@@ -158,15 +158,15 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. [SDK m
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.5-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.5-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.5` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.6-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.6-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.6` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
 ## Operate & scale out
 
-Runbox has only two roles: `server` (single-host or cluster master) and `worker` (compute node). Any `server` can enroll additional `worker` hosts via `runbox cluster init --advertise https://box1.example.com:8099 --restart` (pause local container execution anytime with `runbox schedule off`). SDKs stream files and commands directly to the assigned host, and `runbox relocate` live-migrates workspaces host-to-host without downtime. [Cluster guide](https://runbox.xyun.dev/en/guide/cluster)
+Runbox has only two roles: `server` (single-host or cluster master) and `worker` (compute node). Any `server` can enroll additional `worker` hosts via `runbox cluster init --advertise https://box1.example.com:8099 --restart` (pause local container execution anytime with `runbox schedule off`). Give the SDK the HTTPS Server origin, token and identity. It detects cluster routing automatically and streams files and commands directly to the assigned host. `runbox relocate` live-migrates workspaces host-to-host without downtime. [Cluster guide](https://runbox.xyun.dev/en/guide/cluster)
 
 ## Performance and limits
 

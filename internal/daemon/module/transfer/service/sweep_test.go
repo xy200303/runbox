@@ -24,12 +24,7 @@ import (
 
 func openHostFixture(t *testing.T, mutate func(*config.Runner)) (*transferservice.Service, *authmodel.Store, *admission.Admission, string) {
 	t.Helper()
-	root, err := os.MkdirTemp("", "runbox-host-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-
+	root := testVolumeRoot(t)
 	cfg := config.Defaults().Runner
 	cfg.Root = root
 	cfg.UIDMax = 20050
@@ -38,6 +33,12 @@ func openHostFixture(t *testing.T, mutate func(*config.Runner)) (*transferservic
 		mutate(&cfg)
 	}
 
+	return openHostAt(t, cfg)
+}
+
+func openHostAt(t *testing.T, cfg config.Runner) (*transferservice.Service, *authmodel.Store, *admission.Admission, string) {
+	t.Helper()
+	root := cfg.Root
 	dbStore, err := database.OpenVolume(root)
 	if err != nil {
 		t.Fatal(err)
@@ -138,4 +139,17 @@ func TestDeleteWorkspaceReleasesUID(t *testing.T) {
 	if _, err := host.WritePath(ctx, third, "a.txt", strings.NewReader("ok"), 2); err != nil {
 		t.Fatalf("freed UID should be reusable: %v", err)
 	}
+}
+
+// The Linux helper drops privileges. It must be able to traverse the
+// parent of the volume, unlike the private parent created by t.TempDir.
+func testVolumeRoot(t *testing.T) string {
+	t.Helper()
+	root, err := os.MkdirTemp("", "runbox-host-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+
+	return root
 }

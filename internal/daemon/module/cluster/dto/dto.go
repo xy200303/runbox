@@ -23,6 +23,7 @@ type Membership struct {
 }
 
 type Acknowledgement struct {
+	Group    string `json:"group,omitempty"`
 	Subject  string `json:"subject"`
 	Delivery string `json:"delivery"`
 	Failed   bool   `json:"failed,omitempty"`
@@ -56,6 +57,7 @@ type AssignmentLease struct {
 }
 
 type MigrateOrder struct {
+	ID             string `json:"id"`
 	Subject        string `json:"subject"`
 	Namespace      string `json:"namespace,omitempty"`
 	TargetEndpoint string `json:"target_endpoint"`

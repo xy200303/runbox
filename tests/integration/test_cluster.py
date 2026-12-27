@@ -55,7 +55,7 @@ class Cluster:
         stack.callback(docker, "network", "rm", self.network)
         gw = docker("network", "inspect", self.network, "-f", "{{(index .IPAM.Config 0).Gateway}}").strip() if peer_accessible else ""
         self.host_ip = gw if (peer_accessible and sys.platform == "linux" and gw) else "127.0.0.1"
-        san = "DNS:controller,IP:127.0.0.1" + (f",IP:{self.host_ip}" if self.host_ip != "127.0.0.1" else "")
+        san = "DNS:controller,DNS:migration-target,IP:127.0.0.1" + (f",IP:{self.host_ip}" if self.host_ip != "127.0.0.1" else "")
         self.tls = self.volume("tls")
         cert = docker("run", "--rm", "--network", "none", "-v", self.tls + ":/tls",
                       "--entrypoint", "sh", IMAGE, "-ec",
@@ -124,7 +124,7 @@ class Cluster:
         self.redactions.add(tok)
         return tok
 
-    def start(self, name, join=JOIN, key=KEY, *, only_start=False, restore=None):
+    def start(self, name, join=JOIN, key=KEY, *, only_start=False, restore=None, advertise=None):
         controller = name == "controller"
         port = self.ports.setdefault(name, unused_port())
         env = dict(RUNBOX_ROOT="/workspace", RUNBOX_POOL_ENABLED="false", RUNBOX_CONTROLLER_URL=CTRL,
@@ -148,7 +148,7 @@ class Cluster:
                        RUNBOX_DB_DSN="postgres://postgres:" + PASSWORD + "@db:5432/postgres?sslmode=disable",
                        RUNBOX_REDIS_URL="redis://cache:6379/0")
         else:
-            env.update(RUNBOX_ADVERTISE_URL=self.url(name))
+            env.update(RUNBOX_ADVERTISE_URL=advertise or self.url(name))
         role = "server" if controller else "worker"
         self.run(name, env, *args, IMAGE, "--role=" + role)
         if not only_start:
@@ -258,12 +258,12 @@ def verify_monitor(c, route):
     assert "node" not in overview and not any(view.get("partial") for view in views)
     usage = totals["namespaces"][0].pop("usage")
     assert usage == {"active": 2, "sampled": 0, "network_sampled": 0}, usage
-    assert totals["namespaces"] == [{"namespace": "acme", "identities": 2, "running": 2, "queued": 0}]
+    assert totals["namespaces"] == [{"group": "default", "namespace": "acme", "identities": 2, "running": 2, "queued": 0}], totals
     page = scoped("identities?limit=1&after=" + first["next"])
     assert "next" not in page
     rows = first["identities"] + page["identities"]
     assert len(rows) == len({r["node_id"] for r in rows}) == 2
-    assert all(r["namespace"] == "acme" and r["running"] == 1 and r["last_seen_at"] for r in rows)
+    assert all(r["group"] == "default" and r["namespace"] == "acme" and r["running"] == 1 and r["last_seen_at"] for r in rows)
     assert scoped_tasks == explicit and len(scoped_tasks["tasks"]) == 2
     assert c.admin("GET", "overview?namespace=")["running_jobs"] == 1
     scoped("nodes", expected=403)
@@ -274,7 +274,7 @@ def verify_monitor(c, route):
     assert "private-output" not in json.dumps(all_tasks) and "sleep" not in json.dumps(all_tasks)
     for task in all_tasks:
         host, ns, access = jobs[task["job_id"]]
-        assert task["namespace"] == ns and task["id"] == ".".join((task["node_id"], task["identity_hash"], task["job_id"]))
+        assert task["group"] == "default" and task["namespace"] == ns and task["id"] == ".".join((task["node_id"], task["identity_hash"], task["job_id"]))
         if ns != "acme":
             scoped("tasks/" + task["id"] + "/stop", "POST", 404)
             assert c.call(host, "GET", "/v1/jobs/" + task["job_id"], access)["status"] == "running"
@@ -444,10 +444,28 @@ def verify(c):
     assert c.resolve("charlie")["endpoint"] == c.url(other)
     c.admin("DELETE", "nodes/" + route["node_id"], 409)
     other_row = next(n for n in c.workers() if n["node_id"] != route["node_id"])
+    endpoint = c.url(other)
+    if c.host_ip == "127.0.0.1":
+        # On Docker Desktop the published loopback port belongs to the host,
+        # not to the peer container. Verify rollback, then use Docker DNS.
+        failure = c.admin("POST", "nodes/" + route["node_id"] + "/migrate", 409,
+                          {"target_node_id": other_row["node_id"]})
+        assert failure["code"] == "migration_failed"
+        original = c.resolve()
+        assert original["node_id"] == route["node_id"]
+        assert c.call(owner, "GET", path, original["access_token"]) == data
+        c.admin("PATCH", "cluster/join", body={"enabled": True})
+        other = "migration-target"
+        endpoint = "https://migration-target:8099"
+        c.start(other, advertise=endpoint)
+        other_row = eventually(lambda: next((n for n in c.workers() if n["endpoint"] == endpoint), None))
+        c.admin("POST", "nodes/" + other_row["node_id"] + "/approve", 204)
+        eventually(lambda: any(n["node_id"] == other_row["node_id"] and n["status"] == "ready"
+                               for n in c.workers()))
     migrated = c.admin("POST", "nodes/" + route["node_id"] + "/migrate", 200, {"target_node_id": other_row["node_id"]})
     assert migrated["moved"] >= 1 and migrated["target_node_id"] == other_row["node_id"]
     moved = c.resolve()
-    assert moved["node_id"] == other_row["node_id"] and moved["endpoint"] == c.url(other)
+    assert moved["node_id"] == other_row["node_id"] and moved["endpoint"] == endpoint
     assert c.call(other, "GET", path, moved["access_token"]) == data
     c.admin("POST", "nodes/" + route["node_id"] + "/resume", 204)
     print("drain, active ownership removal refusal, P2P live workspace migration and resume passed", flush=True)

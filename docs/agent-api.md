@@ -175,6 +175,6 @@ Use the HTTP file endpoints for binary uploads and downloads.
 The [Go](../sdk/go/README.md), [Node](../sdk/node/README.md) and
 [Python](../sdk/python/README.md) SDKs provide official MCP client sessions.
 The Python integration requires the `mcp` extra. Close sessions when done.
-For executable examples see the [Go tests](../internal/server/operations_test.go),
+For executable examples see the [Go tests](../internal/daemon/router/router_exec_files_test.go),
 [Python integration](../tests/integration/test_sdks.py) and
 [Node integration](../tests/integration/node_sdk.mjs).

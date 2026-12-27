@@ -100,7 +100,11 @@ sudo runbox schedule on    # Re-enable local container placement on the Server h
 
 ## 4.3.4 Client Route Caching & Fault Tolerance
 
-Switching an application from standalone mode to a multi-host cluster requires zero changes to your file or command calls—simply point `base_url` at the cluster Server and enable `cluster` (`allow_http_cluster` is also available for private HTTP VPC clusters):
+Configure `Client` with the Server HTTPS origin (scheme, host and optional port) and your token. The same code works for single hosts and clusters. The first sandbox request checks `GET /v1/capabilities`. Concurrent requests and client views share this check for 60 seconds. Call `capabilities()` (Go `Capabilities(ctx)`) to refresh immediately after a deployment change.
+
+- When `features.routes` is true, the SDK calls `POST /v1/routes/resolve` for the identity. It sends commands, file streams, terminal sessions and MCP requests directly to the assigned host using only its short-lived credential.
+- A single host, a missing routing feature or an older Server returning `404` or `405` on discovery keeps traffic on the configured endpoint. Authentication and network failures are returned to the caller. The SDK never resends a failed write or command through the Server.
+- If the backend can only reach the Server, select `cluster=False` (Python), `cluster: false` (Node.js) or `DisableDirect: true` (Go). HTTP origins stay on the Server unless you explicitly allow HTTP routing in a trusted test network. `AdminClient` always uses the configured Admin endpoint.
 
 <Tabs items={["Python", "Node.js", "Go"]}>
 <Tab value="Python">
@@ -113,7 +117,6 @@ with Client(
     "https://server1.example.com:8099",
     os.environ["RUNBOX_TOKEN"],
     identity="alice",
-    cluster=True,
     # Pass allow_http_cluster=True only for internal non-TLS http:// clusters
 ) as sandbox:
     # 1. Stateful workspace: resolves once on Server, then streams directly to alice's assigned Worker
@@ -137,7 +140,6 @@ const sandbox = new Client({
   baseUrl: 'https://server1.example.com:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
-  cluster: true,
   // Set allowHttpCluster: true only for internal non-TLS http:// clusters
 })
 
@@ -174,7 +176,6 @@ func main() {
 		BaseURL:  "https://server1.example.com:8099",
 		Token:    os.Getenv("RUNBOX_TOKEN"),
 		Identity: runbox.NewIdentity("alice"),
-		Cluster:  true,
 		// Set AllowHTTPCluster: true only for internal non-TLS http:// clusters
 	})
 	if err != nil {
@@ -211,17 +212,19 @@ func main() {
 
 Under the hood, every official SDK handles three routing behaviors automatically:
 
-- **In-Memory Route Caching**: Stateful workspace routes (`shared` and `dedicated`) stay valid for up to 15 minutes and are cached per `(namespace, identity, isolation)` key, adding zero control-plane hops during active sessions.
+- **In-Memory Route Caching**: Stateful workspace routes (`shared` and `dedicated`) stay valid for up to 15 minutes and are cached per `(group, namespace, identity, isolation)` key, avoiding repeated route resolution for active workspaces.
 - **Stale Route Eviction & Read-Only Retry on `401` / `503`**: When a route token expires, a host drains, or a workspace finishes live migration, the old Worker responds with `401` or `503`. The SDK immediately evicts the cached entry: idempotent `GET` requests transparently re-resolve the new route and retry once, while non-idempotent writes and commands evict the cache and return the error so your caller can inspect job or file state before retrying.
-- **Single-Use `one_shot` Routes for `ephemeral` Workloads**: Calls using `ephemeral` or `stateless` isolation ask the Server to pick the least-loaded healthy host right now and receive `one_shot: true`. The SDK consumes that route for a single request and discards it immediately, balancing bursty evaluations evenly across every Worker.
+- **Single-use routes.** With `ephemeral`, each call gets a new container on the Worker that owns the persistent workspace. With `stateless: true`, each call gets a temporary workspace and the Server can select another healthy Worker. The SDK obtains a separate route for each concurrent call when `one_shot` or `stateless` is set.
 
 ## 4.3.5 Online P2P Workspace Live Migration
 
-Before kernel upgrades, disk replacement, or planned host decommissioning, live-migrate workspaces off the host without losing files. Each migration executes three coordinated stages:
+Before moving workspaces, upgrade the Server and both Workers to 0.6.6 together. Drain the source and finish any active jobs. The transfer runs separately for each identity.
 
-1. **Workspace-Scoped Drain**: The source host pauses new admissions for the migrating workspace and waits for active commands or containers on that workspace to finish cleanly.
-2. **Direct Peer-to-Peer Archive Stream**: The source host streams a compressed workspace archive directly to the destination host over the network without staging temporary files on the Server.
-3. **Atomic Placement Switch**: Once the destination host flushes and verifies the directory tree on disk, the Server atomically updates the placement record and invalidates old leases so SDKs immediately talk to the new host.
+1. **Check the source.** Runbox rejects a move if the workspace is busy. During the move only that workspace is fenced. Unrelated identities keep running.
+2. **Stage the files.** The source sends a compressed archive directly to a private directory on the destination. The receiver checks the stream before acknowledging it. The source keeps the original files. Migration stops if it encounters a symbolic link or a special file.
+3. **Change ownership.** The Server commits the new owner, migration decision and audit record in one transaction. The destination publishes the directory by renaming it. The source removes its copy only after activation is acknowledged.
+
+If the transfer fails before commit, the Server asks the source to resume and the destination to discard its staged files. A `migration_pending` response means ownership already changed and a final step is pending. Keep both volumes online. The Server retries interrupted steps using the persisted decision. Wait for the new route and verify the files before removing the old node. SDKs do not replay writes or commands automatically.
 
 You can migrate every workspace off a draining node, restrict migration to a single `namespace` (business space), or move one heavy tenant by its 64-character SHA-256 `identity_hash`:
 
@@ -329,7 +332,7 @@ If a Worker loses power or network connectivity unexpectedly, **Runbox never sil
 
 The reason is data integrity: if `alice` has already cloned a repository or written SQLite/Parquet state on `worker2`, silently pointing her next write at an empty folder on `worker3` during a transient network blip would corrupt her workflow and create split-brain state as soon as `worker2` reconnects. Instead, Runbox enforces clear failure boundaries:
 
-- **New Identities & Stateless Tasks Keep Running**: Brand-new identities and all `ephemeral` / `stateless` workloads automatically route around the offline host onto healthy Workers.
+- **New identities and stateless tasks.** The Server can place these on other healthy Workers. Persistent workspaces stay bound to their original Worker, including calls using ephemeral containers.
 - **Transient Power or Network Outage**: Existing workspaces pinned to the offline Worker return explicit `503` unavailability until the machine recovers. Once rebooted or reconnected, `runboxd` reads its local `.runbox-volume` UUID, renews its heartbeat lease with the Server, and resumes serving its workspaces automatically.
 - **Permanent Hardware Loss**:
   1. **Fence the Failed Host**: Guarantee the dead machine is powered off or detached from storage/network so it cannot come back online as a stale writer, and remove the dead node record if replacing its identity.

@@ -151,9 +151,18 @@ func (c *Controller) request(ctx context.Context, id, epoch string, probe dto.Pr
 	}
 }
 
-func (c *Controller) assign(ctx context.Context, sub, ns string, required []string) (Assignment, error) {
+func (c *Controller) assign(ctx context.Context, sub, group, ns string, required []string) (Assignment, error) {
+	if group == "" {
+		group = authcontract.DefaultGroup
+	}
 	found, err := c.store.GetAssignment(ctx, sub)
 	if err == nil {
+		if found.Group == "" {
+			if err := c.store.BindAssignmentGroup(ctx, sub, group); err != nil {
+				return Assignment{}, err
+			}
+			found.Group = group
+		}
 		return found, nil
 	}
 	var apiErr *sandbox.Error
@@ -168,7 +177,7 @@ func (c *Controller) assign(ctx context.Context, sub, ns string, required []stri
 	if !ok {
 		return Assignment{}, sandbox.NewError(503, "no_worker", "no ready worker with sufficient capacity")
 	}
-	return c.store.FindOrCreateAssignment(ctx, sub, ns, chosen.ID)
+	return c.store.FindOrCreateAssignment(ctx, sub, group, ns, chosen.ID)
 }
 
 func (c *Controller) Resolve(ctx context.Context, parent authcontract.Token, id sandbox.Identity, required []string) (sandbox.Route, error) {
@@ -200,7 +209,7 @@ func (c *Controller) ResolveWithOptions(ctx context.Context, parent authcontract
 	if err != nil {
 		return route, err
 	}
-	a, err := c.assign(ctx, sub, id.Namespace, required)
+	a, err := c.assign(ctx, sub, id.Group, id.Namespace, required)
 	if err != nil {
 		return route, err
 	}
@@ -418,53 +427,128 @@ func (c *Controller) MigrateWorkspaces(ctx context.Context, sourceNodeID string,
 
 	signing := c.signer.Load()
 	for _, a := range list {
-		importTok, err := c.mintImportToken(signing, dst, a.Subject, a.Namespace, actor)
+		x := Migration{Subject: a.Subject, ID: rand.Text(), Source: src.ID, SourceEpoch: src.Epoch, Target: dst.ID, TargetEpoch: dst.Epoch, Phase: Copying, Deadline: time.Now().Add(2 * time.Minute)}
+		tok, err := c.mintImportToken(signing, dst, a, x.ID, actor)
 		if err != nil {
 			return res, err
 		}
-		moveCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		report, err := c.request(moveCtx, src.ID, src.Epoch, dto.Probe{
-			Kind: "migrate",
-			Migrate: &dto.MigrateOrder{
-				Subject:        a.Subject,
-				Namespace:      a.Namespace,
-				TargetEndpoint: dst.Endpoint,
-				ImportToken:    importTok,
-			},
-		})
+		if err := c.store.StartMigration(ctx, x); err != nil {
+			return res, err
+		}
+		stream, cancel := context.WithDeadline(ctx, x.Deadline)
+		report, err := c.moveProbe(stream, x, "migrate", dst.Endpoint, tok)
 		cancel()
-		if err != nil {
-			if report.Error != "" {
-				return res, sandbox.Conflict("migration_failed", report.Error)
-			}
-			return res, err
+		if err == nil {
+			x.Phase = Committed
+			err = c.store.DecideMigration(ctx, x, actor, requestID, report.MigratedBytes)
 		}
-		if err := c.store.CutoverAssignment(ctx, a.Subject, src.ID, dst.ID, dst.Epoch, actor, requestID, report.MigratedBytes); err != nil {
+		// The client may already have gone away. Only a durable decision
+		// authorizes cleanup, even when the commit response itself was lost.
+		finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		if err != nil {
+			x.Phase = Aborting
+			if abortErr := c.store.DecideMigration(finish, x, "", "", 0); abortErr == nil {
+				_ = c.finishMigration(finish, x)
+			}
+			stop()
 			return res, err
 		}
 		c.wake(dst.ID)
+		err = c.finishMigration(finish, x)
+		stop()
+		if err != nil {
+			return res, sandbox.Conflict("migration_pending", "ownership changed; activation or cleanup will be retried")
+		}
 		res.Moved++
 		res.Bytes += report.MigratedBytes
 	}
 	return res, nil
 }
 
-func (c *Controller) mintImportToken(signing *signingKeys, dst NodeMeta, subject, namespace, actor string) (string, error) {
+func (c *Controller) moveProbe(ctx context.Context, x Migration, kind, endpoint, token string) (dto.Report, error) {
+	id, epoch := x.Source, x.SourceEpoch
+	if kind == "activate" || kind == "discard" {
+		id, epoch = x.Target, x.TargetEpoch
+	}
+	if kind == "discard" {
+		kind = "abort"
+	}
+	report, err := c.request(ctx, id, epoch, dto.Probe{Kind: kind, Migrate: &dto.MigrateOrder{ID: x.ID, Subject: x.Subject, TargetEndpoint: endpoint, ImportToken: token}})
+	if report.Missing || report.Failed {
+		msg := report.Error
+		if msg == "" {
+			msg = "workspace missing or unavailable"
+		}
+		return report, sandbox.Conflict("migration_failed", msg)
+	}
+	return report, err
+}
+
+func (c *Controller) finishMigration(ctx context.Context, x Migration) error {
+	switch x.Phase {
+	case Committed:
+		if _, err := c.moveProbe(ctx, x, "activate", "", ""); err != nil {
+			return err
+		}
+		if _, err := c.moveProbe(ctx, x, "retire", "", ""); err != nil {
+			return err
+		}
+	case Aborting:
+		_, srcErr := c.moveProbe(ctx, x, "abort", "", "")
+		_, dstErr := c.moveProbe(ctx, x, "discard", "", "")
+		if err := errors.Join(srcErr, dstErr); err != nil {
+			return err
+		}
+	default:
+		return errors.New("migration has no decision")
+	}
+	return c.store.ForgetMigration(ctx, x)
+}
+
+// RecoverMigrations resolves abandoned copies and retries interrupted decisions.
+func (c *Controller) RecoverMigrations(ctx context.Context) error {
+	rows, err := c.store.PendingMigrations(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, x := range rows {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if x.Phase == Copying {
+			x.Phase = Aborting
+			if err := c.store.DecideMigration(ctx, x, "", "", 0); err != nil {
+				failures = append(failures, err)
+				continue
+			}
+		}
+		retry, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := c.finishMigration(retry, x)
+		cancel()
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (c *Controller) mintImportToken(signing *signingKeys, dst NodeMeta, a Assignment, id, actor string) (string, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	payload := claims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    c.id,
-			Subject:   subject,
+			Subject:   a.Subject,
 			Audience:  jwt.ClaimStrings{dst.ID},
-			ID:        rand.Text(),
+			ID:        id,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(2 * time.Minute)),
 		},
 		Purpose:   "workspace_import",
 		Parent:    actor,
-		Namespace: namespace,
-		Epoch:     dst.Epoch,
-		Volume:    dst.VolumeID,
+		Namespace: a.Namespace, Group: a.Group,
+		Epoch:  dst.Epoch,
+		Volume: dst.VolumeID,
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, payload)
 	tok.Header["typ"] = "runbox-access+jwt"
@@ -506,7 +590,7 @@ func (c *Controller) samples(ctx context.Context, queries map[NodeEpochTarget]dt
 	return rows, len(rows) != len(queries)
 }
 
-func (c *Controller) owners(ctx context.Context, scope []string, samples []sample) (map[string]Assignment, error) {
+func (c *Controller) owners(ctx context.Context, scope MonitorScope, samples []sample) (map[string]Assignment, error) {
 	keys := make(map[string]bool)
 	for _, s := range samples {
 		for k := range s.Usage {
@@ -551,10 +635,11 @@ func (c *Controller) PreviewCleanup(ctx context.Context, seconds int) (sandbox.C
 	return result, nil
 }
 
-func (c *Controller) Monitor(ctx context.Context, scope []string, kind string) (contract.MonitorResult, error) {
+func (c *Controller) Monitor(ctx context.Context, scope MonitorScope, kind string) (contract.MonitorResult, error) {
 	var out contract.MonitorResult
 	queries := map[NodeEpochTarget]dto.Probe{}
-	names := map[string]sandbox.NamespaceInfo{}
+	type groupNS struct{ group, namespace string }
+	names := map[groupNS]sandbox.NamespaceInfo{}
 	if kind == "namespaces" {
 		counts, err := c.store.NamespaceAssignmentCounts(ctx, scope)
 		if err != nil {
@@ -562,10 +647,11 @@ func (c *Controller) Monitor(ctx context.Context, scope []string, kind string) (
 		}
 		for _, row := range counts {
 			queries[NodeEpochTarget{row.NodeID, row.Epoch}] = dto.Probe{Kind: kind}
-			info := names[row.Namespace]
+			info := names[groupNS{row.GroupName, row.Namespace}]
+			info.Group = row.GroupName
 			info.Namespace = row.Namespace
 			info.Identities += row.Total
-			names[row.Namespace] = info
+			names[groupNS{row.GroupName, row.Namespace}] = info
 		}
 	} else {
 		targets, err := c.store.DistinctAssignedTargets(ctx, scope)
@@ -595,13 +681,13 @@ func (c *Controller) Monitor(ctx context.Context, scope []string, kind string) (
 			if u.Running > 0 {
 				out.Overview.ActiveIdentities++
 			}
-			if info, ok := names[a.Namespace]; ok {
+			if info, ok := names[groupNS{a.Group, a.Namespace}]; ok {
 				info.Running += u.Running
 				info.Queued += u.Queued
 				if u.Running > 0 {
 					admission.Accumulate(&info.Usage, u.Consumption)
 				}
-				names[a.Namespace] = info
+				names[groupNS{a.Group, a.Namespace}] = info
 			}
 		}
 		if kind == "tasks" {
@@ -618,11 +704,16 @@ func (c *Controller) Monitor(ctx context.Context, scope []string, kind string) (
 	for _, info := range names {
 		out.Namespaces = append(out.Namespaces, info)
 	}
-	sort.Slice(out.Namespaces, func(i, j int) bool { return out.Namespaces[i].Namespace < out.Namespaces[j].Namespace })
+	sort.Slice(out.Namespaces, func(i, j int) bool {
+		if out.Namespaces[i].Group != out.Namespaces[j].Group {
+			return out.Namespaces[i].Group < out.Namespaces[j].Group
+		}
+		return out.Namespaces[i].Namespace < out.Namespaces[j].Namespace
+	})
 	return out, nil
 }
 
-func (c *Controller) Identities(ctx context.Context, scope []string, after string, limit int) (sandbox.IdentityPage, error) {
+func (c *Controller) Identities(ctx context.Context, scope MonitorScope, after string, limit int) (sandbox.IdentityPage, error) {
 	out := sandbox.IdentityPage{Identities: []sandbox.IdentityInfo{}}
 	rows, err := c.store.AssignmentPage(ctx, scope, after, limit+1)
 	if err != nil {
@@ -654,6 +745,7 @@ func (c *Controller) Identities(ctx context.Context, scope []string, after strin
 			out.Partial = true
 		}
 		out.Identities = append(out.Identities, sandbox.IdentityInfo{
+			Group:        a.Group,
 			NodeID:       a.NodeID,
 			Namespace:    a.Namespace,
 			IdentityHash: a.Subject,
@@ -678,12 +770,13 @@ func qualifyTask(row sandbox.TaskInfo, a Assignment) (sandbox.TaskInfo, bool) {
 	default:
 		return sandbox.TaskInfo{}, false
 	}
+	row.Group = a.Group
 	row.NodeID, row.JobID = a.NodeID, row.ID
 	row.ID = a.NodeID + "." + a.Subject + "." + row.ID
 	return row, true
 }
 
-func (c *Controller) StopTask(ctx context.Context, scope []string, id, actor, requestID string) (sandbox.TaskInfo, error) {
+func (c *Controller) StopTask(ctx context.Context, scope MonitorScope, id, actor, requestID string) (sandbox.TaskInfo, error) {
 	var empty sandbox.TaskInfo
 	node, subject, job, ok := sandbox.TaskReference(id)
 	missing := sandbox.NotFound("task not found")

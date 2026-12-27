@@ -95,7 +95,7 @@ In the default `shared` container tier, active identities share the container's 
 
 ### Resource fairness and disk
 
-Default Compose limits the entire container. Optional per-identity CPU, memory and process controls require a delegated cgroup v2 subtree. The [policy guide](resource-policies-v0.4.0.zh-CN.md) explains capability checks. The gateway allows concurrent operations by default. Set admission limits only where the deployment needs them.
+Default Compose limits the entire container. Optional per-identity CPU, memory and process controls require a delegated cgroup v2 subtree. The [policy guide](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/resource-policies-v0.4.0.zh-CN.md) explains capability checks. The gateway allows concurrent operations by default. Set admission limits only where the deployment needs them.
 
 Monitor bytes and inodes. Low-space thresholds pause new allocations. Writes already in progress can still fill the volume. Apply hard limits at the storage layer.
 

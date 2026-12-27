@@ -12,8 +12,11 @@ npm install runbox-sdk
 
 Use the v0.4.1 server for presigned file URLs. Existing v0.4.0 installations can keep their data volumes.
 
-For a cluster, set `cluster: true` and pass the HTTPS Controller origin as the base URL.
-The SDK resolves each identity once per cached route and sends data requests directly to the Worker.
+Use the same client for single hosts and clusters. With a token and an HTTPS Server origin,
+the SDK checks `GET /v1/capabilities` on the first sandbox request and caches the result for one minute.
+When `features.routes` is true, it resolves the assigned Worker and sends commands and files directly
+to that host. Set `cluster: false` if your backend can reach only the Server.
+Plain HTTP Worker routing requires `allowHttpCluster: true` and should be limited to trusted test networks.
 Use `resolve()` on the backend to get the Worker endpoint. Keep the returned access token private.
 Only bodyless reads can be retried after a route refresh. Coordinate parallel writes in the caller.
 

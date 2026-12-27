@@ -11,7 +11,7 @@ Runbox serves all sandbox data-plane endpoints on a single `:8099` port by defau
 
 In single-host deployments, requests go directly to `http://127.0.0.1:8099` with a business space token (or the Master `RUNBOX_TOKEN`) in `Authorization: Bearer <token>` and a workspace identifier in `X-Runbox-Identity`. Calls sharing the same business space and `X-Runbox-Identity` land in the same persistent workspace directory.
 
-In cluster deployments, clients first call `POST /v1/routes/resolve` on the Cluster Server to obtain the assigned Worker's `endpoint` and a short-lived `access_token` JWT, then connect directly to `:8099` on that Worker. Direct Worker requests send only `Authorization: Bearer <access_token>` without `X-Runbox-Identity` or `X-Runbox-Namespace`, because identity and namespace are sealed inside the JWT. Official SDKs handle route resolution and local caching automatically when `cluster` mode is enabled.
+In cluster deployments, clients first call `POST /v1/routes/resolve` on the Cluster Server to obtain the assigned Worker's `endpoint` and a short-lived `access_token` JWT, then connect directly to `:8099` on that Worker. Direct Worker requests send only `Authorization: Bearer <access_token>` without `X-Runbox-Identity` or `X-Runbox-Namespace`, because identity and namespace are sealed inside the JWT. Official SDKs discover `features.routes` via `GET /v1/capabilities` and automatically resolve and cache routes.
 
 ### Dual-Channel Routing on `:8099`
 
@@ -89,6 +89,8 @@ Use these endpoints for load-balancer liveness probes, readiness gating, runtime
 
 ### `GET /v1/capabilities` Response Example
 
+A single host and a cluster Server both report `role: "server"`. Check `features.routes` to discover whether the Server provides `POST /v1/routes/resolve`. The example below shows a cluster Server.
+
 ```json
 {
   "role": "server",
@@ -120,6 +122,7 @@ Use these endpoints for load-balancer liveness probes, readiness gating, runtime
     "presigned_urls": true,
     "python": true,
     "rg": true,
+    "routes": true,
     "session_node": true,
     "session_python": true,
     "session_shell": true,
@@ -275,12 +278,11 @@ Response body (`200 OK`):
 import os
 from runbox import Client, Isolation
 
-# With cluster=True, exec/upload calls resolve and cache Worker routes automatically
+# Exec and upload calls discover and cache Worker routes automatically
 client = Client(
     base_url="https://box-server.example.com:8099",
     token=os.environ["RUNBOX_TOKEN"],
     identity="alice",
-    cluster=True,
     isolation=Isolation.DEDICATED,
 )
 
@@ -299,7 +301,6 @@ const client = new Client({
   baseUrl: 'https://box-server.example.com:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
-  cluster: true,
   isolation: Isolation.Dedicated,
 })
 
@@ -326,7 +327,6 @@ func main() {
 		BaseURL:   "https://box-server.example.com:8099",
 		Token:     os.Getenv("RUNBOX_TOKEN"),
 		Identity:  runbox.NewIdentity("alice"),
-		Cluster:   true,
 		Isolation: runbox.IsolationDedicated,
 	})
 	if err != nil {

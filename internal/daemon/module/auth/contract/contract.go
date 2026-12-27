@@ -51,7 +51,7 @@ const (
 	ObjSandbox    = "sandbox"
 	ObjFiles      = "files"
 	ObjWorkspaces = "workspaces"
-	ObjConsole    = "console"
+	ObjAdmin      = "admin"
 	ObjOverview   = "overview"
 	ObjTasks      = "tasks"
 	ObjPolicies   = "policies"
@@ -83,7 +83,7 @@ const (
 	CapFilesRead
 	CapFilesWrite
 	CapWorkspacesDelete
-	CapConsoleAccess
+	CapAdminAccess
 	CapOverviewRead
 	CapTasksRead
 	CapTasksStop
@@ -108,7 +108,7 @@ const (
 
 const (
 	MaskDataPlane   = CapSandboxExec | CapFilesRead | CapFilesWrite | CapWorkspacesDelete
-	MaskGroupViewer = CapConsoleAccess | CapOverviewRead | CapTasksRead | CapPoliciesRead | CapAuditRead | CapGroupsRead
+	MaskGroupViewer = CapAdminAccess | CapOverviewRead | CapTasksRead | CapPoliciesRead | CapAuditRead | CapGroupsRead
 	MaskGroupAdmin  = MaskDataPlane | MaskGroupViewer | CapTasksStop | CapPoliciesWrite | CapTokensRead | CapTokensWrite
 	MaskSystemAll   = CapSystemMetricsRead | CapSystemGroupsManage | CapSystemSettingsRead | CapSystemSettingsWrite |
 		CapSystemNodesRead | CapSystemNodesWrite | CapSystemJoinReveal | CapSystemJoinConfigure | CapSystemJoinRotate
@@ -141,7 +141,7 @@ func RoleCapMasks(g Grant) (sysMask, grpMask CapMask) {
 		return extraSys, MaskGroupViewer | extraGrp
 	}
 	if g.Purpose == Admin {
-		grpMask |= CapConsoleAccess
+		grpMask |= CapAdminAccess
 	}
 	for _, perm := range g.Permissions {
 		sys, bit, ok := PermissionBit(perm)
@@ -159,196 +159,6 @@ func RoleCapMasks(g Grant) (sysMask, grpMask CapMask) {
 	}
 	return sysMask, grpMask
 }
-
-// PermissionBit maps a string permission name to its compile-time CapMask bitflag.
-func PermissionBit(perm string) (systemScoped bool, bit CapMask, ok bool) {
-	switch perm {
-	case Execute:
-		return false, CapSandboxExec, true
-	case Read:
-		return false, CapFilesRead, true
-	case Write:
-		return false, CapFilesWrite, true
-	case DeleteWorkspace:
-		return false, CapWorkspacesDelete, true
-	case Metrics:
-		return true, CapSystemMetricsRead, true
-	case GroupsRead:
-		return false, CapGroupsRead, true
-	case GroupsWrite:
-		return true, CapSystemGroupsManage, true
-	case TokensRead:
-		return false, CapTokensRead, true
-	case TokensWrite:
-		return false, CapTokensWrite, true
-	case AuditRead:
-		return false, CapAuditRead, true
-	case Monitor:
-		return false, CapOverviewRead, true
-	case Policies:
-		return false, CapPoliciesWrite, true
-	case StopTasks:
-		return false, CapTasksStop, true
-	case SettingsRead:
-		return true, CapSystemSettingsRead, true
-	case Settings:
-		return true, CapSystemSettingsWrite, true
-	case NodesRead:
-		return true, CapSystemNodesRead, true
-	case NodesWrite:
-		return true, CapSystemNodesWrite, true
-	case JoinReveal:
-		return true, CapSystemJoinReveal, true
-	case JoinConfigure:
-		return true, CapSystemJoinConfigure, true
-	case JoinRotate:
-		return true, CapSystemJoinRotate, true
-	default:
-		return false, 0, false
-	}
-}
-
-// ObjectActionBit maps an (obj, act) pair to its compile-time CapMask bitflag.
-func ObjectActionBit(dom, obj, act string) (systemScoped bool, bit CapMask, ok bool) {
-	switch obj {
-	case ObjSandbox:
-		if act == ActExecute {
-			return false, CapSandboxExec, true
-		}
-	case ObjFiles:
-		switch act {
-		case ActRead:
-			return false, CapFilesRead, true
-		case ActWrite:
-			return false, CapFilesWrite, true
-		}
-	case ObjWorkspaces:
-		if act == ActDelete {
-			return false, CapWorkspacesDelete, true
-		}
-	case ObjConsole:
-		if act == ActAccess {
-			return false, CapConsoleAccess, true
-		}
-	case ObjOverview:
-		if act == ActRead {
-			return false, CapOverviewRead, true
-		}
-	case ObjTasks:
-		switch act {
-		case ActRead:
-			return false, CapTasksRead, true
-		case ActStop:
-			return false, CapTasksStop, true
-		}
-	case ObjPolicies:
-		switch act {
-		case ActRead:
-			return false, CapPoliciesRead, true
-		case ActWrite:
-			return false, CapPoliciesWrite, true
-		}
-	case ObjAudit:
-		if act == ActRead {
-			return false, CapAuditRead, true
-		}
-	case ObjGroups:
-		switch act {
-		case ActRead:
-			return false, CapGroupsRead, true
-		case ActManage:
-			return true, CapSystemGroupsManage, true
-		}
-	case ObjTokens:
-		switch act {
-		case ActRead:
-			return false, CapTokensRead, true
-		case ActWrite:
-			return false, CapTokensWrite, true
-		}
-	case ObjMetrics:
-		if act == ActRead {
-			return true, CapSystemMetricsRead, true
-		}
-	case ObjSettings:
-		switch act {
-		case ActRead:
-			return true, CapSystemSettingsRead, true
-		case ActWrite:
-			return true, CapSystemSettingsWrite, true
-		}
-	case ObjNodes:
-		switch act {
-		case ActRead:
-			return true, CapSystemNodesRead, true
-		case ActWrite:
-			return true, CapSystemNodesWrite, true
-		}
-	case ObjJoin:
-		switch act {
-		case ActReveal:
-			return true, CapSystemJoinReveal, true
-		case ActConfigure:
-			return true, CapSystemJoinConfigure, true
-		case ActRotate:
-			return true, CapSystemJoinRotate, true
-		}
-	}
-	if dom == DomainSystem {
-		return true, 0, false
-	}
-	return false, 0, false
-}
-
-// PermissionToCasbin retains tuple translation for callers using (obj, act).
-func PermissionToCasbin(perm string) (systemScoped bool, obj, act string, ok bool) {
-	switch perm {
-	case Execute:
-		return false, ObjSandbox, ActExecute, true
-	case Read:
-		return false, ObjFiles, ActRead, true
-	case Write:
-		return false, ObjFiles, ActWrite, true
-	case DeleteWorkspace:
-		return false, ObjWorkspaces, ActDelete, true
-	case Metrics:
-		return true, ObjMetrics, ActRead, true
-	case GroupsRead:
-		return false, ObjGroups, ActRead, true
-	case GroupsWrite:
-		return true, ObjGroups, ActManage, true
-	case TokensRead:
-		return false, ObjTokens, ActRead, true
-	case TokensWrite:
-		return false, ObjTokens, ActWrite, true
-	case AuditRead:
-		return false, ObjAudit, ActRead, true
-	case Monitor:
-		return false, ObjOverview, ActRead, true
-	case Policies:
-		return false, ObjPolicies, ActWrite, true
-	case StopTasks:
-		return false, ObjTasks, ActStop, true
-	case SettingsRead:
-		return true, CapObj(ObjSettings), ActRead, true
-	case Settings:
-		return true, CapObj(ObjSettings), ActWrite, true
-	case NodesRead:
-		return true, ObjNodes, ActRead, true
-	case NodesWrite:
-		return true, ObjNodes, ActWrite, true
-	case JoinReveal:
-		return true, ObjJoin, ActReveal, true
-	case JoinConfigure:
-		return true, ObjJoin, ActConfigure, true
-	case JoinRotate:
-		return true, ObjJoin, ActRotate, true
-	default:
-		return false, "", "", false
-	}
-}
-
-func CapObj(s string) string { return s }
 
 var (
 	ErrIdentityNotFound = errors.New("identity not found")

@@ -9,7 +9,7 @@ that remain.
 This page preserves the earlier test environment and results. See the
 [performance and security report](https://runbox.xyun.dev/validation) for the
 2026-12-21 measurements and [reproduction steps](benchmarks/README.md).
-The historical test scripts live in [`validation/`](../validation/).
+The historical test scripts live in [`scripts/benchmarks/`](../scripts/benchmarks/).
 
 ## Environment
 
@@ -21,10 +21,10 @@ The historical test scripts live in [`validation/`](../validation/).
 | Identity | a fresh identity per test, so cached state cannot hide a failure |
 
 ```bash
-RB_PORT=8099 RB_KEY=... python validation/rbtest.py security
-RB_PORT=8099 RB_CONTAINER=rb python validation/deep.py
-RB_PORT=8099 python validation/obfuscation.py
-RB_PORT=8099 python validation/rbtest.py perf
+RB_PORT=8099 RB_KEY=... python scripts/benchmarks/rbtest.py security
+RB_PORT=8099 RB_CONTAINER=rb python scripts/benchmarks/deep.py
+RB_PORT=8099 python scripts/benchmarks/obfuscation.py
+RB_PORT=8099 python scripts/benchmarks/rbtest.py perf
 ```
 
 ## Coverage

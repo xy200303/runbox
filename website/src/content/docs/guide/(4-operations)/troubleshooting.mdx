@@ -1,6 +1,6 @@
 ---
 title: "4.4 故障诊断手册"
-description: 30 秒宿主机自检命令，以及鉴权与控制台登录、生成文件找不到、并发与磁盘水位拦截、Docker 与 gVisor 容器池、集群 Worker 直连、浏览器预签名直传六大场景排障指南。
+description: 30 秒宿主机自检命令，以及鉴权与管理台登录、生成文件找不到、并发与磁盘水位拦截、Docker 与 gVisor 容器池、集群 Worker 直连、浏览器预签名直传六大场景排障指南。
 ---
 
 ## 4.4.1 宿主机快速自检流程
@@ -15,7 +15,7 @@ runbox logs -n 100     # 查看最近 100 行守护进程日志（追加 -f 可�
 
 在应用侧捕获异常时，`runboxd` 的每个 HTTP 响应都带有 `X-Request-Id` 响应头以及结构化错误码 `{"error": {"code": "...", "message": "..."}}`。向运维团队反馈问题时，请记录请求方法、URL 路径、HTTP 状态码、`X-Request-Id`、发生时间以及目标节点地址；**切勿在工单或群聊中直接粘贴完整的 `Authorization` 头、会话 Cookie、`rbj_...` 入群命令或带签名参数的预签名 URL**。
 
-## 4.4.2 鉴权异常与控制台会话问题
+## 4.4.2 鉴权异常与管理台会话问题
 
 | 报错现象 | 常见根因 | 排查与解决步骤 |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ runbox logs -n 100     # 查看最近 100 行守护进程日志（追加 -f 可�
 1. **核对 Worker 广播地址是否可达**：在管理台节点页或 `sudo runbox status` 中检查目标 Worker 的 `endpoint`。切勿在多机环境中把 `--advertise` 配成 `127.0.0.1` 或仅宿主机内部可见的 Docker 网桥 IP。在业务机器上直接运行 `curl -vk https://<worker-host>:8099/health` 验证连通性。
 2. **放行安全组与宿主机防火墙**：确保云安全组及 `ufw` / `firewalld` 已对业务后端服务器放行全部 Worker 的 `:8099` 端口；若需要使用在线热迁移，各台 Worker 宿主机之间也需互通 `:8099` 端口以传输压缩工作区流。
 3. **检查 Worker 的 HTTPS 证书域名匹配**：若集群启用了 HTTPS，每台 Worker 反向代理或 `RUNBOX_TLS_CERT` 配置的证书 SAN 必须覆盖其对外广播的 `RUNBOX_ADVERTISE_URL` 域名或 IP，否则 SDK 标准 TLS 校验会直接阻断握手。
-4. **纯内网 HTTP 集群需两侧同时放行**：集群默认强制要求 `https://` 地址（否则 SDK 初始化会报 `cluster requires an HTTPS controller origin and token`）。若在安全隔离的私有 VPC 内使用明文 `http://` 组网，节点初始化/入群时须加 `--allow-http`（写入 `RUNBOX_ALLOW_HTTP_CLUSTER=true`），同时业务侧初始化 SDK `Client` 时也必须显式传入 `allow_http_cluster=True`（Python）、`allowHttpCluster: true`（Node.js）或 `AllowHTTPCluster: true`（Go）。
+4. **纯内网 HTTP 集群需两侧同时放行**：SDK 对 HTTP 地址默认只访问配置的 Server。若要在可信测试网络中直接访问 HTTP Worker，节点初始化/入群时须加 `--allow-http`（写入 `RUNBOX_ALLOW_HTTP_CLUSTER=true`），同时业务侧初始化 SDK `Client` 时也必须显式传入 `allow_http_cluster=True`（Python）、`allowHttpCluster: true`（Node.js）或 `AllowHTTPCluster: true`（Go）。
 
 ## 4.4.7 浏览器预签名跨域与传输异常
 

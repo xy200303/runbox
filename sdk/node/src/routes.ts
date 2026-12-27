@@ -1,4 +1,4 @@
-import type { GatewayStats, AdmissionLimits, Overview, VolumeStatus } from './index.js'
+import type { GatewayStats, AdmissionLimits, Overview, VolumeStatus } from './admin.js'
 
 export type IsolationTier = 'shared' | 'dedicated' | 'ephemeral'
 
@@ -90,11 +90,36 @@ export function origin(value: string, allowHttp = false): string {
 export class Routes {
   private readonly entries = new Map<string, { refresh: number; route: Route }>()
   private readonly pending = new Map<string, Promise<Route>>()
+  private probe?: Promise<boolean>
+  private refresh = 0
+  direct: boolean
 
   constructor(
     private readonly controller: string,
     private readonly allowHttp = false,
-  ) {}
+    private readonly forced = false,
+  ) {
+    this.direct = forced
+  }
+
+  observe(capabilities: Record<string, unknown>): void {
+    if (this.forced) return
+    const features = capabilities.features as Record<string, unknown> | undefined
+    this.direct = features?.routes === true
+    this.refresh = performance.now() + 60_000
+    if (!this.direct) this.entries.clear()
+  }
+
+  async enabled(lookup: () => Promise<Record<string, unknown>>): Promise<boolean> {
+    if (this.forced || performance.now() < this.refresh) return this.direct
+    this.probe ??= lookup()
+      .then((capabilities) => {
+        this.observe(capabilities)
+        return this.direct
+      })
+      .finally(() => { this.probe = undefined })
+    return this.probe
+  }
 
   private validate(route: Route): Route {
     const ttl = route.expires_in
@@ -123,6 +148,7 @@ export class Routes {
     const cached = this.entries.get(key)
     if (cached && cached.refresh > start) return { ...cached.route }
     let pending = this.pending.get(key)
+    const joined = Boolean(pending)
     if (!pending) {
       pending = lookup()
         .then((raw) => {
@@ -138,7 +164,9 @@ export class Routes {
         .finally(() => this.pending.delete(key))
       this.pending.set(key, pending)
     }
-    return { ...(await pending) }
+    const route = await pending
+    if (joined && (route.one_shot || route.stateless)) return { ...this.validate(await lookup()) }
+    return { ...route }
   }
 
   forget(key: string, token: string): void {

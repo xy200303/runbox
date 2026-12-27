@@ -162,6 +162,7 @@ func (h *Handler) handlePoolProxy(c *gin.Context, create bool) {
 		httpx.Fail(c, h.log, err)
 		return
 	}
+	defer hostID.Release()
 	tier := reqIsolation
 	if tier == "" && spaceSpec.Isolation != "" {
 		tier = spaceSpec.Isolation

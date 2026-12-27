@@ -440,6 +440,14 @@ func (s *Service) EvictWorkspace(ctx context.Context, key string, uid int, force
 	return nil
 }
 
+// PinWorkspace counts concurrent pool requests so removal cannot race dispatch.
+func (s *Service) PinWorkspace(key string) (func(), bool) {
+	if !s.work.pin(key) {
+		return nil, false
+	}
+	return func() { s.work.unpin(key) }, true
+}
+
 // BeginRemoval pins an identity exclusively for host-side workspace deletion or sweep.
 func (s *Service) BeginRemoval(ctx context.Context, key string, force bool) (func(removed bool), bool) {
 	if force {

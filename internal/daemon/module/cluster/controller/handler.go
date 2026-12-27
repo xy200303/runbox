@@ -173,12 +173,12 @@ func (h *Handler) handleWorkspaceImport(c *gin.Context) {
 		httpx.Fail(c, h.log, err)
 		return
 	}
-	var subject, namespace string
+	var move transfercontract.Migration
 	switch {
 	case h.access.Worker != nil:
-		subject, namespace, err = h.access.Worker.AuthorizeImport(c.Request.Context(), raw)
+		move, err = h.access.Worker.AuthorizeImport(c.Request.Context(), raw)
 	case h.access.LocalNode != nil:
-		subject, namespace, err = h.access.LocalNode.AuthorizeImport(c.Request.Context(), raw)
+		move, err = h.access.LocalNode.AuthorizeImport(c.Request.Context(), raw)
 	default:
 		err = sandbox.Forbidden("workspace import requires a cluster host")
 	}
@@ -187,7 +187,7 @@ func (h *Handler) handleWorkspaceImport(c *gin.Context) {
 		return
 	}
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, h.cfg.MaxBatchBytes)
-	n, err := h.host.ImportWorkspaceTar(c.Request.Context(), subject, namespace, body)
+	n, err := h.host.ImportWorkspaceTar(c.Request.Context(), move, body)
 	if err != nil {
 		httpx.Fail(c, h.log, err)
 		return

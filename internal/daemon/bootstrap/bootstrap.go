@@ -235,6 +235,11 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 			case <-sweepCtx.Done():
 				return
 			case <-ticker.C:
+				if ctrl != nil {
+					if err := ctrl.RecoverMigrations(sweepCtx); err != nil {
+						logger.Warn("retry workspace migrations", "error", err)
+					}
+				}
 				if err := tokens.Flush(); err != nil {
 					logger.Warn("flush token activity", "error", err)
 				}

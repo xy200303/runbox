@@ -24,12 +24,53 @@ def valid_origin(value, *, allow_http=False):
 
 
 class Routes:
-    def __init__(self, controller, *, allow_http=False):
+    def __init__(self, controller, *, allow_http=False, forced=False):
         self._controller = controller
         self._allow_http = allow_http
         self._lock = threading.Lock()
         self._entries = {}
         self._pending = {}
+        self._forced = forced
+        self.direct = forced
+        self._refresh = 0.0
+        self._probe = None
+
+    def observe(self, capabilities):
+        if self._forced:
+            return
+        features = capabilities.get("features") or {}
+        with self._lock:
+            self.direct = features.get("routes") is True
+            self._refresh = time.monotonic() + 60
+            if not self.direct:
+                self._entries.clear()
+
+    def enabled(self, lookup):
+        """Share one discovery request across identities, without serializing their I/O."""
+        with self._lock:
+            if self._forced or time.monotonic() < self._refresh:
+                return self.direct
+            pending = self._probe
+            if pending is None:
+                self._probe = future = Future()
+        if pending is not None:
+            return pending.result()
+        try:
+            try:
+                capabilities = lookup()
+            except RunboxError as exc:
+                if exc.status not in (404, 405):
+                    raise
+                capabilities = {}
+            self.observe(capabilities)
+            future.set_result(self.direct)
+            return self.direct
+        except BaseException as exc:
+            future.set_exception(exc)
+            raise
+        finally:
+            with self._lock:
+                self._probe = None
 
     def _validate(self, route):
         if not isinstance(route, dict):
@@ -57,7 +98,10 @@ class Routes:
             if pending is None:
                 self._pending[key] = future = Future()
         if pending is not None:
-            return pending.result().copy()
+            route = pending.result()
+            if route.get("one_shot") or route.get("stateless"):
+                route, _ = self._validate(lookup())
+            return route.copy()
         try:
             start = time.monotonic()
             route, ttl = self._validate(lookup())

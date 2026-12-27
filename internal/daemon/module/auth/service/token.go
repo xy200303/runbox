@@ -332,8 +332,8 @@ func (s *Service) authorizeCompiled(ct *compiledToken, purpose string) (contract
 	if !t.CanAccess(purpose) {
 		return contract.Token{}, sandbox.Forbidden("token cannot access this service")
 	}
-	if purpose == contract.Admin && !t.IsSuperadmin() && !ct.groupMask.Has(contract.CapConsoleAccess) {
-		return contract.Token{}, sandbox.Forbidden("token does not have admin console access")
+	if purpose == contract.Admin && !t.IsSuperadmin() && !ct.groupMask.Has(contract.CapAdminAccess) {
+		return contract.Token{}, sandbox.Forbidden("token does not have Admin access")
 	}
 	if t.ID != "tok_env_readonly" {
 		s.usageMu.Lock()
@@ -389,7 +389,7 @@ func (s *Service) Flush() error {
 
 func (s *Service) ListGroups(ctx context.Context, actor contract.Token) ([]sandbox.GroupInfo, error) {
 	if !actor.CanAccess(contract.Admin) {
-		return nil, sandbox.Forbidden("console access required")
+		return nil, sandbox.Forbidden("Admin access required")
 	}
 	rows, err := s.store.ListGroups(ctx)
 	if err != nil {

@@ -1,6 +1,6 @@
 import WebSocket, { createWebSocketStream } from 'ws'
 import { once } from 'node:events'
-import type { ExecResult } from './index.js'
+import type { ExecResult } from './types.js'
 
 export interface TextRange {
   start_line?: number

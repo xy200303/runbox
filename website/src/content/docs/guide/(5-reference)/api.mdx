@@ -11,7 +11,7 @@ Runbox 默认在单端口 `:8099` 上提供全部数据面接口。无论你的�
 
 单机部署时，后端请求直接发往 `http://127.0.0.1:8099`，携带业务空间密钥（或主密钥 `RUNBOX_TOKEN`）以及工作区身份头 `X-Runbox-Identity`。只要两次请求携带相同的业务空间与 `X-Runbox-Identity`，它们就会落入同一个持久化工作区目录。
 
-集群部署时，客户端先向主节点调用 `POST /v1/routes/resolve` 解析归属节点，拿到目标从节点的 `endpoint` 与短期 `access_token`（JWT），随后直连该从节点的 `:8099` 发起命令或文件请求。直连从节点时只需携带 `Authorization: Bearer <access_token>`，不能再附带 `X-Runbox-Identity` 或 `X-Runbox-Namespace`（身份与命名空间已密封在短期 JWT 中）。官方多语言 SDK 开启 `cluster` 选项后会自动完成路由解析与本地缓存。
+集群部署时，客户端先向主节点调用 `POST /v1/routes/resolve` 解析归属节点，拿到目标从节点的 `endpoint` 与短期 `access_token`（JWT），随后直连该从节点的 `:8099` 发起命令或文件请求。直连从节点时只需携带 `Authorization: Bearer <access_token>`，不能再附带 `X-Runbox-Identity` 或 `X-Runbox-Namespace`（身份与命名空间已密封在短期 JWT 中）。官方 SDK 默认通过 `GET /v1/capabilities` 中的 `features.routes` 自动识别集群、解析路由并缓存。
 
 ### 宿主机裸盘与容器执行双通道
 
@@ -89,6 +89,8 @@ Runbox 默认在单端口 `:8099` 上提供全部数据面接口。无论你的�
 
 ### `GET /v1/capabilities` 响应示例
 
+单机和集群主节点的 `role` 都是 `server`。判断能否调用 `POST /v1/routes/resolve` 时，查看 `features.routes` 是否为 `true`。下例是集群主节点的响应。
+
 ```json
 {
   "role": "server",
@@ -120,6 +122,7 @@ Runbox 默认在单端口 `:8099` 上提供全部数据面接口。无论你的�
     "presigned_urls": true,
     "python": true,
     "rg": true,
+    "routes": true,
     "session_node": true,
     "session_python": true,
     "session_shell": true,
@@ -275,12 +278,11 @@ curl -fsS http://127.0.0.1:8099/metrics \
 import os
 from runbox import Client, Isolation
 
-# 开启 cluster=True 后，exec/upload 等方法会自动解析并缓存路由
+# SDK 自动识别集群，exec/upload 等方法会复用已缓存的路由
 client = Client(
     base_url="https://box-server.example.com:8099",
     token=os.environ["RUNBOX_TOKEN"],
     identity="alice",
-    cluster=True,
     isolation=Isolation.DEDICATED,
 )
 
@@ -299,7 +301,6 @@ const client = new Client({
   baseUrl: 'https://box-server.example.com:8099',
   token: process.env.RUNBOX_TOKEN,
   identity: 'alice',
-  cluster: true,
   isolation: Isolation.Dedicated,
 })
 
@@ -326,7 +327,6 @@ func main() {
 		BaseURL:   "https://box-server.example.com:8099",
 		Token:     os.Getenv("RUNBOX_TOKEN"),
 		Identity:  runbox.NewIdentity("alice"),
-		Cluster:   true,
 		Isolation: runbox.IsolationDedicated,
 	})
 	if err != nil {

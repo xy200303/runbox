@@ -62,7 +62,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         {
           pain: 'Per-second cloud billing vs. K8s ops burden',
           title: 'Single-binary self-hosting on 3 OSes',
-          body: 'Deploy on Linux, macOS, or Windows in one command with built-in SQLite and the /admin/ Web Console. Keep data on your own disks with 3.09 ms warm starts.',
+          body: 'Deploy on Linux, macOS, or Windows in one command with built-in SQLite and the /admin/ Admin UI. Keep data on your own disks with 3.09 ms warm starts.',
         },
       ]
     : [
@@ -94,7 +94,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         {
           pain: '痛点：云沙箱按秒计费贵，自建又要搭 K8s',
           title: '单二进制三端自托管 + 裸盘双通道',
-          body: 'Linux、macOS、Windows 一条命令装好即带内置 SQLite 与 /admin/ 控制台；数据不出自有服务器，热容器短命令中位 3.09 ms，大文件直写宿主机裸盘不唤醒休眠容器。',
+          body: 'Linux、macOS、Windows 一条命令装好即带内置 SQLite 与 /admin/ 管理台；数据不出自有服务器，热容器短命令中位 3.09 ms，大文件直写宿主机裸盘不唤醒休眠容器。',
         },
       ]
 

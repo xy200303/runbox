@@ -113,7 +113,7 @@ func New(deps Dependencies) *Server {
 	feats["presigned_urls"] = !cfg.AllowAnonymous
 	feats["identity_cgroup_v2"] = false
 	feats["identity_network"] = false
-	if cfg.IsClusterServer() || deps.Controller != nil {
+	if deps.Controller != nil {
 		feats["routes"] = true
 	}
 	if deps.Pool != nil {
@@ -177,6 +177,8 @@ func (s *Server) BindController(ctrl *clusterservice.Controller) {
 	s.controller = ctrl
 	if ctrl != nil {
 		s.features["routes"] = true
+	} else {
+		delete(s.features, "routes")
 	}
 	s.rebuildLocked()
 	s.mu.Unlock()

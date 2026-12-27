@@ -8,7 +8,7 @@ A trusted application authorizes end users. It supplies a scoped business token,
 
 - Standalone clients contact the runner directly. Defaults are SQLite and an in-memory cache. PostgreSQL and Redis can be selected independently.
 - Cluster clients contact the Controller for placement. The SDK uses a short-lived credential to reach the assigned Worker directly for commands, interactive sessions, logs and file transfers. Each Worker needs its own persistent volume and a reachable HTTPS endpoint.
-- Place the admin listener on a private network with a separate HTTPS origin. Protect admin credentials separately. Use the [Admin](admin-v0.4.0.zh-CN.md) to edit budgets, review effective policy and track Worker acknowledgements.
+- Place the admin listener on a private network with a separate HTTPS origin. Protect admin credentials separately. Use the [Admin](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/admin-v0.4.0.zh-CN.md) to edit budgets, review effective policy and track Worker acknowledgements.
 
 ## Hard prerequisites
 
@@ -19,7 +19,7 @@ A trusted application authorizes end users. It supplies a scoped business token,
       `RUNBOX_ALLOW_MISSING_CAPS=1` is for development only.
 - [ ] Read-only root filesystem, executable tmpfs at `/tmp`, a writable
       `/workspace` volume, and `no-new-privileges`.
-- [ ] Memory, CPU and process limits on the container. Verify kernel capabilities before applying [identity policies](resource-policies-v0.4.0.zh-CN.md).
+- [ ] Memory, CPU and process limits on the container. Verify kernel capabilities before applying [identity policies](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/resource-policies-v0.4.0.zh-CN.md).
 - [ ] Dedicated storage with alerts for free bytes and inodes.
 - [ ] An egress policy covering the deployment's control and data networks.
 - [ ] TLS and caller authentication at the gateway. The in-process listener is
@@ -120,7 +120,7 @@ container runtime.
 
 ## Multi-replica
 
-Run one writer per volume. Avoid round-robin routing to separate standalone runners. Use [cluster routing](cluster-v0.4.0.zh-CN.md). If a Worker goes offline, restore its original volume under a fenced node before resuming traffic.
+Run one writer per volume. Avoid round-robin routing to separate standalone runners. Use [cluster routing](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/cluster-v0.4.0.zh-CN.md). If a Worker goes offline, restore its original volume under a fenced node before resuming traffic.
 
 ## Upgrade and rollback
 

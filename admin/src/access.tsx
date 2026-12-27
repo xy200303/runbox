@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ColumnDef } from '@tanstack/react-table'
-import type { Audit, Group, GroupNetworkMode, Token, TokenRoleName } from './types'
+import type { Group, GroupNetworkMode, Token } from './types'
 import { useAdmin, request, refresh } from './api'
-import { DataTable, RecordDetails, RecordId } from './components/data-table'
-import { Field, FormDialog } from './components/modals'
+import { DataTable, RecordId } from './components/data-table'
+import { FormDialog } from './components/modals'
 import { Button } from './components/ui/button'
-import { Checkbox } from './components/ui/checkbox'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './components/ui/collapsible'
 import { Input } from './components/ui/input'
-import { Select } from './components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
 import {
   CopyButton,
@@ -19,547 +16,15 @@ import {
   useUI,
   useAuth,
   useGroupScope,
-  useAction,
   date,
   bytes,
   short,
 } from './ui'
-
-type Issued = Token & { token: string }
-
-interface GroupFormValues {
-  name: string
-  description: string
-  workspace_dir: string
-  isolation: 'shared' | 'dedicated' | 'ephemeral'
-  image: string
-  network_mode: GroupNetworkMode
-  cpus: string
-  memory_mb: string
-  pids: string
-  runtime: '' | 'runc' | 'runsc'
-  idle_ttl_seconds: string
-  retention_seconds: string
-  issueToken: boolean
-  tokenRole: TokenRoleName
-}
-
-function GroupDialog({
-  initial,
-  canIssueToken,
-  onSaved,
-  close,
-}: {
-  initial?: Group
-  canIssueToken: boolean
-  onSaved: (issued?: Issued) => void
-  close: () => void
-}) {
-  const { t } = useUI()
-  const { pending, run } = useAction()
-  const editing = Boolean(initial)
-  const isDefault = initial?.name === 'default'
-  const [advancedOpen, setAdvancedOpen] = useState(
-    Boolean(
-      initial?.cpus ||
-      initial?.memory_mb ||
-      initial?.idle_ttl_seconds ||
-      initial?.retention_seconds ||
-      initial?.runtime
-    )
-  )
-  const [form, setForm] = useState<GroupFormValues>(() => ({
-    name: initial?.name || '',
-    description: initial?.description || '',
-    workspace_dir: initial?.workspace_dir || '',
-    isolation: initial?.isolation || 'shared',
-    image: initial?.image || '',
-    network_mode: initial?.network_mode || (initial?.network_none ? 'none' : 'public_only'),
-    cpus: initial?.cpus ? String(initial.cpus) : '',
-    memory_mb: initial?.memory_mb ? String(initial.memory_mb) : '',
-    pids: initial?.pids ? String(initial.pids) : '',
-    runtime: initial?.runtime || '',
-    idle_ttl_seconds: initial?.idle_ttl_seconds ? String(initial.idle_ttl_seconds) : '',
-    retention_seconds: initial?.retention_seconds ? String(initial.retention_seconds) : '',
-    issueToken: !editing && canIssueToken,
-    tokenRole: 'group_admin',
-  }))
-
-  function patchForm(next: Partial<GroupFormValues>) {
-    setForm((prev) => ({ ...prev, ...next }))
-  }
-
-  return (
-    <FormDialog
-      wide
-      title={
-        editing
-          ? t(`编辑分组 · ${initial?.name}`, `Edit Group · ${initial?.name}`)
-          : t('新建业务分组', 'New Group')
-      }
-      busy={pending}
-      disabled={!editing && !form.name.trim()}
-      submitLabel={
-        editing
-          ? t('保存', 'Save')
-          : form.issueToken
-            ? t('创建分组并签发令牌', 'Create group & token')
-            : t('创建分组', 'Create group')
-      }
-      onClose={close}
-      onSubmit={(e) => {
-        e.preventDefault()
-        void run(async () => {
-          const groupName = editing ? initial!.name : form.name.trim()
-          const payload = {
-            ...(editing ? {} : { name: groupName, isolated: true }),
-            description: form.description.trim(),
-            ...(isDefault ? {} : { workspace_dir: form.workspace_dir.trim() }),
-            isolation: form.isolation,
-            image: form.image.trim(),
-            network_mode: form.network_mode,
-            network_none: form.network_mode === 'none',
-            cpus: form.cpus.trim() ? Number(form.cpus) : 0,
-            memory_mb: form.memory_mb.trim() ? Number(form.memory_mb) : 0,
-            pids: form.pids.trim() ? Number(form.pids) : 0,
-            runtime: form.runtime,
-            idle_ttl_seconds: form.idle_ttl_seconds.trim() ? Number(form.idle_ttl_seconds) : 0,
-            retention_seconds: form.retention_seconds.trim() ? Number(form.retention_seconds) : 0,
-          }
-          if (editing) {
-            await request('groups/' + encodeURIComponent(groupName), 'PATCH', payload)
-            toast.success(t('分组配置已保存', 'Group updated'))
-            onSaved()
-            return
-          }
-          await request<Group>('groups', 'POST', payload)
-          if (form.issueToken && canIssueToken) {
-            const issued = await request<Issued>('tokens', 'POST', {
-              role: form.tokenRole,
-              groups: [groupName],
-              label: form.description.trim() || groupName,
-            })
-            toast.success(t('分组与访问令牌已创建', 'Group & token created'))
-            onSaved(issued)
-          } else {
-            toast.success(t('业务分组已创建', 'Group created'))
-            onSaved()
-          }
-        })
-      }}
-    >
-      {!editing && (
-        <div className="grid gap-3.5 sm:grid-cols-2">
-          <Field id="group-name" label={t('分组名称', 'Group name')}>
-            <Input
-              id="group-name"
-              required
-              pattern="[A-Za-z0-9._-]{1,64}"
-              value={form.name}
-              placeholder={t('例如 uni-agent、crm', 'e.g. uni-agent, crm')}
-              onChange={(e) => patchForm({ name: e.target.value })}
-            />
-          </Field>
-          <Field id="group-desc" label={t('用途备注（可选）', 'Note (optional)')}>
-            <Input
-              id="group-desc"
-              value={form.description}
-              placeholder={t('例如 通用智能体生产环境', 'e.g. Agent production')}
-              onChange={(e) => patchForm({ description: e.target.value })}
-            />
-          </Field>
-        </div>
-      )}
-
-      {editing && (
-        <Field id="group-desc" label={t('用途备注（可选）', 'Note (optional)')}>
-          <Input
-            id="group-desc"
-            value={form.description}
-            placeholder={t('输入分组备注', 'Group note')}
-            onChange={(e) => patchForm({ description: e.target.value })}
-          />
-        </Field>
-      )}
-
-      <div className="grid gap-3.5 sm:grid-cols-2">
-        <Field id="group-image" label={t('容器镜像', 'Container image')}>
-          <Select
-            id="group-image"
-            aria-label={t('容器镜像', 'Container image')}
-            value={['', 'full', 'toolbox', 'minimal'].includes(form.image) ? form.image : ''}
-            onValueChange={(val) => patchForm({ image: val })}
-            options={[
-              { value: '', label: t('跟随默认镜像', 'Host default') },
-              { value: 'full', label: 'full' },
-              { value: 'toolbox', label: 'toolbox' },
-              { value: 'minimal', label: 'minimal' },
-            ]}
-          />
-        </Field>
-        <Field id="group-net" label={t('出网策略', 'Network egress')}>
-          <Select
-            id="group-net"
-            aria-label={t('出网策略', 'Network egress')}
-            value={form.network_mode}
-            onValueChange={(val) => patchForm({ network_mode: val as GroupNetworkMode })}
-            options={[
-              {
-                value: 'public_only',
-                label: t('仅公网（拦截内网与云元数据）', 'Public only (block RFC1918 & metadata)'),
-              },
-              { value: 'none', label: t('完全禁网 (--network=none)', 'Disabled (none)') },
-              { value: 'full', label: t('全部放行（含内网）', 'Unrestricted (full)') },
-            ]}
-          />
-        </Field>
-      </div>
-
-      <div className="grid gap-3.5 sm:grid-cols-2">
-        <Field id="group-tier" label={t('默认容器形态', 'Default tier')}>
-          <Select
-            id="group-tier"
-            aria-label={t('默认容器形态', 'Default tier')}
-            value={form.isolation}
-            onValueChange={(val) => patchForm({ isolation: val as GroupFormValues['isolation'] })}
-            options={[
-              { value: 'shared', label: t('组内共享热容器 (shared)', 'Group shared (shared)') },
-              {
-                value: 'dedicated',
-                label: t('按会话独享容器 (dedicated)', 'Dedicated (dedicated)'),
-              },
-              { value: 'ephemeral', label: t('一次性容器 (ephemeral)', 'Ephemeral (ephemeral)') },
-            ]}
-          />
-        </Field>
-        {!isDefault && (
-          <Field id="group-dir" label={t('工作目录（可选）', 'Workspace path (optional)')}>
-            <Input
-              id="group-dir"
-              value={form.workspace_dir}
-              placeholder={t('留空使用 groups/<名称>', 'Default groups/<name>')}
-              onChange={(e) => patchForm({ workspace_dir: e.target.value })}
-            />
-          </Field>
-        )}
-      </div>
-
-      <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen} className="group/adv">
-        <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-muted/50 px-3 py-2 text-left font-sans text-[0.8125rem] font-medium text-foreground outline-none hover:bg-muted">
-          <span>{t('资源配额与回收周期', 'Quotas & lifecycle')}</span>
-          <ChevronDown className="size-4 text-muted-foreground transition-transform duration-150 group-data-[open]/adv:rotate-180" />
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <div className="grid gap-3.5 pt-3.5 sm:grid-cols-2">
-            <Field id="group-cpus" label={t('CPU 核数', 'CPUs')}>
-              <Input
-                id="group-cpus"
-                type="number"
-                min="0"
-                max="256"
-                step="0.5"
-                value={form.cpus}
-                placeholder="2"
-                onChange={(e) => patchForm({ cpus: e.target.value })}
-              />
-            </Field>
-            <Field id="group-mem" label={t('内存上限 (MiB)', 'Memory (MiB)')}>
-              <Input
-                id="group-mem"
-                type="number"
-                min="64"
-                step="128"
-                value={form.memory_mb}
-                placeholder="2048"
-                onChange={(e) => patchForm({ memory_mb: e.target.value })}
-              />
-            </Field>
-            <Field id="group-idle" label={t('空闲容器回收秒数', 'Idle TTL (s)')}>
-              <Input
-                id="group-idle"
-                type="number"
-                min="0"
-                value={form.idle_ttl_seconds}
-                placeholder="0"
-                onChange={(e) => patchForm({ idle_ttl_seconds: e.target.value })}
-              />
-            </Field>
-            <Field id="group-ret" label={t('工作区文件保留秒数', 'Retention (s)')}>
-              <Input
-                id="group-ret"
-                type="number"
-                min="0"
-                value={form.retention_seconds}
-                placeholder={t('继承全局设置', 'Inherit default')}
-                onChange={(e) => patchForm({ retention_seconds: e.target.value })}
-              />
-            </Field>
-            <Field id="group-rt" label={t('容器运行时', 'OCI runtime')}>
-              <Select
-                id="group-rt"
-                aria-label={t('容器运行时', 'OCI runtime')}
-                value={form.runtime}
-                onValueChange={(val) => patchForm({ runtime: val as GroupFormValues['runtime'] })}
-                options={[
-                  { value: '', label: t('自动选择', 'Auto') },
-                  { value: 'runc', label: 'runc' },
-                  { value: 'runsc', label: 'gVisor (runsc)' },
-                ]}
-              />
-            </Field>
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
-
-      {!editing && canIssueToken && (
-        <div className="grid gap-2.5 rounded-xl border border-solid border-border/80 bg-muted/35 p-3">
-          <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-foreground">
-            <Checkbox
-              checked={form.issueToken}
-              onCheckedChange={(val) => patchForm({ issueToken: val === true })}
-            />
-            <span>
-              {t('同时签发该分组的访问令牌', 'Also issue an access token for this group')}
-            </span>
-          </label>
-          {form.issueToken && (
-            <Select
-              aria-label={t('初始令牌角色', 'Initial token role')}
-              value={form.tokenRole}
-              onValueChange={(val) => patchForm({ tokenRole: val as TokenRoleName })}
-              options={[
-                {
-                  value: 'group_admin',
-                  label: t(
-                    '分组管理员（业务接口 + 本组后台）',
-                    'Group Admin (API + group console)'
-                  ),
-                },
-                {
-                  value: 'group_runner',
-                  label: t('仅接口调用（最小权限生产后端）', 'Group Runner (API only)'),
-                },
-                {
-                  value: 'group_viewer',
-                  label: t('只读观察员（仅查看本组后台）', 'Group Viewer (Read-only console)'),
-                },
-              ]}
-            />
-          )}
-        </div>
-      )}
-    </FormDialog>
-  )
-}
-
-function TokenGrantDialog({
-  initial,
-  defaultGroup,
-  groups,
-  isSuperadmin,
-  onSaved,
-  close,
-}: {
-  initial?: Token
-  defaultGroup?: string
-  groups: Group[]
-  isSuperadmin: boolean
-  onSaved: (issued?: Issued) => void
-  close: () => void
-}) {
-  const { t } = useUI()
-  const { pending, run } = useAction()
-  const editing = Boolean(initial)
-  const groupNames = useMemo(
-    () => (groups.length > 0 ? groups.map((g) => g.name) : ['default']),
-    [groups]
-  )
-  const [label, setLabel] = useState(initial?.label || '')
-  const [role, setRole] = useState<TokenRoleName>(() => {
-    const r = initial?.role
-    if (r === 'superadmin' || r === 'group_admin' || r === 'group_runner' || r === 'group_viewer') {
-      return r
-    }
-    return 'group_admin'
-  })
-  const [selectedGroups, setSelectedGroups] = useState<string[]>(() => {
-    if (initial?.groups?.length && !initial.groups.includes('*')) {
-      return initial.groups
-    }
-    if (initial?.name && initial.name !== 'default') {
-      return [initial.name]
-    }
-    if (defaultGroup && groupNames.includes(defaultGroup)) {
-      return [defaultGroup]
-    }
-    return [groupNames[0] || 'default']
-  })
-
-  const roleOptions = useMemo(() => {
-    const opts = [
-      {
-        value: 'group_admin',
-        label: t('分组管理员（业务接口 + 本组后台）', 'Group Admin (API + group console)'),
-      },
-      {
-        value: 'group_runner',
-        label: t('仅接口调用（最小权限生产后端）', 'Group Runner (API only)'),
-      },
-      {
-        value: 'group_viewer',
-        label: t('只读观察员（仅查看本组后台）', 'Group Viewer (Read-only console)'),
-      },
-    ]
-    if (isSuperadmin) {
-      opts.push({
-        value: 'superadmin',
-        label: t('超级管理员（全部分组与系统设置）', 'Superadmin (All groups & system)'),
-      })
-    }
-    return opts
-  }, [isSuperadmin, t])
-
-  const toggleGroup = (name: string, checked: boolean) => {
-    setSelectedGroups((prev) =>
-      checked ? [...new Set([...prev, name])] : prev.filter((item) => item !== name)
-    )
-  }
-
-  return (
-    <FormDialog
-      title={
-        editing
-          ? t(
-              `编辑令牌权限 · ${initial?.token_preview || short(initial?.id || '')}`,
-              `Edit Token · ${initial?.token_preview || short(initial?.id || '')}`
-            )
-          : t('签发访问令牌', 'Issue Access Token')
-      }
-      busy={pending}
-      disabled={role !== 'superadmin' && selectedGroups.length === 0}
-      submitLabel={editing ? t('保存权限', 'Save') : t('签发令牌', 'Issue token')}
-      onClose={close}
-      onSubmit={(e) => {
-        e.preventDefault()
-        void run(async () => {
-          const payload = {
-            label: label.trim(),
-            role,
-            groups: role === 'superadmin' ? ['*'] : selectedGroups,
-          }
-          if (editing && initial) {
-            await request('tokens/' + encodeURIComponent(initial.id), 'PATCH', payload)
-            toast.success(t('令牌权限已更新，立即生效', 'Token permissions updated'))
-            onSaved()
-          } else {
-            const out = await request<Issued>('tokens', 'POST', payload)
-            toast.success(t('访问令牌已签发', 'Access token issued'))
-            onSaved(out)
-          }
-        })
-      }}
-    >
-      <Field id="token-label" label={t('令牌备注（可选）', 'Label (optional)')}>
-        <Input
-          id="token-label"
-          value={label}
-          placeholder={t('例如 CRM 生产后端、运维值班', 'e.g. CRM backend')}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </Field>
-
-      <Field id="token-role" label={t('权限角色', 'Role')}>
-        <Select
-          id="token-role"
-          aria-label={t('权限角色', 'Role')}
-          value={role}
-          onValueChange={(val) => setRole(val as TokenRoleName)}
-          options={roleOptions}
-        />
-      </Field>
-
-      {role !== 'superadmin' && (
-        <div className="grid gap-2">
-          <span className="text-[0.8125rem] font-medium text-foreground">
-            {t('授权业务分组（可多选，组内多租户 Namespace 不受限）', 'Authorized groups')}
-          </span>
-          <div className="grid max-h-44 grid-cols-2 gap-2 overflow-y-auto rounded-xl border border-solid border-border/80 bg-muted/30 p-3">
-            {groupNames.map((name) => (
-              <label
-                key={name}
-                className="flex cursor-pointer items-center gap-2 text-sm text-foreground"
-              >
-                <Checkbox
-                  checked={selectedGroups.includes(name)}
-                  onCheckedChange={(val) => toggleGroup(name, val === true)}
-                />
-                <code className="truncate text-[0.8125rem]">{name}</code>
-              </label>
-            ))}
-          </div>
-        </div>
-      )}
-    </FormDialog>
-  )
-}
-
-function RotateTokenDialog({
-  token,
-  onRotated,
-  close,
-}: {
-  token: Token
-  onRotated: (issued: Issued) => void
-  close: () => void
-}) {
-  const { t } = useUI()
-  const { pending, run } = useAction()
-  const [grace, setGrace] = useState('3600')
-
-  return (
-    <FormDialog
-      title={t('平滑轮换访问令牌', 'Rotate Access Token')}
-      description={
-        (token.label ? `${token.label} · ` : '') + (token.token_preview || short(token.id))
-      }
-      busy={pending}
-      submitLabel={t('生成新令牌', 'Rotate token')}
-      onClose={close}
-      onSubmit={(e) => {
-        e.preventDefault()
-        void run(async () => {
-          const graceSeconds = Number(grace) || 0
-          const out = await request<Issued>(
-            'tokens/' + encodeURIComponent(token.id) + '/rotate',
-            'POST',
-            graceSeconds > 0 ? { grace_seconds: graceSeconds } : undefined
-          )
-          toast.success(
-            graceSeconds > 0
-              ? t('新令牌已生成，旧令牌进入宽限期', 'Rotated with grace period')
-              : t('令牌已轮换，旧令牌已作废', 'Token rotated')
-          )
-          onRotated(out)
-        })
-      }}
-    >
-      <Field id="rotate-grace" label={t('旧令牌宽限期', 'Old token grace period')}>
-        <Select
-          id="rotate-grace"
-          aria-label={t('旧令牌宽限期', 'Old token grace period')}
-          value={grace}
-          onValueChange={setGrace}
-          options={[
-            { value: '3600', label: t('保留 1 小时（零停机推荐）', '1 hour grace (Recommended)') },
-            { value: '21600', label: t('保留 6 小时', '6 hours grace') },
-            { value: '86400', label: t('保留 24 小时', '24 hours grace') },
-            { value: '0', label: t('立即作废旧令牌', 'Expire immediately (0s)') },
-          ]}
-        />
-      </Field>
-    </FormDialog>
-  )
-}
+import { GroupDialog } from './access/group-dialog'
+import { TokenGrantDialog } from './access/token-dialog'
+import { RotateTokenDialog } from './access/rotate-dialog'
+import { AuditList } from './access/audit-list'
+import type { Issued } from './access/forms'
 
 function tokenState(x: Token): 'active' | 'grace' | 'revoked' | 'expired' {
   const now = Date.now()
@@ -602,6 +67,11 @@ function networkLabel(
 }
 
 export function Access({ hash = '' }: { hash?: string }) {
+  const { group } = useGroupScope()
+  return <AccessPanel key={group} hash={hash} />
+}
+
+function AccessPanel({ hash }: { hash: string }) {
   const { t } = useUI()
   const { session, can, isSuperadmin } = useAuth()
   const { group: selectedGroup, groups: cachedGroups } = useGroupScope()
@@ -630,8 +100,6 @@ export function Access({ hash = '' }: { hash?: string }) {
 
   const groupsQuery = useAdmin<{ groups: Group[] }>('groups', canGroups, 20000)
   const tokens = useAdmin<{ tokens: Token[] }>('tokens', tab === 'tokens' && canTokens, 20000)
-  const auditPath = selectedGroup ? 'audit?group=' + encodeURIComponent(selectedGroup) : 'audit'
-  const events = useAdmin<{ events: Audit[] }>(auditPath, tab === 'audit' && canAudit, 15000)
 
   const [search, setSearch] = useState('')
   const [creatingGroup, setCreatingGroup] = useState(false)
@@ -670,14 +138,6 @@ export function Access({ hash = '' }: { hash?: string }) {
         return !keyword || JSON.stringify(Object.values(x)).toLowerCase().includes(keyword)
       }),
     [keyword, selectedGroup, tokens.data?.tokens]
-  )
-
-  const auditRows = useMemo(
-    () =>
-      (events.data?.events ?? []).filter(
-        (x) => !keyword || JSON.stringify(Object.values(x)).toLowerCase().includes(keyword)
-      ),
-    [events.data?.events, keyword]
   )
 
   const groupColumns = useMemo<ColumnDef<Group>[]>(
@@ -915,85 +375,6 @@ export function Access({ hash = '' }: { hash?: string }) {
     [can, session.token_id, t]
   )
 
-  const auditColumns = useMemo<ColumnDef<Audit>[]>(
-    () => [
-      {
-        header: t('时间', 'Time'),
-        accessorKey: 'created_at',
-        size: 155,
-        cell: ({ row }) => date(row.original.created_at),
-      },
-      {
-        header: t('事件', 'Action'),
-        accessorKey: 'action',
-        size: 185,
-        cell: ({ row }) => <code className="whitespace-nowrap">{row.original.action}</code>,
-      },
-      {
-        header: t('分组', 'Group'),
-        accessorKey: 'group',
-        size: 120,
-        cell: ({ row }) => (row.original.group ? <code>{row.original.group}</code> : '—'),
-      },
-      {
-        header: t('操作者', 'Actor'),
-        accessorKey: 'actor',
-        size: 170,
-        cell: ({ row }) => <RecordId label={t('操作者', 'Actor')} value={row.original.actor} />,
-      },
-      {
-        header: t('目标', 'Target'),
-        accessorKey: 'target',
-        size: 180,
-        cell: ({ row }) => <RecordId label={t('目标', 'Target')} value={row.original.target} />,
-      },
-      {
-        header: t('变更内容', 'Changes'),
-        accessorKey: 'changes',
-        size: 220,
-        cell: ({ row }) => (
-          <span className="block max-w-64 truncate" title={row.original.changes || ''}>
-            {row.original.changes || row.original.replacement || '—'}
-          </span>
-        ),
-      },
-      {
-        header: t('操作', 'Actions'),
-        id: 'actions',
-        size: 112,
-        enableHiding: false,
-        cell: ({ row: { original: item } }) => (
-          <RecordDetails
-            title={t('审计详情', 'Audit details')}
-            fields={[
-              [t('时间', 'Time'), date(item.created_at)],
-              [t('事件', 'Action'), <code key="act">{item.action}</code>],
-              [t('分组', 'Group'), item.group || '—'],
-              [
-                t('操作者', 'Actor'),
-                <RecordId key="actor" full label={t('操作者', 'Actor')} value={item.actor} />,
-              ],
-              [
-                t('目标', 'Target'),
-                <RecordId key="target" full label={t('目标', 'Target')} value={item.target} />,
-              ],
-              [
-                t('请求编号', 'Request ID'),
-                item.request_id ? (
-                  <RecordId key="req" full label="Request ID" value={item.request_id} />
-                ) : (
-                  '—'
-                ),
-              ],
-              [t('变更内容', 'Changes'), item.changes || item.replacement || '—'],
-            ]}
-          />
-        ),
-      },
-    ],
-    [t]
-  )
-
   const filterBar = (
     <div className="flex flex-wrap items-center gap-3">
       <Input
@@ -1091,19 +472,7 @@ export function Access({ hash = '' }: { hash?: string }) {
 
         {canAudit && tab === 'audit' && (
           <TabsContent value="audit">
-            <DataTable<Audit>
-              title={t('审计记录', 'Audit Log')}
-              rowKey="id"
-              data={auditRows}
-              columns={auditColumns}
-              selectable
-              loading={events.isPending}
-              error={events.error instanceof Error ? events.error.message : null}
-              onRefresh={() => void refresh('audit')}
-              exportFileName="runbox_audit"
-              filters={filterBar}
-              emptyText={t('暂无审计记录', 'No audit events')}
-            />
+            <AuditList keyword={keyword} selectedGroup={selectedGroup} filterBar={filterBar} />
           </TabsContent>
         )}
       </Tabs>
@@ -1122,6 +491,7 @@ export function Access({ hash = '' }: { hash?: string }) {
 
       {editingGroup && (
         <GroupDialog
+          key={editingGroup.name}
           initial={editingGroup}
           canIssueToken={false}
           close={() => setEditingGroup(null)}
@@ -1168,6 +538,7 @@ export function Access({ hash = '' }: { hash?: string }) {
 
       {editingToken && (
         <TokenGrantDialog
+          key={editingToken.id}
           initial={editingToken}
           groups={allGroups}
           isSuperadmin={isSuperadmin}

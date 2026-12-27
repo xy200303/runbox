@@ -331,7 +331,9 @@ func (h *Handler) handleDeleteWorkspace(c *gin.Context) {
 	}
 	if h.pool != nil {
 		if hostID, prepErr := h.svc.PrepareHostIdentity(c.Request.Context(), id, false); prepErr == nil {
-			if evictErr := h.pool.EvictIdentity(c.Request.Context(), hostID.Key, hostID.UID, false); evictErr != nil {
+			evictErr := h.pool.EvictIdentity(c.Request.Context(), hostID.Key, hostID.UID, false)
+			hostID.Release()
+			if evictErr != nil {
 				httpx.Fail(c, h.log, evictErr)
 				return
 			}

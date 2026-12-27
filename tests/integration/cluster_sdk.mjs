@@ -7,7 +7,7 @@ assert.ok((await admin.getJoin()).enabled)
 
 const client = new Client({
   baseUrl: process.env.RUNBOX_URL, token: process.env.RUNBOX_TOKEN,
-  identity: 'alice', namespace: 'acme', cluster: true,
+  identity: 'alice', namespace: 'acme',
 })
 await Promise.all(Array.from({ length: 12 }, (_, i) => client.upload('node/' + i, 'node')))
 assert.equal((await client.resolve()).endpoint, process.env.WORKER_URL)

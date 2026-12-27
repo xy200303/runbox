@@ -27,7 +27,7 @@ def version_for_release(tag=None):
     checks = {
         "sdk/python/pyproject.toml": tomllib.loads(content("sdk/python/pyproject.toml"))["project"]["version"],
         "sdk/python/src/runbox/_version.py": match("sdk/python/src/runbox/_version.py", r'^__version__ = "([^"]+)"$'),
-        "sdk/node/src/index.ts": match("sdk/node/src/index.ts", r"^const VERSION = '([^']+)'$"),
+        "sdk/node/src/http.ts": match("sdk/node/src/http.ts", r"^export const VERSION = '([^']+)'$"),
         "website/src/site.ts": match("website/src/site.ts", r"^export const version = '([^']+)'$"),
         "deploy/install.sh": match("deploy/install.sh", r'^DEFAULT_VERSION="v([^"]+)"$'),
         "deploy/install.ps1": match("deploy/install.ps1", r'^\$DefaultVersion = "v([^"]+)"$'),

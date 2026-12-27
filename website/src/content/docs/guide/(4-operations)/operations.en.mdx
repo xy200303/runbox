@@ -1,13 +1,13 @@
 ---
-title: "4.2 Admin Console & Governance"
-description: Sign in to :8099/admin/, master every metric and control across all four console pages, and automate quotas, retention previews, and audit trails via AdminClient.
+title: "4.2 Admin & Governance"
+description: Sign in to :8099/admin/, master every metric and control across all four Admin pages, and automate quotas, retention previews, and audit trails via AdminClient.
 ---
 
-## 4.2.1 Console Authentication & Session Security
+## 4.2.1 Admin Authentication & Session Security
 
 <CallFlow kind="admin" lang="en" />
 
-`runboxd` serves the `/admin/` Web Console and `/admin/v1/*` management API on the same `:8099` port as `/v1/*` and `/mcp` out of the box (or on an isolated loopback/internal interface when `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` is configured). There is no separate admin password to maintain—print the Server host's Master `RUNBOX_TOKEN` and open `http://<host>:8099/admin/`:
+`runboxd` serves the `/admin/` Admin UI and `/admin/v1/*` management API on the same `:8099` port as `/v1/*` and `/mcp` out of the box (or on an isolated loopback/internal interface when `RUNBOX_ADMIN_ADDR=127.0.0.1:8100` is configured). There is no separate admin password to maintain—print the Server host's Master `RUNBOX_TOKEN` and open `http://<host>:8099/admin/`:
 
 ```bash
 # Linux / macOS

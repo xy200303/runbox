@@ -19,7 +19,7 @@ Use a new volume and a new database. Keep the previous service, its matching SDK
 
 1. Inventory callers, namespaces, identities, file paths and artifacts that must survive. Export required files using the running service before switching versions.
 2. Build the [image](deployment.md) and all clients from the same release. Start a separate instance. The root Compose file uses `runbox-workspace-v04`. For PostgreSQL, provision separate state. Leave existing database files and volume markers untouched.
-3. Inject `RUNBOX_TOKEN` for business operations. Enable the [management listener](admin-v0.4.0.zh-CN.md) separately. Keep its credentials out of application requests. Use scoped tokens for different callers.
+3. Inject `RUNBOX_TOKEN` for business operations. Enable the [management listener](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/admin-v0.4.0.zh-CN.md) separately. Keep its credentials out of application requests. Use scoped tokens for different callers.
 
 ## Admin naming
 
@@ -29,7 +29,7 @@ From v0.4.1, the source tree uses `admin/`, `make admin-build` and `make test-ad
 
 - Always send `X-Runbox-Identity`. For tenants, also send `X-Runbox-Namespace`. Omit an absent namespace. Existing scoped integrations must move the former principal value into the identity header. Preserve case and reject duplicate headers.
 - Import files under the intended identity using [relative paths](api.md). Verify downloaded bytes. The new service computes its own directory key and allocates ownership. Avoid copying old database rows, directory names or UID assignments.
-- For clusters, configure the SDK with the Controller endpoint and enable cluster mode. Verify that the backend can connect to every advertised Worker over HTTPS. [Cluster guide](cluster-v0.4.0.zh-CN.md)
+- For clusters, give the SDK the HTTPS Server origin and a token. The SDK detects Worker routing automatically. Verify that the backend can connect to every advertised Worker over HTTPS. [Cluster guide](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/cluster-v0.4.0.zh-CN.md)
 - Coordinate conflicting writes and parallelism in the calling application. Use the resource gateway for explicit budgets. Set free-space alerts before loading existing workspaces.
 
 ## Switch and recover

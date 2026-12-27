@@ -56,13 +56,13 @@ docker run --rm --network none --read-only --cpus=2 --memory=2g --pids-limit=256
   "$IMAGE" -- python3 /v/interaction_probe.py > interaction-new.json
 ```
 
-复跑性能测量时，按[单机指南](../standalone-v0.4.0.zh-CN.md#复现实测)的 Linux 容器参数，使用 tini 启动 `python3 /v/workspace_scale.py`、`python3 /v/report_probe.py` 和 `python3 /v/gateway_parallel.py --clients 8 --compare-outputs`。各脚本标准输出是对应同名 JSON。每次使用新容器，保留 2 CPU、2 GiB、1 GiB tmpfs 和 600000 inode 设置。先另存历史数据。协议、策略、集群和浏览器验证见 `tests/integration`。短测仅用于验证本轮操作的完整性及资源回收。
+复跑性能测量时，按[单机指南](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/standalone-v0.4.0.zh-CN.md#复现实测)的 Linux 容器参数，使用 tini 启动 `python3 /v/workspace_scale.py`、`python3 /v/report_probe.py` 和 `python3 /v/gateway_parallel.py --clients 8 --compare-outputs`。各脚本标准输出是对应同名 JSON。每次使用新容器，保留 2 CPU、2 GiB、1 GiB tmpfs 和 600000 inode 设置。先另存历史数据。协议、策略、集群和浏览器验证见 `tests/integration`。短测仅用于验证本轮操作的完整性及资源回收。
 
 本轮单机集成在开发镜像上只读挂载服务和 BPF 对象，运行 16 项用例，包含完整工具清单和中文编译。三份 Dockerfile 已用 `docker build --check` 验证。正式镜像构建后，运行 `make test-integration TEST_IMAGE=runbox:ci-full TEST_VARIANT=full` 核对工具清单，并分别替换为相应的 `minimal` 与 `toolbox` 镜像和参数。详情见 [image-checks.txt](data/v0.4.0/image-checks.txt)。
 
 ## 冷启动和路由缓存
 
-在仓库根目录安装本地 Python SDK，并按[集群联调指南](../cluster-v0.4.0.zh-CN.md)准备镜像。执行 `TEST_IMAGE=runbox:ci PYTHONPATH=sdk/python/src python tests/integration/route_latency.py`。脚本新建双 Worker 集群并在结束后移除测试资源。以开发镜像复测时可以传入 `RUNBOX_TEST_BINARY` 对应的 Linux 服务程序路径。程序会记录该文件的 SHA-256，使用镜像内程序时该值为空，归档前应核对实际构建产物。
+在仓库根目录安装本地 Python SDK，并按[集群联调指南](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/cluster-v0.4.0.zh-CN.md)准备镜像。执行 `TEST_IMAGE=runbox:ci PYTHONPATH=sdk/python/src python tests/integration/route_latency.py`。脚本新建双 Worker 集群并在结束后移除测试资源。以开发镜像复测时可以传入 `RUNBOX_TEST_BINARY` 对应的 Linux 服务程序路径。程序会记录该文件的 SHA-256，使用镜像内程序时该值为空，归档前应核对实际构建产物。
 
 [本轮记录](data/v0.4.0/route_latency.json)包括一次冷启动和四组独立计时，每组 32 次。冷启动从创建集群测试资源开始，包含临时证书、数据库、Redis、Controller 和两台 Worker 的初始化。Python SDK 使用同一连接池，依次解析并访问 32 个新身份，再重复访问相同身份。命令计时从显式解析后开始，包含 Worker 响应。缓存命中耗时只计算 SDK 的本地查找。Controller 的解析计数两轮分别增加 32 和 0。每组 32 个样本的 P99 对应最大值。
 
@@ -84,7 +84,7 @@ BPF_OBJECT="$PWD/output/v040-linux/policy.bpf.o" \
 
 ## v0.4.0 开发版混合负载
 
-先按[集群联调指南](../cluster-v0.4.0.zh-CN.md)准备 Linux 测试镜像、PostgreSQL 17 与 Redis 7。测试使用独立容器、临时证书和临时卷。每个 Runbox 容器限制为 1 核、384 MiB 和 160 个进程。日志按容器轮转，产物写入仓库的 `output/v040-linux/soak-*.jsonl`。运行期间保持主机唤醒和 Docker 可用。
+先按[集群联调指南](https://github.com/xy200303/runbox/blob/228df19cef3410abaec0b76d6157008eb29610ee/docs/cluster-v0.4.0.zh-CN.md)准备 Linux 测试镜像、PostgreSQL 17 与 Redis 7。测试使用独立容器、临时证书和临时卷。每个 Runbox 容器限制为 1 核、384 MiB 和 160 个进程。日志按容器轮转，产物写入仓库的 `output/v040-linux/soak-*.jsonl`。运行期间保持主机唤醒和 Docker 可用。
 
 ```sh
 make test-soak TEST_IMAGE=runbox:dev-040

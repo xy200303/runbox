@@ -22,3 +22,7 @@
 - [Historical validation](validation.md)
 
 See the [website guide](../website/README.md) to edit the public site.
+
+## Engineering
+
+- [0.6.6 技术债务治理与验证](technical-debt.zh-CN.md)

@@ -465,11 +465,10 @@ def experiment_sqlite_primary_and_migration():
 
     # Step 2: Promote the exact same data directory in-place to SQLite --role=primary, and enroll --role=worker!
     p_biz, _ = free_ports(2)
-    primary_adv = f"http://127.0.0.1:{p_biz}"
     # Reserve distinct ports for primary and worker explicitly
-    p_biz, p_adm, w_biz, w_adm = free_ports(4)
+    p_biz, p_adm, w_biz = free_ports(3)
     p_addr, p_adm_addr = f"127.0.0.1:{p_biz}", f"127.0.0.1:{p_adm}"
-    w_addr, w_adm_addr = f"127.0.0.1:{w_biz}", f"127.0.0.1:{w_adm}"
+    w_addr = f"127.0.0.1:{w_biz}"
     p_url, w_url = f"http://{p_addr}", f"http://{w_addr}"
 
     p_sock = promo_base / "p-sock"

@@ -912,3 +912,30 @@ func (d *DockerClient) ListManagedContainers(ctx context.Context, scope ...strin
 	}
 	return out, nil
 }
+
+// ContainerExited only reports a confirmed terminal state. Timeouts and daemon errors are inconclusive.
+func (d *DockerClient) ContainerExited(ctx context.Context, id string) bool {
+	if id == "" {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/containers/"+url.PathEscape(id)+"/json", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := d.http.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return true
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var info struct{ State struct{ Status string } }
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&info) != nil {
+		return false
+	}
+	return info.State.Status == "exited" || info.State.Status == "dead"
+}

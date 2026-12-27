@@ -28,12 +28,12 @@ judge_box = Client("http://127.0.0.1:8099", token="rb_4ebab153_...", identity="u
 
 ### Built-in roles & credential comparison
 
-| Role / Credential | Typical holder | Data plane (`/v1/*`, `/mcp`) | Web Console & Admin API (`/admin/*`) |
+| Role / Credential | Typical holder | Data plane (`/v1/*`, `/mcp`) | Admin UI & API (`/admin/*`) |
 | --- | --- | --- | --- |
 | `superadmin` (Master `RUNBOX_TOKEN` in `runboxd.env`) | Platform operators | Full access across all created `Groups` plus `/metrics` | Full control-plane authority (create/delete groups, global admission & retention settings, cluster node approval & Join Token) |
 | `group_admin` (`rb_<8hex>_...`) | App team leads | Full exec & file access within authorized `Groups` | Signs into `/admin/` scoped strictly to its own `Groups` (metrics, stop tasks, policies, and group sub-tokens) |
-| `group_runner` (`rb_<8hex>_...`) | Production backend `Client` | Full exec & file access within authorized `Groups` | **Blocked from `/admin/` console login** (recommended least-privilege role for backend services) |
-| `group_viewer` (incl. `RUNBOX_READONLY_TOKEN`) | On-call observers & scrapers | No exec or writes (`RUNBOX_READONLY_TOKEN` additionally permits file reads & `/metrics`) | Read-only `/admin/` console view for authorized `Groups` (overview, tasks, audit trail; all mutations disabled) |
+| `group_runner` (`rb_<8hex>_...`) | Production backend `Client` | Full exec & file access within authorized `Groups` | **Cannot sign in to Admin** (recommended least-privilege role for backend services) |
+| `group_viewer` (incl. `RUNBOX_READONLY_TOKEN`) | On-call observers & scrapers | No exec or writes (`RUNBOX_READONLY_TOKEN` additionally permits file reads & `/metrics`) | Read-only Admin access for authorized `Groups` (overview, tasks, audit trail; all mutations disabled) |
 
 ## 2.1.2 Space Configuration Parameters
 
@@ -66,7 +66,7 @@ You can manage the complete lifecycle—creating spaces, listing active tokens, 
 <Tab value="CLI">
 
 ```bash
-# View the host Master RUNBOX_TOKEN and Admin Console URL
+# View the host Master RUNBOX_TOKEN and Admin URL
 sudo runbox token
 
 # 1. Create an isolated 4C4G full-image space for BI Reporting

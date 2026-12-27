@@ -114,7 +114,7 @@ func (l *LocalNode) adoptUnassignedLocalIdentities(ctx context.Context) {
 			ns = *id.Namespace
 		}
 		rows = append(rows, Assignment{
-			Subject:   id.Key,
+			Subject: id.Key, Group: l.identities.LookupGroup(id.Key),
 			Namespace: ns,
 			NodeID:    l.nodeID,
 			Epoch:     l.epoch,
@@ -166,8 +166,11 @@ func (l *LocalNode) beatOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	l.epoch = n.Epoch
-	l.adoptUnassignedLocalIdentities(ctx)
+	// Existing local directories are adopted at startup. Replaying all
+	// identities here would re-grant leases while moves are completing.
+	if n.Epoch != l.epoch {
+		return notReady()
+	}
 
 	pending, err := l.ctrl.store.PendingAssignments(ctx, l.nodeID, l.epoch, l.boot, 256)
 	if err != nil {
@@ -263,14 +266,14 @@ func (l *LocalNode) Authorize(ctx context.Context, raw string) (context.Context,
 	return ctx, authcontract.Token{ID: p.Parent, Digest: p.Parent, Grant: grant}, nil
 }
 
-func (l *LocalNode) AuthorizeImport(ctx context.Context, raw string) (string, string, error) {
+func (l *LocalNode) AuthorizeImport(ctx context.Context, raw string) (transfercontract.Migration, error) {
 	state := l.currentSnapshot(ctx)
 	member := dto.Membership{ClusterID: l.ctrl.id, NodeID: l.nodeID, Epoch: l.epoch}
 	p, err := verifyJWT(raw, "workspace_import", state, member, l.volumeID)
 	if err != nil {
-		return "", "", err
+		return transfercontract.Migration{}, err
 	}
-	return p.Subject, p.Namespace, nil
+	return transfercontract.Migration{ID: p.ID, Subject: p.Subject, Group: p.Group, Namespace: p.Namespace}, nil
 }
 
 func (l *LocalNode) CheckTransfer(ctx context.Context, parent, subject, namespace string) error {
@@ -482,7 +485,13 @@ func (w *Worker) sync(ctx, lifecycle context.Context, received []dto.Acknowledge
 			w.pool.PublishPolicy(ctx, scope, a.Rules)
 		}
 		w.leases.Store(a.Subject, a.Namespace)
-		ack = append(ack, dto.Acknowledgement{Subject: a.Subject, Delivery: a.Delivery})
+		group := ""
+		if w.identities != nil {
+			if _, ok := w.identities.Lookup(a.Subject); ok {
+				group = w.identities.LookupGroup(a.Subject)
+			}
+		}
+		ack = append(ack, dto.Acknowledgement{Subject: a.Subject, Delivery: a.Delivery, Group: group})
 	}
 	w.current.Store(next)
 	for _, probe := range pol.Probes {
@@ -501,7 +510,7 @@ func (w *Worker) report(parent context.Context, p dto.Probe) {
 		return
 	}
 	deadline := p.Until
-	if state.until.Before(deadline) {
+	if p.Migrate == nil && state.until.Before(deadline) {
 		deadline = state.until
 	}
 	ctx, cancel := context.WithDeadline(parent, deadline)
@@ -592,16 +601,16 @@ func (w *Worker) Authorize(ctx context.Context, raw string) (context.Context, au
 	return ctx, authcontract.Token{ID: p.Parent, Digest: p.Parent, Grant: grant}, nil
 }
 
-func (w *Worker) AuthorizeImport(_ context.Context, raw string) (string, string, error) {
+func (w *Worker) AuthorizeImport(_ context.Context, raw string) (transfercontract.Migration, error) {
 	state := w.current.Load()
 	if state == nil || !state.ready || !time.Now().Before(state.until) {
-		return "", "", notReady()
+		return transfercontract.Migration{}, notReady()
 	}
 	p, err := verifyJWT(raw, "workspace_import", state, w.memberDTO(), w.local.VolumeID)
 	if err != nil {
-		return "", "", err
+		return transfercontract.Migration{}, err
 	}
-	return p.Subject, p.Namespace, nil
+	return transfercontract.Migration{ID: p.ID, Subject: p.Subject, Group: p.Group, Namespace: p.Namespace}, nil
 }
 
 func (w *Worker) CheckTransfer(_ context.Context, parent, subject, namespace string) error {
@@ -650,6 +659,18 @@ func collectProbe(
 			return dto.Report{Failed: true}
 		}
 		return dto.Report{Tasks: []sandbox.TaskInfo{row}}
+	case "abort", "activate", "retire":
+		if p.Migrate == nil {
+			return dto.Report{Failed: true}
+		}
+		x := transfercontract.Migration{ID: p.Migrate.ID, Subject: p.Migrate.Subject}
+		if p.Kind == "retire" {
+			leases.Delete(x.Subject)
+		}
+		if err := host.FinishMigration(ctx, x, p.Kind); err != nil {
+			return dto.Report{Failed: true, Error: err.Error()}
+		}
+		return dto.Report{}
 	case "migrate":
 		if p.Migrate == nil {
 			return dto.Report{Failed: true}
@@ -714,71 +735,56 @@ func collectProbe(
 }
 
 func streamWorkspaceOut(ctx context.Context, client http.Client, host transfercontract.WorkspaceHost, pool poolcontract.Manager, order dto.MigrateOrder) (int64, error) {
-	if pool != nil {
-		if err := pool.EvictIdentity(ctx, order.Subject, 0, false); err != nil {
-			return 0, err
-		}
-	}
+	x := transfercontract.Migration{ID: order.ID, Subject: order.Subject}
 	pr, pw := io.Pipe()
-	type exportOutcome struct {
-		bytes  int64
-		commit func() error
-		err    error
-	}
-	expCh := make(chan exportOutcome, 1)
-	go func() {
-		n, commit, err := host.ExportWorkspaceTar(ctx, order.Subject, pw)
-		if err != nil {
-			_ = pw.CloseWithError(err)
-			expCh <- exportOutcome{err: err}
-			return
-		}
-		_ = pw.Close()
-		expCh <- exportOutcome{bytes: n, commit: commit}
-	}()
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimRight(order.TargetEndpoint, "/")+"/cluster/v1/workspaces/import", pr)
 	if err != nil {
-		_ = pr.Close()
-		out := <-expCh
-		if out.commit != nil {
-			host.AbortExport(order.Subject)
-		}
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+order.ImportToken)
 	req.Header.Set("Content-Type", "application/gzip")
-
-	transferClient := client
-	transferClient.Timeout = 2 * time.Minute
-	resp, doErr := transferClient.Do(req)
-	out := <-expCh
-	if doErr != nil && (out.err == nil || errors.Is(out.err, io.ErrClosedPipe)) {
-		if out.commit != nil {
-			host.AbortExport(order.Subject)
+	evict := func() error {
+		if pool == nil {
+			return nil
 		}
-		return 0, doErr
+		return pool.EvictIdentity(ctx, order.Subject, 0, false)
 	}
-	if out.err != nil {
-		if resp != nil {
-			resp.Body.Close()
-		}
-		return 0, out.err
+	type outcome struct {
+		n   int64
+		err error
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	done := make(chan outcome, 1)
+	go func() {
+		n, err := host.ExportWorkspaceTar(ctx, x, pw, evict)
+		_ = pw.CloseWithError(err)
+		done <- outcome{n, err}
+	}()
+	client.Timeout = 2 * time.Minute
+	resp, sendErr := client.Do(req)
+	_ = pr.Close() // An early rejection may never consume the request body.
+	out := <-done
+	if resp != nil {
+		defer resp.Body.Close()
+	}
+	if sendErr == nil && resp.StatusCode != http.StatusOK {
 		var apiErr sandbox.Error
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&apiErr)
-		host.AbortExport(order.Subject)
+		sendErr = fmt.Errorf("destination host returned HTTP %d", resp.StatusCode)
 		if apiErr.Message != "" {
-			return 0, &apiErr
-		}
-		return 0, fmt.Errorf("destination host returned HTTP %d", resp.StatusCode)
-	}
-	if out.commit != nil {
-		if err := out.commit(); err != nil {
-			return out.bytes, err
+			sendErr = &apiErr
 		}
 	}
-	return out.bytes, nil
+	if sendErr == nil && out.err == nil {
+		var ack struct{ Imported bool }
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&ack); err != nil || !ack.Imported {
+			sendErr = errors.New("destination did not confirm staging")
+		}
+	}
+	if sendErr != nil || out.err != nil {
+		if out.err == nil {
+			sendErr = errors.Join(sendErr, host.FinishMigration(context.WithoutCancel(ctx), x, "abort"))
+		}
+		return 0, errors.Join(sendErr, out.err)
+	}
+	return out.n, nil
 }

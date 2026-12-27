@@ -16,19 +16,20 @@ the current user for development and tests; use the Docker image for any
 security-relevant check.
 
 The [website](website/README.md) uses Fumapress with Waku and Node.js 24 in CI.
-Keep each Chinese page and its English sibling (e.g. `guide/api.md` and
-`guide/api.en.md`) under `website/src/content/docs/` in sync. The
+Keep each Chinese page and its English sibling (e.g. `architecture.mdx` and
+`architecture.en.mdx`) under `website/src/content/docs/` in sync. The
 [engineering references](docs/README.md) live in `docs/`.
 
 ## Before opening a pull request
 
 ```bash
+python -m pip install ruff
 make check
 python -m pip install './sdk/python[mcp]'
 npm --prefix sdk/node ci
 make sdk-test
 make website-build
-docker build -f deploy/Dockerfile.minimal -t runbox:ci .
+docker build -f deploy/docker/Dockerfile.minimal -t runbox:ci .
 make test-integration
 make test-sdk-integration
 ```
@@ -38,17 +39,17 @@ make test-sdk-integration
 
 Security-sensitive paths have tests; please add one when you change:
 
-- `sdk/go/paths.go` — path normalization and file-name sanitization;
-- `internal/workspace/paths.go` — symlink and traversal handling;
+- `sdk/go/runbox/types.go` — path normalization and file-name sanitization;
+- `internal/shared/workspace/` — symlink and traversal handling;
 - `internal/executor/` — process credentials, environment, output caps and timeouts;
-- `internal/identity/` — allocation, persistence and recycling of UIDs;
-- `internal/runner/` — cross-package lifecycle, locking and concurrency;
-- `internal/server/` — authentication, identity and body limits.
+- `internal/daemon/module/auth/service/identity.go` — allocation, persistence and recycling of UIDs;
+- `internal/executor/service/` — cross-package lifecycle, locking and concurrency;
+- `internal/daemon/router/` — authentication, identity and body limits.
 
 ## Design constraints
 
 - The public SDK (`sdk/go/`) must not import `internal/`.
-- Keep HTTP parsing in `internal/server`. The runner coordinates identity,
+- Keep HTTP parsing in `internal/daemon/module/*/controller`. The runner coordinates identity,
   workspace and executor operations. These three packages should remain
   independent of each other.
 - Define execution settings in `config.Runner` and their defaults in
@@ -89,8 +90,24 @@ gh workflow run ci.yml --ref my-branch -f full=true
 
 ## Releases
 
-1. Set the Go, Python, Node, Admin and website versions together. Add the version section to `CHANGELOG.md`. Run `python validation/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
+1. Set the Go, Python, Node, Admin and website versions together. Add the version section to `CHANGELOG.md`. Run `python scripts/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
 2. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`.
 3. After approval, push the `vX.Y.Z` tag. Go consumers use this repository tag directly. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
 4. Review the results, including Chinese LaTeX compilation in the full image. The GitHub Release includes the changelog, PDF and report sources. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun the failed jobs.
 5. When the documentation is ready, run `gh workflow run pages.yml --ref main`.
+
+## Shared checks
+
+Edit shared image stages in `deploy/docker/Dockerfile.full`. Run
+`python scripts/check_project.py --write-dockerfiles` to regenerate the
+minimal and toolbox entry points. Commit the resulting Dockerfiles together.
+The default check also validates relative links in Markdown and MDX.
+
+Run `make check` with Go, Python 3.11+ and Ruff installed. It checks both Go
+modules, image stages, documentation links, Python lint and release versions.
+The three SDK suites read `sdk/testdata/routes.json` directly from the checkout.
+Use `make sdk-test` after installing the Python and Node SDK dependencies.
+Run `make coverage` for a fresh cross-package report. It writes two profiles
+to `output/` and counts each source block once, even if several packages
+exercise the same function. Do not combine cached profiles across revisions.
+The CI workflow is started manually.

@@ -41,7 +41,7 @@ func TestClusterSDK(t *testing.T) {
 	if cfg, err := admin.GetJoin(ctx); err != nil || !cfg.Enabled {
 		t.Fatal("join policy", err)
 	}
-	client, err := sandbox.NewClient(sandbox.ClientOptions{BaseURL: os.Getenv("RUNBOX_URL"), Token: os.Getenv("RUNBOX_TOKEN"), Cluster: true, HTTPClient: hc})
+	client, err := sandbox.NewClient(sandbox.ClientOptions{BaseURL: os.Getenv("RUNBOX_URL"), Token: os.Getenv("RUNBOX_TOKEN"), HTTPClient: hc})
 	if err != nil {
 		t.Fatal(err)
 	}

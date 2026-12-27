@@ -149,6 +149,13 @@ func TestRollbackWhenAuditFails(t *testing.T) {
 	if err := dbStore.DB().Migrator().DropTable(&database.AuditRow{}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.CreateGroup(t.Context(), root, "group-create", sandbox.GroupSpec{Name: "rollback"}); err == nil {
+		t.Fatal("group create should fail with its audit")
+	}
+	var count int64
+	if err := dbStore.DB().Table("groups").Where("name = ?", "rollback").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("group survived rollback: %d %v", count, err)
+	}
 	if _, err := s.Rotate(t.Context(), root, "rotate", bi.ID); err == nil {
 		t.Fatal("expected audit failure")
 	}
@@ -253,7 +260,7 @@ func TestStructuredTokenBitmaskGlobAndReadOnlyBootstrap(t *testing.T) {
 		t.Fatalf("ReadOnlyToken admin auth failed: %+v err=%v", roAdm, err)
 	}
 	if !s.EnforceCap(roAdm.ID, "default", contract.CapFilesRead) ||
-		!s.EnforceCap(roAdm.ID, "default", contract.CapConsoleAccess) ||
+		!s.EnforceCap(roAdm.ID, "default", contract.CapAdminAccess) ||
 		!s.EnforceCap(roAdm.ID, contract.DomainSystem, contract.CapSystemMetricsRead) {
 		t.Fatal("ReadOnlyToken missing expected read/metrics capabilities")
 	}

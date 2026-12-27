@@ -103,6 +103,10 @@ type monitorFilter struct {
 	namespaces []string // nil means all namespaces
 }
 
+func (f monitorFilter) scope() clustercontract.MonitorScope {
+	return clustercontract.MonitorScope{Groups: f.groups, Namespaces: f.namespaces}
+}
+
 func (f monitorFilter) unrestricted() bool {
 	return f.groups == nil && f.namespaces == nil
 }
@@ -283,7 +287,7 @@ func (h *Handler) clusterWorkloads(c *gin.Context, f monitorFilter, kind string)
 	if h.cluster == nil {
 		return false
 	}
-	rows, err := h.cluster.Monitor(c.Request.Context(), f.namespaces, kind)
+	rows, err := h.cluster.Monitor(c.Request.Context(), f.scope(), kind)
 	if err != nil {
 		httpx.Fail(c, h.log, unavailable())
 		return true
@@ -365,7 +369,7 @@ func (h *Handler) MonitorEvents(c *gin.Context) {
 	tok := middleware.Caller(c)
 	h.StreamSSE(c, "overview", func() (any, error) {
 		if h.cluster != nil {
-			rows, err := h.cluster.Monitor(c.Request.Context(), f.namespaces, "overview")
+			rows, err := h.cluster.Monitor(c.Request.Context(), f.scope(), "overview")
 			return rows.Overview, err
 		}
 		return h.overview(f, tok.IsSuperadmin()), nil
@@ -443,7 +447,7 @@ func (h *Handler) getIdentities(c *gin.Context) {
 		return
 	}
 	if h.cluster != nil {
-		page, err := h.cluster.Identities(c.Request.Context(), f.namespaces, after, limit)
+		page, err := h.cluster.Identities(c.Request.Context(), f.scope(), after, limit)
 		if err != nil {
 			httpx.Fail(c, h.log, unavailable())
 			return
@@ -507,7 +511,7 @@ func (h *Handler) stopTask(c *gin.Context) {
 	var task sandbox.TaskInfo
 	var err error
 	if h.cluster != nil {
-		task, err = h.cluster.StopTask(c.Request.Context(), f.namespaces, c.Param("id"), actor.ID, reqID)
+		task, err = h.cluster.StopTask(c.Request.Context(), f.scope(), c.Param("id"), actor.ID, reqID)
 	} else {
 		allowsStop := func(ns, key string) bool {
 			return f.allows(h.keyGroup(key), ns)

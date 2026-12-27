@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,7 +146,7 @@ func TestExplicitGroupsMultiTenantNamespacesAndWebSessionJWT(t *testing.T) {
 		t.Fatalf("expected 403 forbidden for cross-group access, got %v", err)
 	}
 
-	// 5. Web Console login: group_runner denied (403); group_admin receives HttpOnly JWT cookie.
+	// 5. Admin login: group_runner denied (403); group_admin receives HttpOnly JWT cookie.
 	loginReq := func(tok string) *http.Response {
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/admin/v1/session", nil)
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -160,13 +161,13 @@ func TestExplicitGroupsMultiTenantNamespacesAndWebSessionJWT(t *testing.T) {
 	rResp := loginReq(runnerCred.Token)
 	rResp.Body.Close()
 	if rResp.StatusCode != http.StatusForbidden {
-		t.Fatalf("expected group_runner console login 403, got %d", rResp.StatusCode)
+		t.Fatalf("expected group_runner Admin login 403, got %d", rResp.StatusCode)
 	}
 
 	gaResp := loginReq(groupAdminCred.Token)
 	defer gaResp.Body.Close()
 	if gaResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected group_admin console login 200, got %d", gaResp.StatusCode)
+		t.Fatalf("expected group_admin Admin login 200, got %d", gaResp.StatusCode)
 	}
 	var sessionCookie *http.Cookie
 	for _, ck := range gaResp.Cookies() {
@@ -243,7 +244,7 @@ func TestEphemeralSecretsScrubbingAndThreadClamping(t *testing.T) {
 	}
 }
 
-func TestClusterPrimaryTransparentForwardingForStandardSDK(t *testing.T) {
+func TestClusterSDKDirectAndTransparentForwarding(t *testing.T) {
 	pCfg := config.Defaults()
 	pCfg.Role = config.ServerRole
 	pCfg.Root = t.TempDir()
@@ -257,7 +258,16 @@ func TestClusterPrimaryTransparentForwardingForStandardSDK(t *testing.T) {
 	defer pStack.Close()
 
 	var pHandler http.Handler
+	var proxied, probes, resolutions atomic.Int32
 	pHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/capabilities":
+			probes.Add(1)
+		case "/v1/routes/resolve":
+			resolutions.Add(1)
+		case "/v1/path", "/v1/exec":
+			proxied.Add(1)
+		}
 		pHandler.ServeHTTP(w, r)
 	}))
 	defer pHTTP.Close()
@@ -353,7 +363,7 @@ func TestClusterPrimaryTransparentForwardingForStandardSDK(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Standard single-host SDK config (Cluster: false) calling Primary URL directly!
+	// Without explicit HTTP permission the SDK must stay on the configured origin.
 	stdClient, err := sandbox.NewClient(sandbox.ClientOptions{
 		BaseURL:  pHTTP.URL,
 		Token:    subCred.Token,
@@ -376,5 +386,52 @@ func TestClusterPrimaryTransparentForwardingForStandardSDK(t *testing.T) {
 	readBack, err := stdClient.ReadPath(ctx, sandbox.Identity{}, "hello.txt")
 	if err != nil || string(readBack) != "cluster-transparent" {
 		t.Fatalf("ReadPath via Primary transparent forwarding failed: got=%q err=%v", readBack, err)
+	}
+	if proxied.Load() != 3 || probes.Load() != 0 {
+		t.Fatalf("unexpected HTTP fallback: proxied=%d probes=%d", proxied.Load(), probes.Load())
+	}
+	// The test cluster uses plain HTTP. Only allow that transport, without forcing cluster mode.
+	auto, err := sandbox.NewClient(sandbox.ClientOptions{
+		BaseURL: pHTTP.URL, Token: subCred.Token, AllowHTTPCluster: true,
+		Identity: sandbox.GroupScopedIdentity("uni-agent", "tenant_x", "bob"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := auto.UploadBytes(ctx, "direct.txt", []byte("direct-worker")); err != nil {
+		t.Fatal(err)
+	}
+	out, err := auto.Run(ctx, sandbox.ExecRequest{Command: catCommand("direct.txt"), Timeout: 5 * time.Second})
+	if err != nil || !strings.Contains(out.Stdout, "direct-worker") {
+		t.Fatalf("direct exec: %+v err=%v", out, err)
+	}
+	data, err := auto.ReadPath(ctx, sandbox.Identity{}, "direct.txt")
+	if err != nil || string(data) != "direct-worker" {
+		t.Fatalf("direct download: %q err=%v", data, err)
+	}
+	if proxied.Load() != 3 || probes.Load() != 1 || resolutions.Load() != 1 {
+		t.Fatalf("expected direct traffic: proxied=%d probes=%d resolutions=%d", proxied.Load(), probes.Load(), resolutions.Load())
+	}
+
+	group := "other-team"
+	if _, err := adm.CreateGroup(ctx, sandbox.GroupSpec{Name: group}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := sandbox.NewClient(sandbox.ClientOptions{BaseURL: pHTTP.URL, Token: pCfg.Token, AllowHTTPCluster: true, Identity: sandbox.GroupScopedIdentity(group, "tenant_x", "bob")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.UploadBytes(ctx, "other.txt", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range []string{"uni-agent", group} {
+		ns, err := adm.ListNamespacesForGroup(ctx, &g)
+		if err != nil || len(ns) != 1 || ns[0].Identities != 1 || ns[0].Group != g || ns[0].Namespace != "tenant_x" {
+			t.Fatalf("%s namespace counts: %+v %v", g, ns, err)
+		}
+		page, err := adm.ListIdentities(ctx, sandbox.IdentityQuery{Group: &g, Limit: 1})
+		if err != nil || len(page.Identities) != 1 || page.Identities[0].Group != g || page.Next != "" {
+			t.Fatalf("%s identity page: %+v %v", g, page, err)
+		}
 	}
 }

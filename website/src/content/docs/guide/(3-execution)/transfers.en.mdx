@@ -51,13 +51,12 @@ sandbox = Client(
     identity="alice",
 )
 
-# Cluster mode: point base_url at the HTTPS controller and set cluster=True
+# Cluster mode: point base_url at the HTTPS controller
 # sandbox = Client(
 #     base_url="https://control.example.com",
 #     token=os.environ["RUNBOX_TOKEN"],
 #     namespace="acme",
 #     identity="alice",
-#     cluster=True,
 # )
 
 # 1. Issue a one-use PUT upload URL (5 MiB limit, bound to your web app origin, 60s TTL)
@@ -93,13 +92,12 @@ const sandbox = new Client({
   identity: 'alice',
 })
 
-// Cluster mode: enable cluster: true so the SDK resolves the assigned Worker automatically
+// Cluster mode: the SDK discovers the assigned Worker automatically
 // const sandbox = new Client({
 //   baseUrl: 'https://control.example.com',
 //   token: process.env.RUNBOX_TOKEN,
 //   namespace: 'acme',
 //   identity: 'alice',
-//   cluster: true,
 // })
 
 // 1. Issue a one-use PUT upload URL
@@ -141,7 +139,7 @@ func main() {
 	ctx := context.Background()
 
 	// Standalone mode: set BaseURL to the browser-facing HTTPS host (or http://127.0.0.1:8099 locally)
-	// For cluster mode, point BaseURL at the HTTPS controller and set Cluster: true
+	// For cluster mode, point BaseURL at the HTTPS controller
 	sandbox, err := runbox.NewClient(runbox.ClientOptions{
 		BaseURL:  "https://runbox.example.com",
 		Token:    os.Getenv("RUNBOX_TOKEN"),

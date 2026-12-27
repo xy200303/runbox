@@ -15,7 +15,7 @@ runbox logs -n 100     # Print the latest 100 daemon log lines (append -f to str
 
 On the client side, every HTTP response from `runboxd` includes an `X-Request-Id` header and structured JSON `{"error": {"code": "...", "message": "..."}}`. When filing an incident report, record the HTTP method, path, status code, `X-Request-Id`, timestamp, and target host URL—**never paste raw `Authorization` headers, session cookies, `rbj_...` join commands, or full presigned URL query strings into shared tickets**.
 
-## 4.4.2 Authentication & Console Session Errors
+## 4.4.2 Authentication & Admin Session Errors
 
 | Symptom | Typical Root Cause | How to Fix |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ In cluster mode, a `200 OK` from `POST /v1/routes/resolve` on the Server only me
 1. **Reachable `RUNBOX_ADVERTISE_URL`**: Check the Worker's `endpoint` in `sudo runbox status` or `:8099/admin/`. Never advertise `127.0.0.1` or an internal Docker bridge IP across hosts. Test direct reachability from the SDK host with `curl -vk https://<worker-host>:8099/health`.
 2. **Firewall & Security Groups**: Open TCP `:8099` (or your custom Worker `--port`) from your backend servers to all Workers, and open Worker-to-Worker TCP `:8099` so peer-to-peer live workspace migration can stream archives directly.
 3. **Worker TLS Certificate & SAN Match**: Over HTTPS, each Worker's TLS certificate must match its advertised hostname or IP SAN so standard TLS verification in Python, Node.js, and Go succeeds.
-4. **Internal Plain-HTTP Cluster Flag**: Cluster mode enforces `https://` by default (`cluster requires an HTTPS controller origin and token`). Inside an isolated private VPC using `http://`, pass `--allow-http` (`RUNBOX_ALLOW_HTTP_CLUSTER=true`) when initializing/joining nodes **and** enable `allow_http_cluster=True` (Python), `allowHttpCluster: true` (Node.js), or `AllowHTTPCluster: true` (Go) in the SDK `Client`.
+4. **Internal Plain-HTTP Cluster Flag**: The SDK uses the configured Server for plain HTTP by default. To allow direct HTTP routing inside an isolated test network, pass `--allow-http` (`RUNBOX_ALLOW_HTTP_CLUSTER=true`) when initializing/joining nodes **and** enable `allow_http_cluster=True` (Python), `allowHttpCluster: true` (Node.js), or `AllowHTTPCluster: true` (Go) in the SDK `Client`.
 
 ## 4.4.7 Browser Presigned CORS & Transfer Errors
 

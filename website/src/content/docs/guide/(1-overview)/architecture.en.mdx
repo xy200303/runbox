@@ -14,7 +14,7 @@ Everything in Runbox revolves around four clear building blocks:
 1. **`Group` (Business Group)**: The physical container-pool and storage boundary (`X-Runbox-Group`, default `default`). Distinct backend apps can create groups like `uni-agent` or `leap-crm` with dedicated container pools, images, CPU/RAM caps, host directories, and egress modes (`public_only` by default); services targeting the same `Group` share its pool. Targeting an uncreated group returns `404 group_not_found`.
 2. **`Namespace` & `Identity` (Multi-Tenancy & User Workspace)**: Inside a group, tokens never hard-lock `namespace`. Multi-tenant SaaS apps pass any tenant `namespace` (`tenant_a`, `tenant_b`) alongside user `identity`; Runbox assigns each identity a dedicated Linux UID (`20000–62000`) and a `0700` directory so files stay intact across sessions.
 3. **`RUNBOX_TOKEN` & `rb_<8hex>` Scoped Sub-Tokens**: Start with one Master Key and mint `rb_<8hex>_<secret>` role-scoped tokens online (lock-free `< 15 ns` bitmask + precompiled `glob` checks, zero-downtime grace-period rotation, instant revocation, optional `RUNBOX_READONLY_TOKEN`, and a separate `rbj_...` cluster Join Token). Single-group tokens auto-resolve their bound `Group` without extra caller headers.
-4. **Unified port `:8099` dual-channel**: Host `runboxd` listens on a single `:8099` port serving `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console. Internally it splits traffic into two fast lanes: file uploads, downloads, archives, and presigned URLs read and write directly on host disk without waking sleeping containers; commands, interpreter sessions, PTY terminals, and `/mcp` stream with zero published container ports into `runbox-exec` over a bind-mounted `0700` `exec.sock` on Linux or a multiplexed Docker Engine `vsock` stream on Windows and macOS.
+4. **Unified port `:8099` dual-channel**: Host `runboxd` listens on a single `:8099` port serving `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Admin UI. Internally it splits traffic into two fast lanes: file uploads, downloads, archives, and presigned URLs read and write directly on host disk without waking sleeping containers; commands, interpreter sessions, PTY terminals, and `/mcp` stream with zero published container ports into `runbox-exec` over a bind-mounted `0700` `exec.sock` on Linux or a multiplexed Docker Engine `vsock` stream on Windows and macOS.
 
 ## 1.2.2 Single-Host Dual Channel & Container Pool
 
@@ -45,7 +45,7 @@ When workspaces or concurrent containers outgrow a single machine, join addition
 
 | Question | Single Host (`server`) | Multi-Host Cluster (`server` + `worker`) |
 | --- | --- | --- |
-| Where does the SDK connect? | Directly to `:8099` on that host | Zero SDK param changes required (Server streams requests transparently to the assigned Worker), or enable `cluster=true` for direct cached Worker `:8099` routing |
+| Where does the SDK connect? | Directly to `:8099` on that host | Set the HTTPS Server origin and token. The SDK discovers routing and connects directly to the assigned Worker. |
 | Where do files live? | Local host volume or per-space `workspace_dir` | Local persistent volume on the assigned host |
 | Where is metadata stored? | Built-in SQLite (PostgreSQL optional) | Built-in SQLite on a single `server`; PostgreSQL for multi-server HA |
 | How are routes & limits cached? | In-process memory (Redis optional) | In-process memory on a single `server`; Redis for multi-server HA |
@@ -152,7 +152,7 @@ Always back up each host's workspace volume (`<RUNBOX_ROOT>/workspaces` plus cus
 
 ## 1.2.8 Source Module Organization
 
-Follow a request through the codebase using this layout guide. `runboxd` is written in Go with the React Admin Console embedded into the binary.
+Follow a request through the codebase using this layout guide. `runboxd` is written in Go with the React Admin UI embedded into the binary.
 
 | Responsibility | Repository path |
 | --- | --- |

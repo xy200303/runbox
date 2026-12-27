@@ -995,7 +995,7 @@ curl -fsS -X DELETE "$url/nodes/node_worker_01" "${auth[@]}"
 
 ---
 
-## 5.2.7 控制台浏览器会话接口
+## 5.2.7 管理台浏览器会话接口
 
 当 `RUNBOX_ADMIN_UI_ENABLED=true`（默认开启）时，内置的 `/admin/` 网页管理后台通过这组同源会话接口将用户输入的管理密钥兑换为短期 `HttpOnly` Cookie，从而避免在浏览器 `localStorage` 中持久化明文密钥。后端服务自动化集成时请直接使用上方的 Bearer Token，无需调用本节接口。
 

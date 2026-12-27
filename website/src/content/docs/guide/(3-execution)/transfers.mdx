@@ -51,13 +51,12 @@ sandbox = Client(
     identity="alice",
 )
 
-# 集群模式：base_url 填控制面 HTTPS 地址并开启 cluster=True，SDK 自动向归属 Worker 签发链接
+# 集群模式：base_url 填控制面 HTTPS 地址，SDK 自动向归属 Worker 申请链接
 # sandbox = Client(
 #     base_url="https://control.example.com",
 #     token=os.environ["RUNBOX_TOKEN"],
 #     namespace="acme",
 #     identity="alice",
-#     cluster=True,
 # )
 
 # 1. 签发单次上传链接（限制最大 5 MiB，绑定前端域名，60 秒有效）
@@ -93,13 +92,12 @@ const sandbox = new Client({
   identity: 'alice',
 })
 
-// 集群模式：开启 cluster: true，SDK 自动解析归属 Worker 并返回该 Worker 的直传 URL
+// 集群模式：SDK 自动解析归属 Worker 并返回该 Worker 的直传 URL
 // const sandbox = new Client({
 //   baseUrl: 'https://control.example.com',
 //   token: process.env.RUNBOX_TOKEN,
 //   namespace: 'acme',
 //   identity: 'alice',
-//   cluster: true,
 // })
 
 // 1. 签发单次 PUT 上传链接
@@ -141,7 +139,7 @@ func main() {
 	ctx := context.Background()
 
 	// 单机模式：BaseURL 填浏览器可达的宿主机 HTTPS 地址（本机联调可用 http://127.0.0.1:8099）
-	// 集群模式只需将 BaseURL 设为控制面 HTTPS 地址，并加上 Cluster: true
+	// 集群模式只需将 BaseURL 设为控制面 HTTPS 地址
 	sandbox, err := runbox.NewClient(runbox.ClientOptions{
 		BaseURL:  "https://runbox.example.com",
 		Token:    os.Getenv("RUNBOX_TOKEN"),

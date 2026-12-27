@@ -67,6 +67,7 @@ fuzz:
 
 vet:
 	$(GO) vet ./...
+	cd sdk/go && $(GO) vet ./...
 
 fmt:
 	gofmt -w .
@@ -74,7 +75,19 @@ fmt:
 fmt-check:
 	test -z "$$(gofmt -l .)"
 
-check: fmt-check vet test-race
+.PHONY: coverage check-project
+coverage:
+	mkdir -p output
+	$(GO) test -count=1 -coverpkg=./internal/...,./cmd/...,./admin -coverprofile=output/server.out ./...
+	cd sdk/go && $(GO) test -count=1 -coverprofile=../../output/sdk.out ./...
+	python scripts/summarize_go_coverage.py output/server.out output/sdk.out
+
+check-project:
+	python scripts/check_project.py
+	python scripts/verify_release.py
+	ruff check sdk/python tests scripts
+
+check: check-project fmt-check vet test-race
 
 # Local development: no token, data under ./.runbox. Never expose this mode.
 run: build

@@ -183,7 +183,7 @@ func (a *Access) Authorize(purpose, permission string) gin.HandlerFunc {
 					return
 				}
 				if permission != "" {
-					sys, obj, act, ok := authcontract.PermissionToCasbin(permission)
+					sys, obj, act, ok := authcontract.PermissionAction(permission)
 					dom := grp.Name
 					if sys {
 						dom = authcontract.DomainSystem
@@ -237,7 +237,7 @@ func (a *Access) enforceAdminPermission(tok authcontract.Token, permission strin
 	if tok.IsSuperadmin() {
 		return true
 	}
-	sys, obj, act, ok := authcontract.PermissionToCasbin(permission)
+	sys, obj, act, ok := authcontract.PermissionAction(permission)
 	if !ok {
 		return tok.Has(permission)
 	}

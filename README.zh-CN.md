@@ -35,7 +35,7 @@ Runbox 是一个可自托管的 AI Agent 代码沙箱，支持 Linux、macOS 与
 | **API Key 留在容器环境或被日志泄露** | 密钥写进容器环境变量长期驻留，Agent 跑一句 `env` 或报错栈就会把明文打印回前端和日志 | **单次执行级临时内存 `secrets` + 输出自动脱敏**。密钥只注入当次子进程内存、不落盘不驻留；`stdout`、流式事件与后台任务日志一旦出现密钥明文自动抹除为 `***` |
 | **断网没法调模型，开网又打穿内网与云元数据** | `--network=none` 连外部 API 和包源都访问不了；普通桥接开网又让容器能扫内网数据库与 `169.254.169.254` 云凭据 | **默认 `public_only` 安全出网**。容器启动时由内核路由直接封锁 `RFC1918` 私有网段与 `169.254.0.0/16` 云元数据，并在就绪前永久卸载 `CAP_NET_ADMIN`；按分组可切 `public_only` / `none` / `full` |
 | **跑 PyTorch / 浏览器莫名崩溃，被杀只给 `exit 137`** | Docker 默认 `64 MiB` `/dev/shm` 直接爆共享内存；NumPy / OpenBLAS 按宿主机总核数抢线程互卡；被杀分不清超时还是 OOM | **AI 负载开箱调优 + 结构化死因诊断**。按容器内存自动扩容 `/dev/shm`、默认收敛科学计算库线程数、挂载 `/proc` `hidepid=2` 防跨用户窥探，直接返回 `termination_reason`（`oom_killed` / `timeout` / `pids_limit` / `canceled`） |
-| **云沙箱按秒计费贵，自建又要搭 K8s / microVM 全家桶** | 公有云沙箱冷启动慢、大文件反复走公网且数据出境难；自建方案强依赖裸金属 KVM、K8s 与外部数据库 | **单二进制三端自托管 + 裸盘直传双通道**。Linux / macOS / Windows 一条命令装好即带内置 SQLite 与 `/admin/` 控制台；热容器短命令中位 **3.09 ms**，大文件直写宿主机裸盘（单流下载 **1047.5 MiB/s**）且不唤醒休眠容器 |
+| **云沙箱按秒计费贵，自建又要搭 K8s / microVM 全家桶** | 公有云沙箱冷启动慢、大文件反复走公网且数据出境难；自建方案强依赖裸金属 KVM、K8s 与外部数据库 | **单二进制三端自托管 + 裸盘直传双通道**。Linux / macOS / Windows 一条命令装好即带内置 SQLite 与 `/admin/` 管理台；热容器短命令中位 **3.09 ms**，大文件直写宿主机裸盘（单流下载 **1047.5 MiB/s**）且不唤醒休眠容器 |
 
 ## 一键安装
 
@@ -158,15 +158,15 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.5-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.5-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.5` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.6-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.6-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.6` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
 ## 运维与集群扩容
 
-Runbox 只有 `server`（主节点）和 `worker`（计算从节点）两种角色。装好默认是单机 `server`，需要横向扩容时执行 `runbox cluster init --advertise https://box1.example.com:8099 --restart` 即可开启从节点接入，主节点不想跑容器可执行 `runbox schedule off`。计算机器通过 `runbox join` 加入后，SDK 会直接与归属节点传输文件与执行流；维护机器时可用 `runbox relocate` 在节点间在线流式热迁移工作区。[集群部署指南](https://runbox.xyun.dev/guide/cluster)
+Runbox 只有 `server`（主节点）和 `worker`（计算从节点）两种角色。装好默认是单机 `server`，需要横向扩容时执行 `runbox cluster init --advertise https://box1.example.com:8099 --restart` 即可开启从节点接入，主节点不想跑容器可执行 `runbox schedule off`。计算机器通过 `runbox join` 加入后，业务端只需提供主节点的 HTTPS 地址、Token 和身份。SDK 自动识别集群，直连工作区归属节点上传文件、执行命令和下载结果。维护机器时可用 `runbox relocate` 在节点间在线流式热迁移工作区。[集群部署指南](https://runbox.xyun.dev/guide/cluster)
 
 ## 性能与使用边界
 

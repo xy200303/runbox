@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -52,6 +51,7 @@ type nodeRow struct {
 func (nodeRow) TableName() string { return "nodes" }
 
 type assignmentRow struct {
+	Group        string `gorm:"column:group_name;index;not null;default:''"`
 	Delivery     string `json:"delivery"`
 	PolicyFailed bool   `json:"-"`
 	Subject      string `gorm:"primaryKey;size:64"`
@@ -126,6 +126,7 @@ func toNodeMeta(r nodeRow) service.NodeMeta {
 
 func toAssignment(r assignmentRow) service.Assignment {
 	return service.Assignment{
+		Group:        r.Group,
 		Delivery:     r.Delivery,
 		PolicyFailed: r.PolicyFailed,
 		Subject:      r.Subject,
@@ -159,7 +160,7 @@ func HasWorkerMemberTable(dbStore *database.Store) bool {
 }
 
 func (s *Store) LoadOrInitCluster(ctx context.Context, initFn func() (service.ClusterMeta, error)) (service.ClusterMeta, error) {
-	if err := s.db.WithContext(ctx).AutoMigrate(&clusterRow{}, &nodeRow{}, &assignmentRow{}, &database.AuditRow{}); err != nil {
+	if err := s.db.WithContext(ctx).AutoMigrate(&clusterRow{}, &nodeRow{}, &assignmentRow{}, &migrationRow{}, &database.AuditRow{}); err != nil {
 		return service.ClusterMeta{}, errors.New("cluster schema migration failed")
 	}
 	var cl clusterRow
@@ -435,6 +436,7 @@ func (s *Store) AdoptAssignments(ctx context.Context, rows []service.Assignment)
 	var adopted []service.Assignment
 	for _, a := range rows {
 		r := assignmentRow{
+			Group:     a.Group,
 			Subject:   a.Subject,
 			Namespace: a.Namespace,
 			NodeID:    a.NodeID,
@@ -442,9 +444,20 @@ func (s *Store) AdoptAssignments(ctx context.Context, rows []service.Assignment)
 			Delivery:  a.Delivery,
 			Receipt:   a.Receipt,
 		}
-		if db.Clauses(clause.OnConflict{DoNothing: true}).Create(&r).Error == nil {
-			adopted = append(adopted, a)
+		res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&r)
+		if res.Error != nil {
+			continue
 		}
+		if res.RowsAffected == 0 {
+			owner, err := s.GetNodeAssignment(ctx, a.Subject, a.NodeID)
+			if err != nil || owner.Epoch != a.Epoch {
+				continue
+			}
+			if owner.Group == "" && s.BindAssignmentGroup(ctx, a.Subject, a.Group) != nil {
+				continue
+			}
+		}
+		adopted = append(adopted, a)
 	}
 	return adopted
 }
@@ -482,16 +495,21 @@ func (s *Store) UpdateHeartbeat(ctx context.Context, id, rawDigest, volumeID, en
 		if len(acks) > 0 {
 			type batch struct {
 				delivery string
+				group    string
 				failed   bool
 			}
 			groups := map[batch][]string{}
 			for _, ack := range acks {
-				k := batch{ack.Delivery, ack.Failed}
+				k := batch{ack.Delivery, ack.Group, ack.Failed}
 				groups[k] = append(groups[k], ack.Subject)
 			}
 			for k, subjects := range groups {
+				updates := map[string]any{"receipt": boot, "policy_failed": k.failed}
+				if k.group != "" {
+					updates["group_name"] = gorm.Expr("CASE WHEN group_name = '' THEN ? ELSE group_name END", k.group)
+				}
 				if err := tx.Model(&assignmentRow{}).Where("node_id = ? AND epoch = ? AND delivery = ? AND subject IN ?", n.ID, n.Epoch, k.delivery, subjects).
-					Updates(map[string]any{"receipt": boot, "policy_failed": k.failed}).Error; err != nil {
+					Updates(updates).Error; err != nil {
 					return err
 				}
 			}
@@ -536,7 +554,7 @@ func (s *Store) AckLocalAssignment(ctx context.Context, subject, nodeID, boot st
 		Updates(map[string]any{"receipt": boot, "policy_failed": failed}).Error
 }
 
-func (s *Store) FindOrCreateAssignment(ctx context.Context, sub, ns, chosenNodeID string) (service.Assignment, error) {
+func (s *Store) FindOrCreateAssignment(ctx context.Context, sub, group, ns, chosenNodeID string) (service.Assignment, error) {
 	var found assignmentRow
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var n nodeRow
@@ -546,13 +564,18 @@ func (s *Store) FindOrCreateAssignment(ctx context.Context, sub, ns, chosenNodeI
 		if n.Status != service.Ready || n.LeaseUntil == nil || !n.LeaseUntil.After(time.Now()) {
 			return sandbox.NewError(503, "cluster_unavailable", "cluster state unavailable")
 		}
-		a := assignmentRow{Subject: sub, Namespace: ns, NodeID: n.ID, Epoch: n.Epoch, Delivery: rand.Text()}
+		a := assignmentRow{Subject: sub, Group: group, Namespace: ns, NodeID: n.ID, Epoch: n.Epoch, Delivery: rand.Text()}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&a).Error; err != nil {
 			return err
 		}
 		return tx.First(&found, "subject = ?", sub).Error
 	})
 	return toAssignment(found), err
+}
+
+// Only fill missing metadata on upgraded assignments. Never change a known group.
+func (s *Store) BindAssignmentGroup(ctx context.Context, subject, group string) error {
+	return s.db.WithContext(ctx).Model(&assignmentRow{}).Where("subject = ? AND group_name = ''", subject).Update("group_name", group).Error
 }
 
 func (s *Store) GetAssignment(ctx context.Context, sub string) (service.Assignment, error) {
@@ -592,37 +615,6 @@ func (s *Store) ListNodeAssignments(ctx context.Context, sourceNodeID, identityH
 	return out, nil
 }
 
-func (s *Store) CutoverAssignment(ctx context.Context, subject, srcNodeID, dstNodeID, dstEpoch, actor, requestID string, migratedBytes int64) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var cur assignmentRow
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&cur, "subject = ?", subject).Error; err != nil {
-			return err
-		}
-		if cur.NodeID != srcNodeID {
-			return nil
-		}
-		cur.NodeID = dstNodeID
-		cur.Epoch = dstEpoch
-		cur.Receipt = ""
-		cur.Delivery = rand.Text()
-		cur.PolicyFailed = false
-		if err := tx.Save(&cur).Error; err != nil {
-			return err
-		}
-		ev := database.AuditRow{
-			Actor:     actor,
-			RequestID: requestID,
-			Action:    "workspace.migrate",
-			Target:    subject,
-			Changes:   fmt.Sprintf("from=%s to=%s bytes=%d", srcNodeID, dstNodeID, migratedBytes),
-		}
-		if cur.Namespace != "" {
-			ev.Namespaces = []string{cur.Namespace}
-		}
-		return database.RecordAudit(tx, ev)
-	})
-}
-
 func (s *Store) InvalidateAssignments(ctx context.Context, t admission.Scope) error {
 	q := s.db.WithContext(ctx).Model(&assignmentRow{})
 	switch {
@@ -636,27 +628,30 @@ func (s *Store) InvalidateAssignments(ctx context.Context, t admission.Scope) er
 	return q.Updates(map[string]any{"receipt": "", "delivery": rand.Text(), "policy_failed": false}).Error
 }
 
-func (s *Store) scopedAssignments(ctx context.Context, scope []string) *gorm.DB {
+func (s *Store) scopedAssignments(ctx context.Context, scope service.MonitorScope) *gorm.DB {
 	q := s.db.WithContext(ctx).Model(&assignmentRow{})
-	if scope != nil {
-		q = q.Where("namespace IN ?", scope)
+	if scope.Groups != nil {
+		q = q.Where("group_name IN ?", scope.Groups)
+	}
+	if scope.Namespaces != nil {
+		q = q.Where("namespace IN ?", scope.Namespaces)
 	}
 	return q
 }
 
-func (s *Store) NamespaceAssignmentCounts(ctx context.Context, scope []string) ([]service.NamespaceNodeCount, error) {
+func (s *Store) NamespaceAssignmentCounts(ctx context.Context, scope service.MonitorScope) ([]service.NamespaceNodeCount, error) {
 	var counts []service.NamespaceNodeCount
-	err := s.scopedAssignments(ctx, scope).Select("node_id, epoch, namespace, COUNT(*) AS total").Group("node_id, epoch, namespace").Scan(&counts).Error
+	err := s.scopedAssignments(ctx, scope).Select("node_id, epoch, group_name, namespace, COUNT(*) AS total").Group("node_id, epoch, group_name, namespace").Scan(&counts).Error
 	return counts, err
 }
 
-func (s *Store) DistinctAssignedTargets(ctx context.Context, scope []string) ([]service.NodeEpochTarget, error) {
+func (s *Store) DistinctAssignedTargets(ctx context.Context, scope service.MonitorScope) ([]service.NodeEpochTarget, error) {
 	var targets []service.NodeEpochTarget
 	err := s.scopedAssignments(ctx, scope).Distinct("node_id", "epoch").Find(&targets).Error
 	return targets, err
 }
 
-func (s *Store) AssignmentsForSubjects(ctx context.Context, scope, subjects []string) (map[string]service.Assignment, error) {
+func (s *Store) AssignmentsForSubjects(ctx context.Context, scope service.MonitorScope, subjects []string) (map[string]service.Assignment, error) {
 	out := make(map[string]service.Assignment, len(subjects))
 	for batch := range slices.Chunk(subjects, 500) {
 		var rows []assignmentRow
@@ -670,7 +665,7 @@ func (s *Store) AssignmentsForSubjects(ctx context.Context, scope, subjects []st
 	return out, nil
 }
 
-func (s *Store) AssignmentPage(ctx context.Context, scope []string, after string, limit int) ([]service.Assignment, error) {
+func (s *Store) AssignmentPage(ctx context.Context, scope service.MonitorScope, after string, limit int) ([]service.Assignment, error) {
 	q := s.scopedAssignments(ctx, scope)
 	if after != "" {
 		q = q.Where("subject > ?", after)
@@ -686,7 +681,7 @@ func (s *Store) AssignmentPage(ctx context.Context, scope []string, after string
 	return out, nil
 }
 
-func (s *Store) FindScopedAssignment(ctx context.Context, scope []string, subject, nodeID string) (service.Assignment, error) {
+func (s *Store) FindScopedAssignment(ctx context.Context, scope service.MonitorScope, subject, nodeID string) (service.Assignment, error) {
 	var r assignmentRow
 	err := s.scopedAssignments(ctx, scope).Where("subject = ? AND node_id = ?", subject, nodeID).First(&r).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

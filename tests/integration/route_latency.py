@@ -43,7 +43,7 @@ def measure():
         eventually(lambda: len(c.nodes()) == 2 and all(n["status"] == "ready" for n in c.nodes()))
         boot = elapsed(started)
         os.environ["SSL_CERT_FILE"] = str(c.cert_file)
-        client = stack.enter_context(Client(c.url("controller"), BUSINESS, cluster=True))
+        client = stack.enter_context(Client(c.url("controller"), BUSINESS))
         def totals():
             return int(c.metrics("controller", BUSINESS)["runbox_routes_resolved_total"])
 

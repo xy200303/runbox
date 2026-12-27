@@ -1,6 +1,6 @@
 # Validation
 
-Use the [v0.4.0 measurement and reproduction guide](../docs/benchmarks/README.md) for current results, source data and the report. The active measurement scripts are `workspace_scale.py`, `report_probe.py` and `gateway_parallel.py`. See [integration tests](../tests/integration/) for current service and SDK checks.
+Use the [v0.4.0 measurement and reproduction guide](../../docs/benchmarks/README.md) for current results, source data and the report. The active measurement scripts are `workspace_scale.py`, `report_probe.py` and `gateway_parallel.py`. See [integration tests](../../tests/integration/) for current service and SDK checks.
 
 ## Historical validation
 
@@ -20,10 +20,10 @@ docker run -d --name rb -p 8099:8099 \
   -e RUNBOX_API_KEY=test-key-123 -e RUNBOX_UID_MAX=40000 \
   -v rb-data:/workspace xy200303/runbox:latest
 
-RB_PORT=8099 RB_KEY=test-key-123 python validation/rbtest.py security
-RB_PORT=8099 RB_CONTAINER=rb     python validation/deep.py
-RB_PORT=8099                     python validation/obfuscation.py
-RB_PORT=8099                     python validation/rbtest.py perf
+RB_PORT=8099 RB_KEY=test-key-123 python scripts/benchmarks/rbtest.py security
+RB_PORT=8099 RB_CONTAINER=rb     python scripts/benchmarks/deep.py
+RB_PORT=8099                     python scripts/benchmarks/obfuscation.py
+RB_PORT=8099                     python scripts/benchmarks/rbtest.py perf
 ```
 
 `deep.py` shells out to `docker exec <container> cat /etc/hostname` for the

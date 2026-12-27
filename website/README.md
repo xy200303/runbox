@@ -16,7 +16,7 @@ npm run dev
 - 新增页面时同步修改 [中文导航](src/content/docs/meta.json) 和 [英文导航](src/content/docs/meta.en.json)。侧边栏、语言切换与全文搜索由 [press.config.tsx](press.config.tsx) 配置。按 `Ctrl K` 或 `⌘ K` 搜索当前语言的文档。
 - [元数据](src/metadata.ts) 包括分享卡片与 JSON-LD。Fumapress 生成规范网址、语言关联、站点地图、逐页 Markdown 和全文文件。构建时[补充双语索引和报告来源](scripts/prepare-site.mjs)。[search.json](src/pages/_api/search.json.ts) 继续为原有客户端提供页面与章节链接。
 
-[工作原理](src/content/docs/guide/architecture.mdx) 用 [Architecture.tsx](src/components/Architecture.tsx) 展示单机、集群和编译过程，用 [CallFlow.tsx](src/components/CallFlow.tsx) 展示集群路由、Admin 和网页直传时序。修改图时同步核对中文、英文、窄屏列表与 Markdown 导出。
+[工作原理](src/content/docs/guide/%281-overview%29/architecture.mdx) 用 [Architecture.tsx](src/components/Architecture.tsx) 展示单机、集群和编译过程，用 [CallFlow.tsx](src/components/CallFlow.tsx) 展示集群路由、Admin 和网页直传时序。修改图时同步核对中文、英文、窄屏列表与 Markdown 导出。
 
 ## 更新测试报告
 

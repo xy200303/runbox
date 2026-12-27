@@ -16,7 +16,7 @@ Cluster Worker nodes (`RUNBOX_ROLE=worker`) and anonymous development instances 
 ### Two Authentication Modes
 
 1. **API & SDK Callers (Bearer Token)**: Send `` `Authorization: Bearer <token>` `` using either the Master `RUNBOX_TOKEN` (which holds every data-plane and management permission across all namespaces) or a least-privilege `purpose: "admin"` token created via `POST /admin/v1/tokens`. Never attach `X-Runbox-Identity` to `/admin/v1/*` requests.
-2. **Web Console Browser Sessions (Cookie + CSRF)**: Logging in via `POST /admin/v1/session` sets a 15-minute `HttpOnly; SameSite=Strict` cookie (`__Host-runbox` over HTTPS, `runbox_session` over HTTP). Every non-`GET` / `HEAD` request authenticated by cookie must include a matching same-origin `Origin` header and the `X-CSRF-Token` header returned at login.
+2. **Admin UI Browser Sessions (Cookie + CSRF)**: Logging in via `POST /admin/v1/session` sets a 15-minute `HttpOnly; SameSite=Strict` cookie (`__Host-runbox` over HTTPS, `runbox_session` over HTTP). Every non-`GET` / `HEAD` request authenticated by cookie must include a matching same-origin `Origin` header and the `X-CSRF-Token` header returned at login.
 
 ### Admin Permission Scopes
 
@@ -991,9 +991,9 @@ curl -fsS -X DELETE "$url/nodes/node_worker_01" "${auth[@]}"
 
 ---
 
-## 5.2.7 Web Console Session Endpoints
+## 5.2.7 Admin UI Session Endpoints
 
-When `RUNBOX_ADMIN_UI_ENABLED=true` (default), the built-in `/admin/` web console exchanges an admin or Master token for a short-lived `HttpOnly` session cookie so plaintext tokens never sit in browser `localStorage`. Backend scripts and SDKs should authenticate directly with Bearer tokens instead of calling `/admin/v1/session`.
+When `RUNBOX_ADMIN_UI_ENABLED=true` (default), the built-in `/admin/` Admin UI exchanges an admin or Master token for a short-lived `HttpOnly` session cookie so plaintext tokens never sit in browser `localStorage`. Backend scripts and SDKs should authenticate directly with Bearer tokens instead of calling `/admin/v1/session`.
 
 | Method | Path | Required Credentials & Headers | Success Status | Description |
 | --- | --- | --- | --- | --- |

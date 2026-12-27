@@ -12,7 +12,7 @@ const pages = JSON.parse(read('search.json')).filter(page => !page.href.includes
 const overview = [
   '# Runbox', '',
   '> ' + home.en.description, '',
-  `Version ${version}. Single port :8099 serves sandbox data APIs (/v1/*, /mcp, presigned transfers) and the /admin/ Web Console. Workloads isolate across three tiers: Group (physical container pool, image, quotas, and public_only/none/full egress), Namespace (unrestricted multi-tenant logical partition), and Identity (dedicated Linux UID + 0700 workspace). Lock-free rb_<8hex>_<secret> tokens support 4 built-in roles and zero-downtime grace-period rotation, while single-host and multi-host clusters share identical SDK initialization.`,
+  `Version ${version}. Single port :8099 serves sandbox data APIs (/v1/*, /mcp, presigned transfers) and the /admin/ Admin UI. Workloads isolate across three tiers: Group (physical container pool, image, quotas, and public_only/none/full egress), Namespace (unrestricted multi-tenant logical partition), and Identity (dedicated Linux UID + 0700 workspace). Lock-free rb_<8hex>_<secret> tokens support 4 built-in roles and zero-downtime grace-period rotation, while single-host and multi-host clusters share identical SDK initialization.`,
   'Official SDKs are available for Python (runbox-sdk), Node.js (runbox-sdk), and pure Go (github.com/xy200303/runbox/sdk/go/runbox), alongside HTTP, WebSocket PTY, and Streamable HTTP MCP (/mcp).',
 ]
 const references = [

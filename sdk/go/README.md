@@ -33,6 +33,12 @@ sdk/go/
 
 ## Quick start
 
+Use the same client for single hosts and clusters. With a token and an HTTPS Server origin,
+the SDK checks `GET /v1/capabilities` on the first sandbox request and caches the result for one minute.
+When `features.routes` is true, it resolves the assigned Worker and sends commands and files directly
+to that host. Set `DisableDirect: true` if your backend can reach only the Server.
+Plain HTTP Worker routing requires `AllowHTTPCluster: true` and should be limited to trusted test networks.
+
 Both `Client` and `AdminClient` connect to Runbox's unified `:8099` port. Reuse one `*runbox.Client` across goroutines and derive per-user handles with `WithIdentity`:
 
 ```go

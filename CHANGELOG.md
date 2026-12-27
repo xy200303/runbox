@@ -1,16 +1,25 @@
 # Changelog
 
+## 0.6.6 — 2026-12-27
+
+- Go, Python and Node clients discover cluster mode automatically and connect directly to Workers. Explicit proxy mode remains available. Concurrent calls share reusable routes only.
+- Workspace moves now stage and verify the archive, record the ownership change and audit atomically, and activate the target before removing the source. The controller retries interrupted decisions. Upgrade the Server and Workers together before migrating workspaces.
+- Group and Namespace filters now apply together before cluster aggregation and pagination. Existing assignments acquire their group from identity records or verified route requests.
+- Keep containers when activity is unknown, recheck activity before eviction and release empty slots.
+- Standardize Admin naming, split the access management UI, CLI, Node client, storage and container pool into smaller modules, and consolidate permission definitions.
+- Add shared SDK contract fixtures, failure regressions, documentation and Docker stage checks. CI and releases remain manually triggered.
+
 ## 0.6.5 — 2026-12-26
 
 - Introduce 3-tier **`Group -> Namespace -> Identity`** isolation and a **lock-free infrastructure authorization engine** (`sync/atomic.Pointer` snapshot + compile-time `CapMask uint64` bitflags + precompiled `gobwas/glob` matchers + `crypto/subtle.ConstantTimeCompare`):
   - Isolate distinct backend systems physically by `Group` (`/admin/v1/groups`, `X-Runbox-Group`, dedicated container pools, storage roots, and `404 group_not_found` on uncreated groups) while freeing `X-Runbox-Namespace` inside every group for unrestricted SaaS multi-tenancy.
   - Pair one Master `RUNBOX_TOKEN` with online structured **`rb_<8hex>_<secret>`** sub-tokens (`O(1)` lookup by public `rb_<8hex>` preview, 4 built-in roles: `superadmin`, `group_admin`, `group_runner`, `group_viewer`), **zero-downtime grace-period rotation** (`grace_seconds`), optional `RUNBOX_READONLY_TOKEN`, and an independent `rbj_...` cluster Join Token.
-  - Support `HttpOnly` `HS256` JWT session cookies for the `/admin/` Web Console alongside single-string `Bearer` SDK auth, and add transparent streaming reverse-proxy forwarding on cluster Servers so single-host and multi-host cluster SDK calls share identical initialization parameters.
+  - Support `HttpOnly` `HS256` JWT session cookies for the `/admin/` Admin UI alongside single-string `Bearer` SDK auth, and add transparent streaming reverse-proxy forwarding on cluster Servers so single-host and multi-host cluster SDK calls share identical initialization parameters.
 - Harden container egress, secrets, and AI workload diagnostics:
   - Enforce **`public_only` safe egress by default** on group containers (blocking `RFC1918` private subnets and `169.254.0.0/16` cloud IAM metadata via Linux netns `rtnetlink` unreachable routes, then irrevocably dropping `CAP_NET_ADMIN` before `exec.sock` opens; `none` and `full` selectable per group).
   - Add per-execution ephemeral in-memory `secrets` injection with automatic `***` scrubbing across `stdout`, NDJSON streams, and background job logs.
   - Auto-size container `/dev/shm` from memory limits, clamp default scientific thread pools (`OPENBLAS`, `OMP`, `MKL`, `NUMEXPR`, `VECLIB`, `RAYON`), remount `/proc` with `hidepid=2` where supported, and report structured `termination_reason` (`oom_killed`, `timeout`, `pids_limit`, `canceled`) across Go, Python, and Node.js SDKs.
-- Rebuild the embedded `/admin/` Web Console on **`@base-ui/react`** + `@tanstack/react-table` + `sonner` with a split-screen login view, topbar `GroupPicker`, unified **Groups & Tokens** management (`Groups`, `Access Tokens` with `rb_<8hex>` previews and grace rotation, `Audit Log`), crisp 1px focus rings, and responsive mobile toast positioning.
+- Rebuild the embedded `/admin/` Admin UI on **`@base-ui/react`** + `@tanstack/react-table` + `sonner` with a split-screen login view, topbar `GroupPicker`, unified **Groups & Tokens** management (`Groups`, `Access Tokens` with `rb_<8hex>` previews and grace rotation, `Audit Log`), crisp 1px focus rings, and responsive mobile toast positioning.
 
 ## 0.6.4 — 2026-12-26
 
@@ -28,7 +37,7 @@
 
 ## 0.6.0 — 2026-12-25
 
-- Consolidate Runbox onto a **single port (`:8099`)** and **one Master `RUNBOX_TOKEN`**: `:8099` serves `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Web Console together by default (retaining optional `RUNBOX_ADMIN_ADDR` for physical port separation). Remove `RUNBOX_ADMIN_TOKEN`, `admin.sock`, `admin.bootstrap`, `RUNBOX_RESTORE_TOKEN`, `RUNBOX_JOIN_KEY`, and the 4th `controller` role in favor of two clean roles: **`server`** (single-host or cluster master) and **`worker`** (cluster compute node).
+- Consolidate Runbox onto a **single port (`:8099`)** and **one Master `RUNBOX_TOKEN`**: `:8099` serves `/v1/*`, `/mcp`, presigned transfers, and the `/admin/` Admin UI together by default (retaining optional `RUNBOX_ADMIN_ADDR` for physical port separation). Remove `RUNBOX_ADMIN_TOKEN`, `admin.sock`, `admin.bootstrap`, `RUNBOX_RESTORE_TOKEN`, `RUNBOX_JOIN_KEY`, and the 4th `controller` role in favor of two clean roles: **`server`** (single-host or cluster master) and **`worker`** (cluster compute node).
 - Introduce **"1 `RUNBOX_TOKEN` = 1 Isolated Business Space"** (`SpaceSpec`): multiple backend services share a sandbox simply by sharing the same `RUNBOX_TOKEN`, while issuing a business space token (`runbox token create bi --dir /data/bi --isolated --image full --cpus 4 --memory 4096` or via `:8099/admin/`) binds an isolated host `workspace_dir`, dedicated container pool, image tier, CPU/memory limits, `idle_ttl`, and retention directly to that token—with zero extra `Namespace` or `Group` headers required in Go, Python, or Node.js SDK calls.
 - Remove internal Ed25519 JWT signing (`internal/execauth`) and container TCP port bindings across all platforms: `runbox-exec` listens exclusively on a `0700` (`root:root`) `/run/runbox-sock/exec.sock` inside containers. Linux hosts connect directly via bind-mounted UDS; Windows and macOS hosts stream persistent HTTP/1.1 Keep-Alive and WebSocket connections directly over Docker Engine's hijacked `vsock` / `\\.\pipe\docker_engine` stream (`runbox-exec --dial`), preserving zero published container ports and full `--network=none` support on all 3 OSes.
 - Ship full 3-platform host support across **Linux** (`systemd`, `.deb`/`.rpm`), **macOS** (`launchd`, Intel & Apple Silicon `.tar.gz`, automatic Docker Desktop / OrbStack / Colima socket discovery), and **Windows** (`RunboxDaemon` Windows Service, `\\.\pipe\docker_engine`, x64 & ARM64 `.zip`, and `deploy/install.ps1`), organized into per-platform adapter packages (`internal/cli/platform/{linux,darwin,windows}` and `deploy/{linux,darwin,windows}`).
@@ -108,7 +117,7 @@ Node.js SDKs. Upgrade the runner and SDKs together to use the new endpoints.
 
 Security and operability fixes found by an adversarial test pass.
 
-- New [`validation/`](validation/) harnesses publish 140 adversarial checks
+- New [`scripts/benchmarks/`](scripts/benchmarks/) harnesses publish 140 adversarial checks
   (security, deep attacks, obfuscation and nested scripts) plus a performance
   bench; results are rendered at <https://runbox.xyun.dev/validation> and in
   [docs/validation.md](docs/validation.md).

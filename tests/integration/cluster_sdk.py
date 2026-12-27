@@ -12,7 +12,7 @@ with AdminClient(os.environ["RUNBOX_ADMIN_URL"], os.environ["RUNBOX_ADMIN_TOKEN"
     assert len(admin.list_nodes()) >= 2 and admin.get_join()["enabled"]
 
 with Client(os.environ["RUNBOX_URL"], os.environ["RUNBOX_TOKEN"], "alice",
-            namespace="acme", timeout=15, cluster=True) as client:
+            namespace="acme", timeout=15) as client:
     with ThreadPoolExecutor(12) as pool:
         list(pool.map(lambda i: client.upload(f"python/{i}", b"python"), range(12)))
     assert client.resolve()["endpoint"] == os.environ["WORKER_URL"]

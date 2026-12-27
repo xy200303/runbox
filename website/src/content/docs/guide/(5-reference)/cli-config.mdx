@@ -177,7 +177,7 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_TOKEN_FILE` | 空 | `/run/secrets/runbox_token` | 从指定文件读取主密钥（自动去除末尾换行），与 `RUNBOX_TOKEN` 二选一，适合 Kubernetes Secret 或 systemd `LoadCredential`。 |
 | `RUNBOX_ADMIN_ENABLED` | `true`（`worker` 与匿名模式下为 `false`） | `true` | 是否启用 `/admin/v1` 管理面 API。 |
 | `RUNBOX_ADMIN_ADDR` | 空（与 `:8099` 共用） | `127.0.0.1:8100` | 可选独立管理面监听地址。设置后必须与 `RUNBOX_ADDR` 不同，`:8099` 上不再暴露 `/admin`。 |
-| `RUNBOX_ADMIN_UI_ENABLED` | `true` | `true` | 是否启用内置 `/admin/` 网页管理后台及 `/admin/v1/session` 浏览器会话端点（兼容别名 `RUNBOX_CONSOLE_ENABLED`）。 |
+| `RUNBOX_ADMIN_UI_ENABLED` | `true` | `true` | 是否启用 `/admin/` 管理台及 `/admin/v1/session` 浏览器会话接口。 |
 | `RUNBOX_ALLOW_ANONYMOUS` | `false` | `false` | 仅限本机开发调试：免密钥调用数据面接口，同时自动关闭管理面、集群与预签名传输。切勿暴露在公网。 |
 | `RUNBOX_TLS_CERT` | 空 | `/etc/runbox/tls.crt` | 原生 HTTPS 服务端证书 PEM 路径，必须与 `RUNBOX_TLS_KEY` 成对配置。 |
 | `RUNBOX_TLS_KEY` | 空 | `/etc/runbox/tls.key` | 原生 HTTPS 服务端私钥 PEM 路径。 |

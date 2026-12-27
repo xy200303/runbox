@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from test_cluster import Cluster, ADMIN, BUSINESS, JOIN, SCOPE, IMAGE, unused_port, eventually
+from test_cluster import Cluster, ADMIN, BUSINESS, SCOPE, IMAGE, unused_port, eventually
 
 
 def browser(c, role, join_token="unused"):

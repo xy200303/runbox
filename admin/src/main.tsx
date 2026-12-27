@@ -317,7 +317,7 @@ function AdminTopbar({
         aria-label={t('面包屑', 'Breadcrumb')}
         className="hidden min-w-0 flex-1 items-center gap-2 md:flex"
       >
-        <span className="text-[0.8125rem] text-muted-foreground">{t('管理台', 'Console')}</span>
+        <span className="text-[0.8125rem] text-muted-foreground">{t('管理台', 'Admin')}</span>
         <ChevronRight className="size-3.5 text-muted-foreground" />
         <span className="truncate text-[0.8125rem] font-medium text-foreground" aria-current="page">
           {current?.label ?? 'Runbox'}

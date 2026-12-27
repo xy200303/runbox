@@ -68,7 +68,7 @@ Business space tokens let a single Runbox host or cluster isolate multiple backe
 
 | Command | Key Flags | Description |
 | --- | --- | --- |
-| `runbox token` | `--raw`, `--env-file` | Display the Master `RUNBOX_TOKEN` and Web Console URL. Pass `--raw` to print only the raw secret for shell variable assignment. |
+| `runbox token` | `--raw`, `--env-file` | Display the Master `RUNBOX_TOKEN` and Admin UI URL. Pass `--raw` to print only the raw secret for shell variable assignment. |
 | `runbox token create <space>` (alias `issue`) | `--dir`, `--isolated`, `--isolation`, `--image`, `--cpus`, `--memory`, `--pids`, `--network-none`, `--runtime`, `--idle-ttl`, `--timeout`, `--max-upload`, `--retention`, `--ttl`, `--raw` | Create business space `` `<space>` `` and issue its dedicated `RUNBOX_TOKEN`. |
 | `runbox token list` (alias `ls`) | `--url`, `--admin-url`, `--token` | List the Master token and all business space tokens with their IDs, directories, isolation flags, images, and status (`active` / `revoked`). |
 | `runbox token update <space>` | Same directory and quota flags as `create` (excluding `--ttl`) | Hot-update a space's directory, image, or container quotas in place by space name or token ID without changing its token secret. |
@@ -177,7 +177,7 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_TOKEN_FILE` | Empty | `/run/secrets/runbox_token` | Read the Master token from a file (trailing newlines stripped). Mutually exclusive with `RUNBOX_TOKEN`; ideal for Kubernetes Secrets or systemd `LoadCredential`. |
 | `RUNBOX_ADMIN_ENABLED` | `true` (`false` on `worker` or anonymous) | `true` | Enable `/admin/v1` management routes. |
 | `RUNBOX_ADMIN_ADDR` | Empty (shares `:8099`) | `127.0.0.1:8100` | Optional dedicated listener for `/admin` and `/admin/v1/*`. Must differ from `RUNBOX_ADDR` when set. |
-| `RUNBOX_ADMIN_UI_ENABLED` | `true` | `true` | Serve the built-in `/admin/` Web Console and `/admin/v1/session` cookie endpoints (alias `RUNBOX_CONSOLE_ENABLED`). |
+| `RUNBOX_ADMIN_UI_ENABLED` | `true` | `true` | Serve the Admin UI at `/admin/` and the session endpoints at `/admin/v1/session`. |
 | `RUNBOX_ALLOW_ANONYMOUS` | `false` | `false` | Local development only: allow unauthenticated data-plane calls while disabling Admin, cluster, and presigned transfers. Never expose publicly. |
 | `RUNBOX_TLS_CERT` | Empty | `/etc/runbox/tls.crt` | Path to PEM TLS server certificate (must be set together with `RUNBOX_TLS_KEY`). |
 | `RUNBOX_TLS_KEY` | Empty | `/etc/runbox/tls.key` | Path to PEM TLS private key. |

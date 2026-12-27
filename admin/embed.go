@@ -1,4 +1,4 @@
-// Package admin embeds the built Web Console and serves it at /admin/ (single-port :8099)
+// Package admin embeds the built Admin and serves it at /admin/ (single-port :8099)
 // or / (optional dedicated RUNBOX_ADMIN_ADDR listener).
 package admin
 

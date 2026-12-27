@@ -84,7 +84,7 @@ class FileUpload:
 
 
 class Client:
-    """A Runbox HTTP client."""
+    """Runbox client. Omit cluster for discovery, use True to force direct routing or False to stay on the Server."""
 
     def __init__(
         self,
@@ -95,7 +95,7 @@ class Client:
         *,
         group: Optional[str] = None,
         namespace: Optional[str] = None,
-        cluster: bool = False,
+        cluster: Optional[bool] = None,
         allow_http_cluster: bool = False,
         isolation: Optional[str] = None,
         stateless: bool = False,
@@ -111,10 +111,14 @@ class Client:
             if isolation is not None and isolation != Isolation.EPHEMERAL:
                 raise ValueError("stateless mode requires ephemeral isolation")
             isolation = Isolation.EPHEMERAL
-        if cluster and (not valid_origin(self.base_url, allow_http=allow_http_cluster) or not token.strip()):
+        eligible = bool(token and token.strip()) and valid_origin(self.base_url, allow_http=allow_http_cluster)
+        if cluster and not eligible:
             raise ValueError("cluster requires an HTTPS controller origin and token")
         self._allow_http_cluster = allow_http_cluster
-        self._routes = Routes(self.base_url, allow_http=allow_http_cluster) if cluster else None
+        self._routes = (
+            Routes(self.base_url, allow_http=allow_http_cluster, forced=bool(cluster))
+            if eligible and cluster is not False else None
+        )
         self.token = token
         self.group = group
         if namespace is not None and identity is None:
@@ -184,11 +188,19 @@ class Client:
         key = selected.canonical_key()
         return f"{key}:{self.isolation}" if self.isolation else key
 
+    def _use_worker(self) -> bool:
+        return self._routes is not None and self._routes.enabled(
+            lambda: self._json("GET", "/v1/capabilities", timeout=min(15, self.timeout))
+        )
+
     def resolve(self, identity: Optional[Identity] = None) -> Dict[str, Any]:
         """Return the short-lived route for backend use. Keep access_token private."""
         selected = self._resolve_identity(identity)
-        if self._routes is None or selected is None:
+        if selected is None or not self._use_worker():
             raise ValueError("cluster mode and identity required")
+        return self._resolve_route(selected)
+
+    def _resolve_route(self, selected: Identity) -> Dict[str, Any]:
         payload: Optional[Dict[str, Any]] = None
         if self.isolation or self.stateless:
             payload = {}
@@ -201,13 +213,13 @@ class Client:
             lambda: self._json(
                 "POST", "/v1/routes/resolve", payload, identity=selected, timeout=min(15, self.timeout)
             ),
-            bypass_cache=self.stateless,
+            bypass_cache=self.stateless or self.isolation == Isolation.EPHEMERAL,
         )
 
     def _target(self, path, headers):
         is_sandbox = (path.startswith("/v1/") and path not in ("/v1/routes/resolve", "/v1/capabilities")) or path == "/mcp"
-        if self._routes is None or not is_sandbox:
-            if self._routes is None and is_sandbox and (self.isolation or self.stateless):
+        if not is_sandbox or not self._use_worker():
+            if is_sandbox and (self.isolation or self.stateless):
                 outgoing = headers.copy()
                 if self.isolation:
                     outgoing["X-Runbox-Isolation"] = self.isolation
@@ -221,9 +233,9 @@ class Client:
             outgoing.pop("X-Runbox-Namespace", None),
             outgoing.pop("X-Runbox-Group", None),
         )
-        route = self.resolve(selector)
+        route = self._resolve_route(selector)
         outgoing["Authorization"] = "Bearer " + route["access_token"]
-        cache_ref = None if (self.stateless or route.get("one_shot") or route.get("stateless")) else (
+        cache_ref = None if (self.stateless or self.isolation == Isolation.EPHEMERAL or route.get("one_shot") or route.get("stateless")) else (
             self._route_cache_key(selector), route["access_token"]
         )
         return route["endpoint"] + path, outgoing, cache_ref
@@ -282,7 +294,10 @@ class Client:
         return self._json("GET", "/ready")
 
     def capabilities(self) -> Dict[str, Any]:
-        return self._json("GET", "/v1/capabilities")
+        result = self._json("GET", "/v1/capabilities")
+        if self._routes is not None:
+            self._routes.observe(result)
+        return result
 
     def metrics(self) -> str:
         """Prometheus exposition text from GET /metrics."""
@@ -415,7 +430,7 @@ class Client:
             "origin": origin, "ttl_seconds": ttl_seconds, "presign": True,
         }, identity)
         url = result.get("url", "")
-        if self._routes is None and url.startswith("/v1/path?"):
+        if url.startswith("/v1/path?") and not (self._routes and self._routes.direct):
             return self.base_url + url
         if not url.startswith("https://") and not (self._allow_http_cluster and url.startswith("http://")):
             raise ValueError("missing or invalid Runbox presigned URL")

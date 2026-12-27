@@ -418,10 +418,10 @@ func (c *Controller) Heartbeat(ctx context.Context, id, raw string, h dto.Heartb
 	}
 	acks := make([]ReceiptAck, 0, len(h.Received))
 	for _, ack := range h.Received {
-		if !sandbox.ValidKey(ack.Subject) || ack.Delivery == "" || len(ack.Delivery) > 64 {
+		if (ack.Group != "" && !sandbox.ValidNamespace(ack.Group)) || !sandbox.ValidKey(ack.Subject) || ack.Delivery == "" || len(ack.Delivery) > 64 {
 			return out, sandbox.BadRequest("invalid lease acknowledgement")
 		}
-		acks = append(acks, ReceiptAck{Subject: ack.Subject, Delivery: ack.Delivery, Failed: ack.Failed})
+		acks = append(acks, ReceiptAck{Group: ack.Group, Subject: ack.Subject, Delivery: ack.Delivery, Failed: ack.Failed})
 	}
 	now := time.Now().UTC()
 	expires := now.Add(leaseDuration)

@@ -1,0 +1,8 @@
+[
+  {"name":"shared","request":{"isolation":"shared"},"response":{},"count":1},
+  {"name":"dedicated","request":{"isolation":"dedicated"},"response":{},"count":1},
+  {"name":"persistent ephemeral","request":{"isolation":"ephemeral"},"response":{"one_shot":true},"count":8},
+  {"name":"stateless","request":{"isolation":"ephemeral","stateless":true},"response":{"stateless":true,"one_shot":true},"count":8},
+  {"name":"policy one shot","request":{},"response":{"one_shot":true},"count":8},
+  {"name":"policy stateless","request":{},"response":{"stateless":true},"count":8}
+]
