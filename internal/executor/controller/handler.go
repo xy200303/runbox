@@ -253,8 +253,13 @@ func scanFeatures() map[string]bool {
 		"pytest":      {"pytest"},
 		"pandoc":      {"pandoc"},
 		"xelatex":     {"xelatex"},
+		"lualatex":    {"lualatex"},
 		"latexmk":     {"latexmk"},
 		"pdflatex":    {"pdflatex"},
+		"kpsewhich":   {"kpsewhich"},
+		"fc-list":     {"fc-list"},
+		"fc-match":    {"fc-match"},
+		"pdffonts":    {"pdffonts"},
 	}
 	features := make(map[string]bool, len(candidates)+8)
 	features["text_api"] = true

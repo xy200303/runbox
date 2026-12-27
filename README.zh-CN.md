@@ -164,6 +164,8 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
+需要用 LuaLaTeX 编译中文论文、排版伪代码或使用更多专业字体时，请选 `xy200303/runbox:edge`。这是 full 的预览镜像，新增内容尚未包含在 `v0.6.7` 和当前的 `latest` 中。[字体清单与排版示例](https://runbox.xyun.dev/guide/latex)
+
 ## 运维与集群扩容
 
 Runbox 只有 `server`（主节点）和 `worker`（计算从节点）两种角色。装好默认是单机 `server`，需要横向扩容时执行 `runbox cluster init --advertise https://box1.example.com:8099 --restart` 即可开启从节点接入，主节点不想跑容器可执行 `runbox schedule off`。计算机器通过 `runbox join` 加入后，业务端只需提供主节点的 HTTPS 地址、Token 和身份。SDK 自动识别集群，直连工作区归属节点上传文件、执行命令和下载结果。维护机器时可用 `runbox relocate` 在节点间在线流式热迁移工作区。[集群部署指南](https://runbox.xyun.dev/guide/cluster)

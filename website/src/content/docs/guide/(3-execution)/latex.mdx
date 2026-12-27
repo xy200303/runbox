@@ -1,18 +1,62 @@
 ---
 title: "3.4 文档构建流水线"
-description: 使用 Runbox v0.6.0 full 镜像编译含数学公式与三线表的中文 XeLaTeX 文档，通过 Pandoc 与 LibreOffice 将 Markdown、Word、HTML 批量转换为 PDF，并排查日志与加固不可信构建。
+description: 使用 Runbox v0.6.7 full 镜像编译含数学公式与三线表的中文 XeLaTeX 文档，通过 Pandoc 与 LibreOffice 将 Markdown、Word、HTML 批量转换为 PDF，并排查日志与加固不可信构建。
 ---
 
-生成排版严谨的中文 PDF 报告是 AI Agent 的高频落地场景。自己在业务容器里维护 TeX Live、中文字体、Pandoc 与 LibreOffice 往往会让镜像膨胀数 GB。Runbox 默认的 `full` 镜像（`xy200303/runbox:v0.6.0`）已预装整套中文排版与办公文档转换工具链，开箱即可把源码与文档流式编译成 PDF。
+生成排版严谨的中文 PDF 报告是 AI Agent 的高频落地场景。自己在业务容器里维护 TeX Live、中文字体、Pandoc 与 LibreOffice 往往会让镜像膨胀数 GB。Runbox 默认的 `full` 镜像（`xy200303/runbox:v0.6.7`）已预装整套中文排版与办公文档转换工具链，开箱即可把源码与文档流式编译成 PDF。
 
 ## 3.4.1 运行环境与镜像准备
 
-先按[快速开始](/guide/quickstart)启动 `xy200303/runbox:v0.6.0`（或通过一键安装脚本安装宿主机服务，默认拉取 `full` 镜像）。`full` 镜像内置以下文档工具：
+先按[快速开始](/guide/quickstart)启动 `xy200303/runbox:v0.6.7`（或通过一键安装脚本安装宿主机服务，默认拉取 `full` 镜像）。`full` 镜像内置以下文档工具：
 
 - **中文 TeX 工具链**：`latexmk`、`xelatex`（`texlive-xetex`）、`ctex` 宏包与 Fandol 字体（`texlive-lang-chinese`）、`amsmath` / `booktabs` 等常用宏包（`texlive-latex-extra`），以及 `Noto CJK` 与 `Liberation` 字体。
 - **跨格式办公转换**：`pandoc` 与无头模式 `libreoffice`（Writer / Calc / Impress），配合 `python-docx`、`python-pptx`、`openpyxl`、`pypdf`、`pdfplumber` 等 Python 库。
 
-`v0.6.0-minimal` 与 `v0.6.0-toolbox` 精简镜像不包含 TeX 与 LibreOffice。运行示例前请确认已导出环境变量 `RUNBOX_TOKEN`。
+`v0.6.7-minimal` 与 `v0.6.7-toolbox` 精简镜像不包含 TeX 与 LibreOffice。运行示例前请确认已导出环境变量 `RUNBOX_TOKEN`。
+
+### 论文、技术报告与代码清单
+
+本节使用 full 预览镜像 `xy200303/runbox:edge`。新增宏包和字体尚未进入 `v0.6.7` 与当前的 `latest`。在宿主机上拉取镜像，给运行编译任务的分组选用这个完整镜像名。下方的排版命令都在沙箱内运行。
+
+```sh
+docker pull xy200303/runbox:edge
+```
+
+| 排版用途 | 可直接选用的字体族 |
+| --- | --- |
+| 中文正文与标题 | `Noto Serif CJK SC`、`Noto Sans CJK SC`，含细体、中等、特粗等字重 |
+| 中文楷体 | `AR PL UKai CN`，或用 `ctex` 的 `fontset=fandol` 和 `\kaishu` |
+| 英文论文与书籍 | `TeX Gyre Pagella`、`TeX Gyre Termes`、`EB Garamond`、`Linux Libertine O` |
+| 数学公式 | `TeX Gyre Pagella Math`、`TeX Gyre Termes Math`，搭配 `unicode-math` |
+| 图表与代码 | `Inter`、`JetBrains Mono`、`Fira Code`、`Noto Sans Mono` |
+| Office 文档转换 | `Carlito`、`Caladea`、`Liberation Serif`、`Liberation Sans` |
+
+把下面的例子保存为 `paper.tex`。用 XeLaTeX 编译时，中文、英文、代码与数学公式会各用一套字体。
+
+```tex
+\documentclass[fontset=none]{ctexart}
+\usepackage{unicode-math,siunitx}
+\setCJKmainfont{Noto Serif CJK SC}
+\setmainfont{TeX Gyre Pagella}
+\setmathfont{TeX Gyre Pagella Math}
+\setmonofont{JetBrains Mono}
+\begin{document}
+Runbox 编译测试：\texttt{elapsed} = \qty{15}{\milli\second}。公式 $E=mc^2$。
+\end{document}
+```
+
+```sh
+fc-list : family | sort -u
+fc-match 'Noto Serif CJK SC:style=SemiBold'
+latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error -no-shell-escape paper.tex
+pdffonts paper.pdf
+```
+
+检查 `fc-match` 返回的字体族名。如果找不到指定字体，它可能返回其他字体。再看 `pdffonts` 的 `emb` 列，`yes` 表示字体已经嵌入 PDF。
+
+- **中文 LuaLaTeX** 可直接使用 `ctexart` 和 `fontset=fandol`。镜像包含 `luatexja`，用 `latexmk -norc -lualatex` 编译。第一次运行可能需要创建字体缓存。
+- **伪代码** 可单独加载 `algorithm2e`。使用 `algorithm` 浮动体时，在 `algpseudocode`（`\State`）与 `algorithmic`（`\STATE`）中选一种，避免重复定义环境。
+- **单位和符号** 可用 `siunitx` 的 `\qty` 排版数值和单位。镜像提供 `hyperref` 和 `pifont` 需要的 Zapf Dingbats 字体度量，可用 `kpsewhich pzdr.tfm` 查看路径。
 
 ## 3.4.2 中文 XeLaTeX 编译流程
 
@@ -296,7 +340,7 @@ sandbox = Client(
 )
 
 # 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX + Noto CJK 字体）
-sandbox.write_text("brief.md", "# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n")
+sandbox.write_text("brief.md", "# 项目周报\n\n- 已完成 **Runbox v0.6.7** 接入\n- 导出延迟降至 `15ms`\n")
 md_res = sandbox.exec(
     'mkdir -p out && pandoc brief.md -o out/brief.pdf '
     '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
@@ -335,7 +379,7 @@ const sandbox = new Client({
 // 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX）
 await sandbox.writeText(
   'brief.md',
-  '# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n',
+  '# 项目周报\n\n- 已完成 **Runbox v0.6.7** 接入\n- 导出延迟降至 `15ms`\n',
 )
 const mdRes = await sandbox.exec(
   'mkdir -p out && pandoc brief.md -o out/brief.pdf ' +
@@ -386,7 +430,7 @@ func main() {
 	}
 
 	// 1. Markdown -> 中文 PDF
-	md := "# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n"
+	md := "# 项目周报\n\n- 已完成 **Runbox v0.6.7** 接入\n- 导出延迟降至 `15ms`\n"
 	if err := sandbox.WriteText(ctx, "brief.md", md); err != nil {
 		log.Fatal(err)
 	}
@@ -426,7 +470,7 @@ curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=brief.md" \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: text/plain; charset=utf-8" \
-  --data-binary $'# 项目周报\n\n- 已完成 **Runbox v0.6.0** 接入\n- 导出延迟降至 `15ms`\n'
+  --data-binary $'# 项目周报\n\n- 已完成 **Runbox v0.6.7** 接入\n- 导出延迟降至 `15ms`\n'
 
 curl -fsS http://127.0.0.1:8099/v1/exec \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
@@ -455,7 +499,7 @@ curl -fsS http://127.0.0.1:8099/v1/exec \
 
 当大模型生成的 LaTeX 出现未闭合花括号或未定义宏时，按下面三步即可让 Agent 自动定位并自愈修复：
 
-1. **确认镜像层级**：若报错 `latexmk: command not found` 或 `libreoffice: not found`，检查当前空间绑定的镜像是否为 `xy200303/runbox:v0.6.0`（`full`）。
+1. **确认镜像层级**：若报错 `latexmk: command not found` 或 `libreoffice: not found`，检查当前空间绑定的镜像是否为 `xy200303/runbox:v0.6.7`（`full`）。
 2. **精准提取 `.tmp/latex/report.log` 错误行**：编译参数中开启了 `-file-line-error` 后，TeX 会在日志里输出 `report.tex:18: Undefined control sequence` 格式的定位行。无须把整份几千行的编译日志塞进模型上下文，运行 `rg -n -C 3 '^!|report\.tex:[0-9]+:' .tmp/latex/report.log`（或通过 `read_text(".tmp/latex/report.log", start_line=1, end_line=120)` 分段查看）即可拿到准确报错位置，配合 `edit_text` 修复后再重跑。
 3. **长篇论文改走后台任务**：包含大量 TikZ 矢量绘图、BibTeX 参考文献与多遍索引的百页文档可能耗时 2～5 分钟。改用[后台异步长任务](/guide/agent#314-后台任务与增量日志)（`start_job` + `job_output` 长轮询）提交编译命令，避免中间网关切断长连接；同一身份下并行编译多份文档时，请为每个任务分配独立的输出目录（如 `.tmp/latex-job1` 与 `out/job1/report.pdf`）。
 

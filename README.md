@@ -164,6 +164,8 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. [SDK m
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
+For Chinese LuaLaTeX, pseudocode packages and additional publication fonts, use the full preview image `xy200303/runbox:edge`. These additions are exclusive to `edge` while `latest` points to `v0.6.7`. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
+
 ## Operate & scale out
 
 Runbox has only two roles: `server` (single-host or cluster master) and `worker` (compute node). Any `server` can enroll additional `worker` hosts via `runbox cluster init --advertise https://box1.example.com:8099 --restart` (pause local container execution anytime with `runbox schedule off`). Give the SDK the HTTPS Server origin, token and identity. It detects cluster routing automatically and streams files and commands directly to the assigned host. `runbox relocate` live-migrates workspaces host-to-host without downtime. [Cluster guide](https://runbox.xyun.dev/en/guide/cluster)

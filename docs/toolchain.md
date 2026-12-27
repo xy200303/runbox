@@ -1,6 +1,6 @@
 # Linux tools in Runbox
 
-Build the full image with `docker build -f deploy/Dockerfile.full -t runbox:agent-dev .`.
+Build the full image with `docker build -f deploy/docker/Dockerfile.full -t runbox:agent-dev .`.
 Run shell commands through `POST /v1/exec` in the caller's workspace. The
 examples use the tools' own flags, output and exit codes.
 
@@ -76,12 +76,32 @@ latexmk -norc -xelatex -interaction=nonstopmode -halt-on-error \
 
 This keeps auxiliary files in `.tmp/latex` and publishes just the PDF in
 `out/`. Download it through `GET /v1/path?path=out/report.pdf`. Direct
-`xelatex` and `pdflatex` commands are also available.
+`xelatex`, `lualatex` and `pdflatex` commands are also available.
+
+### Extended typesetting in the full preview
+
+Use `xy200303/runbox:edge` or build from `main` for these additions. The
+`v0.6.7` release and its `latest` alias still use the previous toolchain.
+
+- Compile Chinese `ctexart` documents with LuaLaTeX via `luatexja`. XeLaTeX
+  can use the supplied Zapf Dingbats metrics (`pzdr.tfm`) with `hyperref`.
+- Choose `algorithm2e` on its own, or combine `algorithm` with one of
+  `algpseudocode` and `algorithmic`. Use `siunitx` for quantities and units.
+- Select Noto CJK weights, AR PL UKai, TeX Gyre and its math fonts, EB Garamond,
+  Linux Libertine, Inter, JetBrains Mono, Fira Code, Carlito or Caladea by
+  [font family](https://runbox.xyun.dev/en/guide/latex).
+
+```sh
+fc-list : family | sort -u
+fc-match 'Noto Serif CJK SC:style=SemiBold'
+kpsewhich algpseudocode.sty
+pdffonts out/report.pdf
+```
 
 ## Verify a local build
 
 ```sh
-make test-integration TEST_IMAGE=runbox:agent-dev
+make test-integration TEST_IMAGE=runbox:agent-dev TEST_VARIANT=full
 ```
 
 The integration suite runs offline with a read-only root and temporary

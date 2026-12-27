@@ -46,9 +46,24 @@ ENV PIP_INDEX_URL=${PIP_INDEX} NPM_CONFIG_REGISTRY=${NPM_REGISTRY}
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-core \
-      fonts-noto-cjk fonts-liberation pandoc \
-      latexmk texlive-xetex texlive-lang-chinese texlive-latex-extra lmodern \
+      pandoc fontconfig fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
+      fonts-noto-core fonts-noto-mono fonts-noto-cjk fonts-noto-cjk-extra fonts-arphic-ukai \
+      fonts-ebgaramond fonts-linuxlibertine fonts-inter fonts-jetbrains-mono fonts-firacode \
+      fonts-urw-base35 fonts-texgyre fonts-texgyre-math tex-gyre lmodern \
+      latexmk texlive-xetex texlive-luatex texlive-lang-chinese texlive-lang-japanese \
+      texlive-latex-extra texlive-science texlive-fonts-recommended \
+ && for file in algorithm2e.sty algorithm.sty algorithmic.sty algpseudocode.sty \
+                siunitx.sty luatexja.sty pzdr.tfm; do kpsewhich "$file" || exit 1; done \
  && rm -rf /var/lib/apt/lists/*
+# Compile once per architecture to populate the system LuaTeX and LuaTeX-ja
+# caches. Only the font caches survive, never the temporary document.
+RUN --mount=type=tmpfs,target=/tmp cd /tmp \
+ && printf '%s\n' '\documentclass[fontset=fandol]{ctexart}' \
+      '\usepackage{unicode-math}' '\setmainfont{TeX Gyre Pagella}' \
+      '\setmathfont{TeX Gyre Pagella Math}' '\setmonofont{JetBrains Mono}' \
+      '\begin{document}中文 \texttt{Runbox} $E=mc^2$\end{document}' > check.tex \
+ && TEXMFVAR="$(kpsewhich -var-value=TEXMFSYSVAR)" \
+      lualatex -halt-on-error -interaction=nonstopmode -no-shell-escape check.tex
 RUN pip3 install --no-cache-dir --break-system-packages --timeout 120 --retries 5 \
       openpyxl xlsxwriter pandas numpy matplotlib scipy sympy python-docx python-pptx pypdf pdfplumber \
       pillow python-dateutil tabulate markdown beautifulsoup4 lxml \

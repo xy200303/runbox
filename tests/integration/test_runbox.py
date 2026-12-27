@@ -479,7 +479,7 @@ class RunboxIntegration(unittest.TestCase):
         if variant in ("toolbox", "full"):
             required += " gcc g++ make git-lfs shellcheck shfmt pytest black pyflakes3 tsc prettier"
         if variant == "full":
-            required += " libreoffice pandoc latexmk xelatex pdflatex"
+            required += " libreoffice pandoc latexmk xelatex lualatex pdflatex kpsewhich fc-list fc-match pdffonts"
         result = self.request("/v1/exec", f"""
             set -e
             for name in {required}; do
@@ -491,6 +491,80 @@ class RunboxIntegration(unittest.TestCase):
             }}
         """)
         self.assertEqual(result["exit_code"], 0, result)
+
+    @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT") == "full", "requires full image")
+    def test_full_latex(self):
+        tools = self.request("/v1/capabilities")["features"]
+        for name in ("xelatex", "lualatex", "pdflatex", "kpsewhich", "fc-list", "fc-match", "pdffonts"):
+            self.assertTrue(tools.get(name), name)
+
+        result = self.request("/v1/exec", r"""
+            set -e
+            fc-list -f '%{family[0]}\n' | sort -u
+            fc-match -f '%{family[0]} %{style[0]}\n' 'Noto Serif CJK SC:style=SemiBold'
+            fc-match -f '%{family[0]} %{style[0]}\n' 'Noto Sans CJK SC:style=Medium'
+        """)
+        self.assertEqual(result["exit_code"], 0, result)
+        for family in ("Noto Serif CJK SC SemiBold", "Noto Sans CJK SC Medium", "AR PL UKai CN",
+                       "EB Garamond", "Linux Libertine O", "Inter", "JetBrains Mono", "Fira Code",
+                       "TeX Gyre Termes Math", "Noto Sans Mono", "Carlito", "Caladea"):
+            self.assertIn(family, result["stdout"].splitlines())
+
+        # Each pseudocode package defines its own commands or environments.
+        documents = {
+            "xelatex": r"""
+                \documentclass[fontset=none]{ctexart}
+                \setCJKmainfont{Noto Serif CJK SC}
+                \usepackage{algorithm2e,siunitx,pifont,hyperref}
+                \begin{document}
+                中文测试 \ding{51} \qty{10}{\milli\second}
+                \begin{algorithm}\KwIn{data}Process data\;\end{algorithm}
+                \end{document}
+            """,
+            "lualatex": r"""
+                \documentclass[fontset=fandol]{ctexart}
+                \usepackage{algorithm,algpseudocode,unicode-math}
+                \setmainfont{TeX Gyre Pagella}
+                \setmathfont{TeX Gyre Pagella Math}
+                \setmonofont{JetBrains Mono}
+                \begin{document}
+                中文测试 \texttt{code} $E=mc^2$
+                \begin{algorithmic}\State Process data\end{algorithmic}
+                \end{document}
+            """,
+            "pdflatex": r"""
+                \documentclass{article}
+                \usepackage{algorithm,algorithmic}
+                \begin{document}
+                \begin{algorithmic}\STATE Process data\end{algorithmic}
+                \end{document}
+            """,
+        }
+        for engine, source in documents.items():
+            with self.subTest(engine=engine):
+                status, body = self.file_request("PUT", engine + ".tex", source.encode())
+                self.assertLess(status, 300, body)
+                result = self.request("/v1/exec", f"""
+                    set -e
+                    {engine} -interaction=nonstopmode -halt-on-error -file-line-error \\
+                      -no-shell-escape {engine}.tex > {engine}.txt || {{ tail -40 {engine}.txt; exit 1; }}
+                    pdffonts {engine}.pdf > fonts.txt
+                    cat fonts.txt
+                    awk 'NR > 2 && $(NF-4) != "yes" {{exit 1}}' fonts.txt
+                    pdftotext {engine}.pdf -
+                """)
+                self.assertEqual(result["exit_code"], 0, result)
+                output = result["stdout"]
+                self.assertIn("Process data", output)
+                if engine != "pdflatex":
+                    self.assertIn("中文测试", output.replace(" ", ""))
+                if engine == "xelatex":
+                    # XeTeX may use the collection's first PostScript name for every region.
+                    self.assertIn("NotoSerifCJK", output)
+                    self.assertIn("Dingbats", output)
+                if engine == "lualatex":
+                    self.assertIn("TeXGyrePagellaMath", output)
+                    self.assertIn("JetBrainsMono", output)
 
     def test_full_image(self):
         tools = self.request("/v1/capabilities")["features"]
