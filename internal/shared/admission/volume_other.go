@@ -2,7 +2,7 @@
 
 package admission
 
-import "os"
+import "github.com/shirou/gopsutil/v4/disk"
 
 const volumeSupported = false
 
@@ -10,6 +10,9 @@ func readVolume(root string) Volume {
 	if root == "" {
 		return Volume{}
 	}
-	info, err := os.Stat(root)
-	return Volume{Available: err == nil && info.IsDir()}
+	v, err := disk.Usage(root)
+	if err != nil || v.Total == 0 {
+		return Volume{}
+	}
+	return Volume{Available: true, BytesTotal: v.Total, BytesFree: v.Free, InodesTotal: v.InodesTotal, InodesFree: v.InodesFree}
 }

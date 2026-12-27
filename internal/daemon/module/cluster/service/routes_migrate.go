@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -19,7 +20,9 @@ import (
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/dto"
+	transfercontract "github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -53,6 +56,7 @@ type snapshot struct {
 }
 
 type pendingProbe struct {
+	fileBytes         int
 	probe             dto.Probe
 	node, epoch, boot string
 	digest            string
@@ -88,10 +92,16 @@ func (m *monitorRequests) dispatch(n NodeMeta, boot string) []dto.Probe {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []dto.Probe
+	var payload int
 	for _, p := range m.byNode[n.ID] {
 		if p.digest != "" || p.epoch != n.Epoch || p.boot != boot || !time.Now().Before(p.probe.Until) {
 			continue
 		}
+		// Leave room for base64 encoding and metadata in the heartbeat.
+		if payload+p.fileBytes > 3<<20 {
+			continue
+		}
+		payload += p.fileBytes
 		p.digest = n.Digest
 		out = append(out, p.probe)
 		if len(out) >= probeBatch {
@@ -137,6 +147,13 @@ func (c *Controller) request(ctx context.Context, id, epoch string, probe dto.Pr
 	probe.ID = rand.Text()
 	probe.Until, _ = ctx.Deadline()
 	p := &pendingProbe{probe: probe, node: id, epoch: epoch, boot: live.Boot, result: make(chan dto.Report, 1)}
+	if probe.File != nil {
+		data, err := json.Marshal(probe.File)
+		if err != nil || len(data) > 3<<20 {
+			return dto.Report{}, sandbox.TooLarge("file request too large")
+		}
+		p.fileBytes = len(data)
+	}
 	remove := c.monitor.add(p)
 	defer remove()
 	c.wake(id)
@@ -581,13 +598,15 @@ func (c *Controller) samples(ctx context.Context, queries map[NodeEpochTarget]dt
 		}(t, q)
 	}
 	var rows []sample
+	partial := false
 	for range queries {
 		row := <-results
+		partial = partial || row.Partial
 		if !row.Failed && !row.Missing {
 			rows = append(rows, row)
 		}
 	}
-	return rows, len(rows) != len(queries)
+	return rows, partial || len(rows) != len(queries)
 }
 
 func (c *Controller) owners(ctx context.Context, scope MonitorScope, samples []sample) (map[string]Assignment, error) {
@@ -814,4 +833,89 @@ func (c *Controller) StopTask(ctx context.Context, scope MonitorScope, id, actor
 		return empty, notReady()
 	}
 	return task, nil
+}
+
+func (c *Controller) AdminFile(ctx context.Context, scope MonitorScope, req transfercontract.AdminFileRequest, actor, requestID string) (transfercontract.AdminFileResult, error) {
+	var empty transfercontract.AdminFileResult
+	key := req.Key
+	owners, err := c.store.AssignmentsForSubjects(ctx, scope, []string{key})
+	if err != nil {
+		return empty, err
+	}
+	a, ok := owners[key]
+	if !ok {
+		return empty, sandbox.NotFound("workspace not found")
+	}
+	var ns []string
+	if a.Namespace != "" {
+		ns = []string{a.Namespace}
+	}
+	if req.Transfer != nil && a.NodeID != c.localNodeID {
+		node, err := c.store.GetNode(ctx, a.NodeID)
+		if err != nil || node.Epoch != a.Epoch || node.Endpoint == "" || (node.Status != Ready && node.Status != Draining) {
+			return empty, notReady()
+		}
+		req.Transfer.Endpoint = node.Endpoint
+	}
+	if err := c.store.RecordAudit(ctx, actor, requestID, req.Action(), key, ns); err != nil {
+		return empty, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, observationTimeout)
+	defer cancel()
+	r, err := c.request(ctx, a.NodeID, a.Epoch, dto.Probe{Kind: "workspace_file", File: &req})
+	if err != nil || r.Failed {
+		return empty, sandbox.NewError(503, "unavailable", "workspace node unavailable")
+	}
+	switch r.FileStatus {
+	case 400:
+		return empty, sandbox.BadRequest("invalid workspace path")
+	case 403:
+		return empty, sandbox.Forbidden("workspace permission denied")
+	case 409:
+		return empty, sandbox.NewError(409, "conflict", "workspace busy")
+	case 413:
+		return empty, sandbox.TooLarge("file exceeds the editor limit")
+	case 415:
+		return empty, sandbox.UnsupportedMediaType("expected UTF-8 text without NUL bytes")
+	}
+	if r.Missing || r.File == nil {
+		return empty, sandbox.NotFound("workspace path not found")
+	}
+	if req.Transfer != nil {
+		if r.File.Transfer == nil || !strings.HasPrefix(r.File.Transfer.URL, req.Transfer.Endpoint+"/v1/path?") {
+			return empty, notReady()
+		}
+		return transfercontract.AdminFileResult{Transfer: r.File.Transfer}, nil
+	}
+	return *r.File, nil
+}
+
+func (c *Controller) Insights(ctx context.Context, q monitor.Query) (sandbox.Insights, error) {
+	scope := MonitorScope{Groups: q.Groups, Namespaces: q.Namespaces}
+	out := q.Empty()
+	rows, err := c.store.NamespaceAssignmentCounts(ctx, scope)
+	if err != nil {
+		return out, err
+	}
+	targets := map[NodeEpochTarget]dto.Probe{}
+	for _, r := range rows {
+		out.Workspaces += r.Total
+		targets[NodeEpochTarget{r.NodeID, r.Epoch}] = dto.Probe{Kind: "insights", Query: &q}
+	}
+	if q.Machines {
+		nodes, err := c.store.ListMonitorNodes(ctx)
+		if err != nil {
+			return out, err
+		}
+		for _, n := range nodes {
+			targets[NodeEpochTarget{n.ID, n.Epoch}] = dto.Probe{Kind: "insights", Query: &q}
+		}
+	}
+	samples, partial := c.samples(ctx, targets)
+	out.Partial = partial
+	for _, s := range samples {
+		q.Merge(&out, s.NodeID, s.Insights)
+	}
+	sort.Slice(out.Machines, func(i, j int) bool { return out.Machines[i].NodeID < out.Machines[j].NodeID })
+	return out, nil
 }

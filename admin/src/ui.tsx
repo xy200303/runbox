@@ -29,11 +29,15 @@ export const User = createContext<Session | null>(null)
 export const GroupScope = createContext<{
   group?: string
   setGroup: (group?: string) => void
+  range: string
+  setRange: (value: string) => void
   groups: Group[]
   isSuperadmin: boolean
 }>({
   group: undefined,
   setGroup() {},
+  range: '24h',
+  setRange() {},
   groups: [],
   isSuperadmin: false,
 })
@@ -43,7 +47,7 @@ export const useGroupScope = () => useContext(GroupScope)
 
 export function useAuth() {
   const session = useContext(User)!
-  const isSuperadmin = session.token_role === 'superadmin' || Boolean(session.groups?.includes('*'))
+  const isSuperadmin = session.token_role === 'superadmin'
   return {
     session,
     isSuperadmin,
@@ -324,7 +328,7 @@ export function terminationLabel(reason: TerminationReason | undefined, t: I18n)
     case 'timeout':
       return t('超时终止', 'Timeout')
     case 'canceled':
-      return t('手动停止', 'Canceled')
+      return t('已取消', 'Canceled')
     default:
       return null
   }

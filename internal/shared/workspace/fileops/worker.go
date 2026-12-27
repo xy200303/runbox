@@ -29,11 +29,25 @@ func serveOne(dir string, in io.Reader, out io.Writer) bool {
 	case Initialize:
 		err = workspace.InitDirs(dir)
 	case Put:
-		result.Created, err = workspace.WritePath(dir, req.Path, &stream{r: in}, req.Limit, req.Restricted)
+		if req.CreateOnly {
+			err = workspace.CreateUpload(dir, req.Path, &stream{r: in}, req.Limit)
+			result.Created = err == nil
+		} else {
+			result.Created, err = workspace.WritePath(dir, req.Path, &stream{r: in}, req.Limit, req.Restricted)
+		}
 	case ReadText:
 		result.Page, err = workspace.ReadText(dir, req.Path, req.Query, req.Limit)
 	case ChangeText:
 		result.Created, err = workspace.ChangeText(dir, req.Path, req.Change, req.Limit)
+	case Manage:
+		if req.Operation == nil {
+			return false
+		}
+		result.Outcomes, err = workspace.Manage(dir, *req.Operation, req.Limit)
+	case EditorText:
+		result.Content, err = workspace.EditorText(dir, req.Path, req.Content, req.Limit)
+	case Browse:
+		result.Directory, err = workspace.Browse(dir, req.Path, req.Offset)
 	case List:
 		result.Entries, err = workspace.List(dir, req.Path)
 	case Remove:

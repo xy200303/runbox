@@ -125,6 +125,13 @@ func Serve(ctx context.Context, opts Options) error {
 	case err := <-serveErr:
 		return err
 	case <-oneShotDone:
+		// The host reads the final execution delta over the control socket
+		// before removing a one-shot sandbox. Business routes are already
+		// sealed by oneShotGuard. Bound the lifetime if the host disappears.
+		select {
+		case <-ctx.Done():
+		case <-time.After(1500 * time.Millisecond):
+		}
 	case <-ctx.Done():
 	}
 

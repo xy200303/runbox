@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/caller"
 	"github.com/xy200303/runbox/internal/shared/config"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	"github.com/xy200303/runbox/internal/shared/protocol"
 	"github.com/xy200303/runbox/internal/shared/workspace"
 	"github.com/xy200303/runbox/internal/shared/workspace/fileops"
@@ -58,6 +60,8 @@ type access struct {
 
 // Service runs workspace commands, sessions, background jobs, terminals, and text edits.
 type Service struct {
+	ownerErrorAt    atomic.Int64
+	history         monitor.Journal
 	sessions        proc.SessionManager
 	opts            config.Runner
 	log             *slog.Logger
@@ -275,6 +279,9 @@ func (s *Service) prepareStateless(c caller.Caller) (string, int, error) {
 		fresh, err = workspace.EnsureRoot(dir, uid)
 	}
 	if err != nil {
+		if errors.Is(err, workspace.ErrOwner) {
+			s.ownerErrorAt.Store(time.Now().UnixMilli())
+		}
 		return "", 0, sandbox.Internal("workspace initialization failed")
 	}
 	if fresh {
@@ -461,3 +468,14 @@ func (s *Service) BeginRemoval(ctx context.Context, key string, force bool) (fun
 		s.work.endRemoval(key, removed)
 	}, true
 }
+
+func (s *Service) Measurements(cursor uint64) monitor.Sample {
+	sample := s.history.Since(cursor)
+	_, sample.Active = s.admission.Occupancy()
+	sample.Usage = admission.Container()
+	if at := s.ownerErrorAt.Load(); at > 0 {
+		sample.OwnerErrorAt = time.UnixMilli(at).UTC()
+	}
+	return sample
+}
+func (s *Service) History() monitor.Sample { return s.history.Since(0) }

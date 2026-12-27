@@ -106,12 +106,15 @@ class Cluster:
         docker("rm", "-fv", cid)
         assert not any(raw in logs for raw in self.redactions)
 
-    def start_local(self):
+    def start_local(self, readonly_token=None):
         self.ports["admin"] = unused_port()
         self.ports["local"] = unused_port()
         cfg = dict(RUNBOX_ROOT="/workspace", RUNBOX_TOKEN=ADMIN, RUNBOX_POOL_ENABLED="false",
                    RUNBOX_ADMIN_ENABLED="true", RUNBOX_ADMIN_ADDR=":8100", RUNBOX_ADDR=":8099",
                    RUNBOX_TLS_CERT="/tls/cert", RUNBOX_TLS_KEY="/tls/key")
+        if readonly_token:
+            cfg["RUNBOX_READONLY_TOKEN"] = readonly_token
+            self.redactions.add(readonly_token)
         caps = ["--cap-add=" + cap for cap in ("CHOWN", "FOWNER", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL")]
         self.run("local", cfg, "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,size=96m", "--cap-drop", "ALL",
               "--security-opt", "no-new-privileges:true", *caps, "-p", f"{self.host_ip}:{self.ports['admin']}:8100",
@@ -181,7 +184,7 @@ class Cluster:
             resp = conn.getresponse()
             raw = resp.read()
             if resp.status not in (expected if isinstance(expected, tuple) else (expected,)):
-                raise AssertionError((name, method, path, resp.status, expected, raw[:128] if resp.status >= 400 else ""))
+                raise AssertionError((name, method, path.split("?")[0] if "signature=" in path else path, resp.status, expected, raw[:128] if resp.status >= 400 else ""))
             return json.loads(raw) if raw and resp.getheader("Content-Type", "").startswith("application/json") else raw
 
     def admin(self, method, path, expected=200, body=None):

@@ -4,7 +4,9 @@ package dto
 import (
 	"time"
 
+	transfercontract "github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -73,13 +75,15 @@ type StopRequest struct {
 }
 
 type Probe struct {
-	RetentionSeconds int           `json:"retention_seconds,omitempty"`
-	ID               string        `json:"id"`
-	Until            time.Time     `json:"until"`
-	Kind             string        `json:"kind"`
-	Subjects         []string      `json:"subjects,omitempty"`
-	Stop             *StopRequest  `json:"stop,omitempty"`
-	Migrate          *MigrateOrder `json:"migrate,omitempty"`
+	Query            *monitor.Query                     `json:"query,omitempty"`
+	File             *transfercontract.AdminFileRequest `json:"file,omitempty"`
+	RetentionSeconds int                                `json:"retention_seconds,omitempty"`
+	ID               string                             `json:"id"`
+	Until            time.Time                          `json:"until"`
+	Kind             string                             `json:"kind"`
+	Subjects         []string                           `json:"subjects,omitempty"`
+	Stop             *StopRequest                       `json:"stop,omitempty"`
+	Migrate          *MigrateOrder                      `json:"migrate,omitempty"`
 }
 
 type Usage struct {
@@ -90,13 +94,17 @@ type Usage struct {
 }
 
 type Report struct {
-	Preview       *sandbox.CleanupPreview `json:"preview,omitempty"`
-	Usage         map[string]Usage        `json:"usage,omitempty"`
-	Tasks         []sandbox.TaskInfo      `json:"tasks,omitempty"`
-	MigratedBytes int64                   `json:"migrated_bytes,omitempty"`
-	Error         string                  `json:"error,omitempty"`
-	Failed        bool                    `json:"failed,omitempty"`
-	Missing       bool                    `json:"missing,omitempty"`
+	Partial       bool                              `json:"partial,omitempty"`
+	Insights      *sandbox.Insights                 `json:"insights,omitempty"`
+	File          *transfercontract.AdminFileResult `json:"file,omitempty"`
+	FileStatus    int                               `json:"file_status,omitempty"`
+	Preview       *sandbox.CleanupPreview           `json:"preview,omitempty"`
+	Usage         map[string]Usage                  `json:"usage,omitempty"`
+	Tasks         []sandbox.TaskInfo                `json:"tasks,omitempty"`
+	MigratedBytes int64                             `json:"migrated_bytes,omitempty"`
+	Error         string                            `json:"error,omitempty"`
+	Failed        bool                              `json:"failed,omitempty"`
+	Missing       bool                              `json:"missing,omitempty"`
 }
 
 type Policy struct {

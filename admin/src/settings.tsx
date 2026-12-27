@@ -28,11 +28,21 @@ export function SettingsPage() {
   const action = useAction()
   const writable = can('settings.write')
   const fields: [Key, string, string][] = [
-    ['max_concurrency', t('节点并发上限', 'Node concurrency'), t('0 为不限', '0 for unlimited')],
+    [
+      'max_concurrency',
+      t('节点并发上限', 'Node concurrency'),
+      t(
+        '这台节点同时可处理的请求数，填 0 不设上限。',
+        'Concurrent requests on this node. Use 0 for unlimited.'
+      ),
+    ],
     [
       'max_identity_concurrency',
       t('单工作区并发上限', 'Per-workspace concurrency'),
-      t('0 为不限', '0 for unlimited'),
+      t(
+        '单个工作区同时可处理的请求数，填 0 不设上限。',
+        'Concurrent requests per workspace. Use 0 for unlimited.'
+      ),
     ],
     [
       'max_queue',
@@ -46,8 +56,11 @@ export function SettingsPage() {
     ],
     [
       'min_free_inodes',
-      t('最低剩余 inode', 'Minimum free inodes'),
-      t('按数据卷检查', 'Checked on host volume'),
+      t('至少保留的文件索引数（inode）', 'Minimum free file indexes (inodes)'),
+      t(
+        '磁盘创建文件或目录需要索引，低于此数会暂停分配新工作区。',
+        'Files and directories need indexes. Below this level, new workspaces are paused.'
+      ),
     ],
     [
       'retention_seconds',
@@ -89,6 +102,12 @@ export function SettingsPage() {
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
+      <div className="text-sm text-muted-foreground">
+        {t(
+          '这里的设置对整个节点生效。工作区的超时、上传大小等限制可以在默认策略或工作区策略中调整。',
+          'These limits apply to the whole node. Set timeouts and upload sizes in the default or workspace policy.'
+        )}
+      </div>
       {can('policies.write') && !can('monitor.read') && <PolicyLookup />}
       {can('settings.read') && <Pending loading={isPending} error={error} />}
 

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { DirectoryPage } from './directory'
+import { duration, hint } from './insights'
 import { CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -9,7 +11,7 @@ import { Input } from './components/ui/input'
 import { Select } from './components/ui/select'
 import { useAdmin, request, refresh } from './api'
 import type { Task, Identity, Namespace, Overview } from './types'
-import { useUI, useAuth, useGroupScope, Confirm, Status, terminationLabel, date, bytes } from './ui'
+import { useUI, useAuth, useGroupScope, Confirm, Status, terminationLabel, date } from './ui'
 
 function scopedFilter(group?: string, ns?: string) {
   const params = new URLSearchParams()
@@ -27,7 +29,12 @@ export function PartialNotice() {
       className="flex items-center gap-2 rounded-xl border border-solid border-warning/25 bg-warning/10 px-3.5 py-2 text-sm text-warning"
     >
       <CircleAlert className="size-4 shrink-0" />
-      <span>{t('部分节点暂未响应，数据可能不完整。', 'Some nodes did not respond.')}</span>
+      <span>
+        {t(
+          '部分节点或容器暂未上报，数据可能不完整。',
+          'Missing samples from some nodes or containers.'
+        )}
+      </span>
     </div>
   )
 }
@@ -112,7 +119,10 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
         accessorKey: 'status',
         size: 165,
         cell: ({ row: { original: task } }) => {
-          const reason = terminationLabel(task.termination_reason, t)
+          const reason =
+            task.status === 'canceled' || task.status === 'timed_out'
+              ? null
+              : terminationLabel(task.termination_reason, t)
           return (
             <div className="flex flex-wrap items-center gap-1.5">
               <Status value={task.status} />
@@ -130,6 +140,18 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
         accessorKey: 'started_at',
         size: 150,
         cell: ({ row }) => date(row.original.started_at),
+      },
+      {
+        header: t('已用时间', 'Elapsed'),
+        id: 'duration',
+        size: 110,
+        cell: ({ row: { original: v } }) =>
+          duration(
+            Math.max(
+              0,
+              (v.finished_at ? Date.parse(v.finished_at) : Date.now()) - Date.parse(v.started_at)
+            )
+          ),
       },
       {
         header: t('结束时间', 'Finished'),
@@ -241,29 +263,34 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
 }
 
 export function Tenants() {
-  const { cluster, isSuperadmin } = useAuth()
+  const { cluster, isSuperadmin, can } = useAuth()
+  const canRead = can('files.read')
+  const [directory, browse] = useState<Identity | null>(null)
   const { group } = useGroupScope()
   const { t } = useUI()
   const [selected, choose] = useState<string | undefined>()
   const [cursors, page] = useState<string[]>([])
   const names = useAdmin<{ namespaces: Namespace[]; partial?: boolean }>(
     'namespaces' + scopedFilter(group),
-    true,
+    !directory,
     15000
   )
-  const usage = names.data?.namespaces.find((row) => row.namespace === selected)?.usage
+  const total = names.data?.namespaces
+    .filter((row) => selected === undefined || row.namespace === selected)
+    .reduce((n, r) => n + r.identities, 0)
+  const spaces = [...new Set(names.data?.namespaces.map((v) => v.namespace))]
   const query = new URLSearchParams({ limit: '30' })
   if (group) query.set('group', group)
   if (selected !== undefined) query.set('namespace', selected)
   if (cursors.length) query.set('after', cursors[cursors.length - 1])
   const identities = useAdmin<{ identities: Identity[]; next?: string; partial?: boolean }>(
     'identities?' + query,
-    true,
+    !directory,
     15000
   )
   const scope = useAdmin<Overview>(
     'overview' + scopedFilter(group, selected),
-    selected !== undefined,
+    !directory && selected !== undefined,
     6000
   )
   const list = identities.data?.identities ?? []
@@ -307,14 +334,16 @@ export function Tenants() {
         accessorKey: 'running',
         size: 100,
         meta: { align: 'right' },
-        cell: ({ row }) => (row.original.unavailable ? '—' : row.original.running),
+        cell: ({ row }) =>
+          row.original.unavailable ? t('未上报', 'Unavailable') : row.original.running,
       },
       {
         header: t('排队中', 'Queued'),
         accessorKey: 'queued',
         size: 100,
         meta: { align: 'right' },
-        cell: ({ row }) => (row.original.unavailable ? '—' : row.original.queued),
+        cell: ({ row }) =>
+          row.original.unavailable ? t('未上报', 'Unavailable') : row.original.queued,
       },
       {
         header: t('创建时间', 'Created'),
@@ -329,21 +358,41 @@ export function Tenants() {
         cell: ({ row }) => date(row.original.last_seen_at),
       },
       {
-        header: t('隔离策略', 'Policy'),
+        header: t('操作', 'Actions'),
         id: 'actions',
-        size: 130,
+        size: canRead ? 220 : 130,
         enableHiding: false,
         cell: ({ row }) => (
-          <PolicyButton
-            small
-            path={'identities/' + row.original.identity_hash + '/policy'}
-            label={t('身份策略', 'Identity policy')}
-          />
+          <div className="flex items-center gap-1">
+            {canRead && (
+              <Button
+                variant="link"
+                size="link"
+                disabled={row.original.unavailable}
+                onClick={() => browse(row.original)}
+              >
+                {t('查看文件', 'Browse files')}
+              </Button>
+            )}
+            <PolicyButton
+              small
+              path={'identities/' + row.original.identity_hash + '/policy'}
+              label={t('工作区策略', 'Workspace policy')}
+            />
+          </div>
         ),
       }
     )
     return cols
-  }, [cluster, group, t])
+  }, [cluster, group, t, canRead])
+  if (directory && canRead)
+    return (
+      <DirectoryPage
+        key={directory.identity_hash}
+        workspace={directory}
+        close={() => browse(null)}
+      />
+    )
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
@@ -351,37 +400,17 @@ export function Tenants() {
         <PartialNotice />
       )}
 
-      {usage && usage.active > 0 && (
-        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-solid border-border/85 bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.03)] @3xl/content:grid-cols-4">
-          <div className="rounded-xl bg-muted/60 p-3">
-            <div className="text-xs text-muted-foreground">{t('内存', 'Memory')}</div>
-            <strong className="mt-1 block text-sm font-semibold tabular-nums">
-              {bytes(usage.memory_bytes)}
-            </strong>
-          </div>
-          <div className="rounded-xl bg-muted/60 p-3">
-            <div className="text-xs text-muted-foreground">{t('进程数', 'Processes')}</div>
-            <strong className="mt-1 block text-sm font-semibold tabular-nums">
-              {usage.pids ?? '—'}
-            </strong>
-          </div>
-          <div className="rounded-xl bg-muted/60 p-3">
-            <div className="text-xs text-muted-foreground">{t('CPU 时间', 'CPU time')}</div>
-            <strong className="mt-1 block text-sm font-semibold tabular-nums">
-              {usage.cpu_usage_us == null ? '—' : (usage.cpu_usage_us / 1000000).toFixed(2) + ' s'}
-            </strong>
-          </div>
-          <div className="rounded-xl bg-muted/60 p-3">
-            <div className="text-xs text-muted-foreground">{t('网络流量', 'Network')}</div>
-            <strong className="mt-1 block text-sm font-semibold tabular-nums">
-              {bytes(usage.ingress_bytes)} / {bytes(usage.egress_bytes)}
-            </strong>
-          </div>
-        </section>
-      )}
+      <div className={hint}>
+        {t('每个身份对应一个独立工作区。', 'Each identity has its own workspace. ')}
+        {total != null &&
+          t('当前范围内共 ' + total + ' 个工作区。', total + ' workspaces in this selection. ')}
+        {canRead
+          ? t('点击“查看文件”逐层浏览目录。', 'Choose Browse files to explore a directory.')
+          : t('此令牌无权浏览目录。', 'This token cannot browse files.')}
+      </div>
 
       <DataTable<Identity>
-        title={t('工作区与身份', 'Workspaces')}
+        title={t('工作区管理', 'Workspaces')}
         rowKey="identity_hash"
         data={list}
         columns={columns}
@@ -410,9 +439,15 @@ export function Tenants() {
               }}
               options={[
                 { value: '*', label: t('全部命名空间', 'All namespaces') },
-                ...(names.data?.namespaces ?? []).map((n) => ({
-                  value: n.namespace,
-                  label: `${!group && n.group ? n.group + ' / ' : ''}${n.namespace || t('默认', 'Default')} (${n.identities})`,
+                ...spaces.map((ns) => ({
+                  value: ns,
+                  label:
+                    (ns || t('默认', 'Default')) +
+                    ' (' +
+                    names.data?.namespaces
+                      .filter((n) => n.namespace === ns)
+                      .reduce((sum, n) => sum + n.identities, 0) +
+                    ')',
                 })),
               ]}
             />
@@ -425,8 +460,8 @@ export function Tenants() {
             )}
             {selected !== undefined && scope.data && (
               <span className="text-xs text-muted-foreground tabular-nums">
-                {t('活跃', 'Active')} {scope.data.active_identities} · {t('运行中', 'Running')}{' '}
-                {scope.data.running}
+                {t('有任务在跑的工作区', 'Busy workspaces')} {scope.data.active_identities} ·{' '}
+                {t('正在执行的请求', 'Running requests')} {scope.data.running}
               </span>
             )}
           </div>

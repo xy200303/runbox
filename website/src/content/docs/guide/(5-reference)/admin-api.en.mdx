@@ -634,13 +634,71 @@ Use these endpoints to observe live workloads and 3-tier container pool occupanc
 
 | Method | Path & Query | Permission | Description |
 | --- | --- | --- | --- |
+| `GET` | `/admin/v1/insights?window=24h` | `monitor.read` | Execution and failure counts, total duration, intervals and recent results. Superadmins viewing all groups also get host and sandbox samples. |
+| `GET` | `/admin/v1/identities/{hash}/files?path=reports` | `monitor.read` and `files.read` | List one directory level with names, types, sizes and modification times. |
+| `POST` | `/admin/v1/identities/{hash}/files` | `monitor.read`, `files.read` and `files.write` | Manage a selection within a workspace. Inspect per-item outcomes. |
+| `POST` | `/admin/v1/identities/{hash}/transfers` | `monitor.read` and `files.read`, plus `files.write` for uploads | Issue a single-use URL for a streaming GET or PUT. |
+| `GET` | `/admin/v1/identities/{hash}/text?path=reports/main.tex` | `monitor.read` and `files.read` | Read an existing UTF-8 text file. |
+| `PUT` | `/admin/v1/identities/{hash}/text?path=reports/main.tex` | `monitor.read`, `files.read` and `files.write` | Replace the file atomically. Returns HTTP 204. |
 | `GET` | `/admin/v1/overview?namespace=...` | `monitor.read` | Live running/queued counts, active identities, running jobs, and (when unscoped) host `node` gateway, volume, and container `pool` stats. |
 | `GET` | `/admin/v1/events?namespace=...` | `monitor.read` or `nodes.read` | `text/event-stream` Server-Sent Events feed pushing `event: overview` (or `event: cluster` when caller holds `nodes.read` on a cluster) every 3 seconds. |
 | `GET` | `/admin/v1/namespaces?namespace=...` | `monitor.read` | Per-namespace identity counts, running/queued tasks, and sampled usage -> `{"namespaces": [...]}`. |
 | `GET` | `/admin/v1/identities?namespace=...&after=...&limit=100` | `monitor.read` | Cursor-paginated list of registered workspace identity hashes (`limit` `1..500`, default `100`; pass `next` as `after` for subsequent pages). |
-| `GET` | `/admin/v1/tasks?namespace=...` | `monitor.read` | List in-flight commands and detached jobs -> `{"tasks": [...]}`. |
+| `GET` | `/admin/v1/tasks?namespace=...` | `monitor.read` | List running and recently finished background jobs -> `{"tasks": [...]}`. |
 | `POST` | `/admin/v1/tasks/{id}/stop` | `tasks.stop` | Cancel an active task and record a `task.stop.request` audit entry. `` `{id}` `` is `<32-hex-job>` on standalone or `<node_id>.<identity_hash>.<job_id>` in cluster mode. |
 | `GET` | `/admin/v1/audit` | `audit.read` | List management audit log entries within the caller's namespace scope -> `{"events": [...]}`. |
+
+### Execution history and directory pagination
+
+Both routes accept `group` and `namespace`. Omitting them selects the permitted scope. Choose `window=1h`, `24h` (default) or `today`. Today starts at midnight at the supplied `utc_offset` in minutes east of UTC, default 0. The `completed` count includes `failed`. The `duration_ms` field sums finished execution time. Check `coverage_start`, `observed_at` and `partial` before interpreting totals. Each node retains up to 8,192 recent records since restart.
+
+Use an `identity_hash` returned by `identities`. Omit `path` for the workspace root and use forward slashes for subdirectories. Each page returns up to 100 `entries`. Pass `next` as `offset` until the next value is absent. If the directory changes, refresh from the first page. Browsing emits a `workspace.browse` audit event.
+
+### Managing files
+
+POST a JSON object to `/files`. Pass 1–100 relative `paths` from the same folder. Copy or move to another folder using `destination` (empty for root). The response contains `results` in request order. Each item includes `path` and an optional `error` such as `exists` or `not_found`. A successful HTTP status can include failed items. No existing name is overwritten.
+
+```json
+{"action":"copy","paths":["src/main.py","src/tests"],"destination":"backup"}
+```
+
+Actions include `copy`, `move`, `delete`, `mkdir`, `create` and `rename`. The last three take one path. For `rename` provide only the new name in `destination`. `create` makes an empty file. Folder deletion is recursive and permanent. Call `ManageWorkspaceFiles` in Go, `manageWorkspaceFiles` in Node or `manage_workspace_files` in Python.
+
+### Stream file uploads and downloads
+
+1. Send `{"method":"PUT","path":"reports/data.bin"}` to `POST /admin/v1/identities/{hash}/transfers`. For a download, use `GET` as the method in the JSON body. The response is `201` with `url` and `expires_at`. The URL authorizes a single request for this path and method. Start it within 60 seconds or before the Admin credential expires, whichever comes first.
+2. Resolve a relative `/admin/v1/path?...` URL against the Admin origin. An absolute HTTPS URL points directly to the owning Worker’s `/v1/path` endpoint. Keep the signed query intact, omit authorization headers and disable redirects. Never log the URL. The Controller does not relay remote file data.
+3. Stream the request body with `Content-Type: application/octet-stream` for PUT. A successful upload creates a new file and returns `201`. A name collision returns `409` without overwriting the file. GET streams the file and accepts a single byte range. Request a fresh URL for a retry or another range.
+
+The regular resource gateway applies the active policy at transfer time, including for chunked uploads. Admin adds no separate file size limit. The 1 MiB limit applies only to the text editor.
+
+| AdminClient | Upload | Download |
+| --- | --- | --- |
+| Go | `UploadWorkspaceFile` takes an `io.Reader` and size, or `-1` if unknown | Close the `io.ReadCloser` returned by `DownloadWorkspaceFile` |
+| Node | `uploadWorkspaceFile` accepts a stream, `Blob` or `Uint8Array` | `downloadWorkspaceFile` returns a Web `ReadableStream` |
+| Python | `upload_workspace_file` accepts a binary file, bytes or an iterable of chunks | Iterate over `download_workspace_file` to read chunks |
+
+### Reading and saving text
+
+Pass the relative path from `entries[].path` to `/text`. GET returns a JSON object such as `{"content":"hello"}`. PUT takes the same shape. An empty string clears the file. Only existing, single-link UTF-8 files without NUL bytes up to 1 MiB are supported. The workspace write limit can be lower. A missing file returns 404, oversized data returns 413 and unsupported content returns 415. PUT has no version parameter. The last successful write wins.
+
+The Admin endpoint enforces group and namespace access and contacts the owning worker in a cluster. This is separate from bulk business file transfers. Audit actions `workspace.read` and `workspace.write` identify requests without storing paths or contents. Go provides `ReadWorkspaceText` and `WriteWorkspaceText`, Node provides `readWorkspaceText` and `writeWorkspaceText`, and Python provides `read_workspace_text` and `write_workspace_text` on `AdminClient`.
+
+```python
+stats = admin.insights(window="today", utc_offset=480)
+page = admin.browse_workspace(identity_hash, path="reports")
+```
+
+```typescript
+const stats = await admin.insights({ window: 'today', utcOffset: 480 })
+const page = await admin.browseWorkspace(identityHash, { path: 'reports' })
+```
+
+```go
+stats, err := admin.Insights(ctx, runbox.InsightsQuery{Window: "today", UTCOffset: 480})
+if err != nil { return err }
+page, err := admin.BrowseWorkspace(ctx, identityHash, runbox.DirectoryQuery{Path: "reports"})
+```
 
 ### `GET /admin/v1/overview` Response Example
 

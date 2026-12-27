@@ -35,6 +35,35 @@ func fileInfo(root *os.Root, name string, allowMissing bool) (fs.FileInfo, error
 }
 
 func loadText(root *os.Root, name string, limit int64) ([]byte, error) {
+	return loadTextChecked(root, name, limit, false)
+}
+
+// EditorText only opens existing, single-link UTF-8 files. A save uses the same
+// permission checks and atomic replacement as a restricted workspace upload.
+func EditorText(dir, rel string, replacement *[]byte, limit int64) ([]byte, error) {
+	root, name, err := fileParent(dir, rel, false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := fileInfo(root, name, false)
+	if err != nil {
+		return nil, err
+	}
+	data, err := loadTextChecked(root, name, limit, true)
+	if err != nil || replacement == nil {
+		return data, err
+	}
+	if int64(len(*replacement)) > limit {
+		return nil, sandbox.TooLarge("text exceeds the file limit")
+	}
+	if !validText(*replacement) {
+		return nil, sandbox.UnsupportedMediaType("expected UTF-8 text without NUL bytes")
+	}
+	return nil, storeFile(root, name, bytes.NewReader(*replacement), limit, info, true)
+}
+
+func loadTextChecked(root *os.Root, name string, limit int64, restricted bool) ([]byte, error) {
 	f, err := openChild(root, name, os.O_RDONLY|nonblock)
 	if err != nil {
 		return nil, err
@@ -44,6 +73,9 @@ func loadText(root *os.Root, name string, limit int64) ([]byte, error) {
 	current, err := f.Stat()
 	if err != nil || !current.Mode().IsRegular() {
 		return nil, sandbox.NotFound("file not found")
+	}
+	if restricted && !NoOtherLinks(f, current) {
+		return nil, sandbox.Forbidden("multiple hard links not allowed")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {

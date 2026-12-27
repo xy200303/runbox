@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -43,6 +44,8 @@ type DispatchRequest struct {
 }
 
 type Manager interface {
+	Load() sandbox.Workload
+	Observe(context.Context, bool) monitor.PoolSample
 	Stats() sandbox.PoolStats
 	Ready() error
 	ServeHTTP(w http.ResponseWriter, r *http.Request, req DispatchRequest)

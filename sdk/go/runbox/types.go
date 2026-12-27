@@ -261,7 +261,42 @@ type Command struct {
 	Secrets        map[string]string `json:"secrets,omitempty"`
 }
 
+// FileOperation is scoped to a single workspace. Destination is a folder for
+// copy/move (empty means root), or a new leaf name for rename.
+type FileOperation struct {
+	Action      string   `json:"action"`
+	Paths       []string `json:"paths"`
+	Destination string   `json:"destination,omitempty"`
+}
+
+type FileOutcome struct {
+	Path  string `json:"path"`
+	Error string `json:"error,omitempty"`
+}
+
+type FileResults struct {
+	Results []FileOutcome `json:"results"`
+}
+
+// WorkspaceTransferRequest asks for a single-use URL on the workspace owner.
+type WorkspaceTransferRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+}
+
+type WorkspaceTransfer struct {
+	URL       string    `json:"url"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// DirectoryPage contains one level of names and metadata in filesystem order.
+type DirectoryPage struct {
+	Entries []ListEntry `json:"entries"`
+	Next    int         `json:"next,omitempty"`
+}
+
 type ListEntry struct {
+	IsLink   bool   `json:"is_link,omitempty"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`
 	Size     int64  `json:"size"`

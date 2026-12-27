@@ -81,7 +81,7 @@ export function NodeTable({
         meta: { align: 'right' },
       },
       {
-        header: t('运行 / 排队', 'Run / Queue'),
+        header: t('执行中 / 等待', 'Running / waiting'),
         id: 'load',
         size: 120,
         meta: { align: 'right' },
@@ -89,15 +89,17 @@ export function NodeTable({
           node.last_heartbeat ? `${node.running} / ${node.queued}` : '—',
       },
       {
-        header: t('内存', 'Memory'),
+        header: t('服务容器内存', 'Service memory'),
         id: 'memory',
         size: 155,
         cell: ({ row: { original: node } }) =>
-          bytes(node.container?.memory_bytes) +
-          (node.container?.memory_limit ? ' / ' + bytes(node.container.memory_limit) : ''),
+          node.container?.memory_bytes == null
+            ? t('未采集', 'No sample')
+            : bytes(node.container.memory_bytes) +
+              (node.container?.memory_limit ? ' / ' + bytes(node.container.memory_limit) : ''),
       },
       {
-        header: t('上次心跳', 'Heartbeat'),
+        header: t('最近上报', 'Last report'),
         accessorKey: 'last_heartbeat',
         size: 155,
         cell: ({ row }) => date(row.original.last_heartbeat),
@@ -170,12 +172,22 @@ export function NodeTable({
                 [t('版本', 'Version'), node.version || '—'],
                 [t('状态', 'Status'), <Status key="st" value={node.status} />],
                 [
-                  t('容器池', 'Pool'),
+                  t('沙箱容器', 'Sandboxes'),
                   node.pool
-                    ? `shared ${node.pool.shared_ready} · dedicated ${node.pool.dedicated_active} · ephemeral ${node.pool.ephemeral_active} · warm ${node.pool.warm_standby}/${node.pool.warm_target}`
+                    ? [
+                        t('共享 ', 'Shared ') + node.pool.shared_ready,
+                        t('独享 ', 'Dedicated ') + node.pool.dedicated_active,
+                        t('一次性 ', 'One-shot ') + node.pool.ephemeral_active,
+                        t('预热待用 ', 'Standby ') + node.pool.warm_standby,
+                      ].join(' · ')
                     : '—',
                 ],
-                [t('剩余磁盘', 'Free disk'), bytes(node.volume?.bytes_free)],
+                [
+                  t('剩余磁盘', 'Free disk'),
+                  node.volume?.available && node.volume.bytes_total
+                    ? bytes(node.volume.bytes_free)
+                    : t('未采集', 'No sample'),
+                ],
                 [t('租约到期', 'Lease'), date(node.lease_until)],
               ]}
             />
@@ -253,6 +265,20 @@ export function Nodes() {
 
   return (
     <>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+        <b>
+          {t('可接收新工作区 ', 'Accepting new workspaces ')}
+          {
+            current.filter((n) => n.status === 'ready' && !n.volume?.allocation_blocked).length
+          } / {current.length}
+        </b>
+        <span className="text-muted-foreground">
+          {t(
+            '暂停调度后，已有工作区仍留在原节点。迁移可以将它们移到其他节点。',
+            'Pausing placement keeps existing workspaces on the node. Migrate them to move them elsewhere.'
+          )}
+        </span>
+      </div>
       <NodeTable
         title={t('集群节点', 'Cluster nodes')}
         nodes={list}

@@ -325,7 +325,7 @@ func (s *Server) buildControllersLocked() controllerSet {
 			UploadBytes:   &s.metrics.uploadBytes,
 			DownloadBytes: &s.metrics.downloadBytes,
 		},
-		s.log,
+		s.log, s.readiness, s.started,
 	)
 	clusterCtrl := clustercontroller.New(
 		s.cfg,
@@ -503,17 +503,22 @@ func (s *Server) mountAdminRoutes(engine *gin.Engine, cs controllerSet, includeR
 			"/admin",
 			"/admin/",
 			"/admin/mark.svg",
-			"/admin/SHADCN-ADMIN-LICENSE.txt",
+			"/admin/SHADCN-ADMIN-LICENSE.txt", "/admin/MONACO-EDITOR-LICENSE.txt",
 			"/admin/assets/:file",
 		}
 		if includeRootUI {
-			uiPaths = append(uiPaths, "/", "/mark.svg", "/SHADCN-ADMIN-LICENSE.txt", "/assets/:file")
+			uiPaths = append(uiPaths, "/", "/mark.svg", "/SHADCN-ADMIN-LICENSE.txt", "/MONACO-EDITOR-LICENSE.txt", "/assets/:file")
+		}
+		serve := admin.Serve
+		if cs.hasCluster {
+			serve = admin.ServeCluster
 		}
 		for _, path := range uiPaths {
-			engine.GET(path, gin.WrapF(admin.Serve))
-			engine.HEAD(path, gin.WrapF(admin.Serve))
+			engine.GET(path, gin.WrapF(serve))
+			engine.HEAD(path, gin.WrapF(serve))
 		}
 	}
+	cs.transferCtrl.RegisterAdminStreams(api)
 	cs.authCtrl.RegisterAdminRoutes(api)
 	cs.clusterCtrl.RegisterAdminRoutes(api)
 	cs.policyCtrl.RegisterAdminRoutes(api)

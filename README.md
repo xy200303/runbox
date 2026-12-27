@@ -154,13 +154,17 @@ print(sandbox.exec("python3 hello.py")["stdout"])  # Runbox
 
 For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. [SDK method reference](docs/agent-api.md) · [Examples](examples/)
 
+## Inspect runs and manage files
+
+Open `/admin/` to review execution history, investigate failures and check node resources. Under **Workspaces**, open a workspace to browse folders, edit text in Monaco and manage multiple files at once. Uploads and downloads stream directly to the owning Worker under the active resource policy. [Admin guide](https://runbox.xyun.dev/en/guide/operations) · [AdminClient API](https://runbox.xyun.dev/en/guide/admin-api)
+
 ## Choose an image
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.8-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.8-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.8` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.9-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.9-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.9` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 

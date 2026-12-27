@@ -154,13 +154,17 @@ print(sandbox.exec("python3 hello.py")["stdout"])  # Runbox
 
 Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方法对照](docs/agent-api.md) · [代码示例](examples/)
 
+## 查看运行情况和管理文件
+
+打开 `/admin/` 查看执行历史、排查失败原因和检查节点资源。进入**工作区管理**，点击**查看文件**，即可逐级浏览目录、用 Monaco 编辑文本，或批量复制、移动和删除文件。集群中的上传和下载由浏览器直连工作区所属的 Worker，遵循当前资源策略。[管理端使用指南](https://runbox.xyun.dev/guide/operations) · [AdminClient 接口](https://runbox.xyun.dev/guide/admin-api)
+
 ## 选择镜像
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.8-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.8-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.8` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.9-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.9-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.9` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 

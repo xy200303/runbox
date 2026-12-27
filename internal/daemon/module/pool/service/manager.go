@@ -17,6 +17,7 @@ import (
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/config"
 	"github.com/xy200303/runbox/internal/shared/docker"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -31,22 +32,24 @@ type containerOverrides struct {
 }
 
 type instance struct {
-	id            string
-	dockerID      string
-	tier          string
-	poolKey       string
-	tenantMode    string
-	subject       string
-	oneShot       bool
-	socketDir     string
-	socketPath    string
-	tempWorkspace string
-	transport     *http.Transport
-	controlClient *http.Client
-	probeFailures atomic.Uint32
-	inFlight      atomic.Int32
-	lastUsedNano  atomic.Int64
-	idleTTL       time.Duration
+	image, runtime string
+	observation    observation
+	id             string
+	dockerID       string
+	tier           string
+	poolKey        string
+	tenantMode     string
+	subject        string
+	oneShot        bool
+	socketDir      string
+	socketPath     string
+	tempWorkspace  string
+	transport      *http.Transport
+	controlClient  *http.Client
+	probeFailures  atomic.Uint32
+	inFlight       atomic.Int32
+	lastUsedNano   atomic.Int64
+	idleTTL        time.Duration
 }
 
 func (in *instance) touch() {
@@ -71,6 +74,10 @@ type Options struct {
 
 // Manager coordinates default and per-space shared, dedicated and ephemeral containers on one host.
 type Manager struct {
+	load      atomic.Pointer[sandbox.Workload]
+	instances sync.Map
+	history   monitor.Journal
+	missedAt  atomic.Int64
 	opts      Options
 	docker    *docker.DockerClient
 	log       *slog.Logger
@@ -139,7 +146,8 @@ func Open(opts Options) (*Manager, error) {
 		sharedPools: make(map[string]*dedicatedSlot),
 		dedicated:   make(map[string]*dedicatedSlot),
 	}
-	m.wg.Add(2)
+	m.wg.Add(3)
+	go m.observeLoop()
 	go m.bootstrapLoop()
 	go m.reapLoop()
 	return m, nil

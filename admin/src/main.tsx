@@ -30,7 +30,7 @@ import {
 } from './components/ui/dropdown-menu'
 import { Select } from './components/ui/select'
 import { SidebarTrigger, useSidebar } from './components/ui/sidebar'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs'
+import { Sandboxes, TaskPage } from './operations'
 import { ApiError, cache, request, useAdmin } from './api'
 import {
   AuthControls,
@@ -49,7 +49,7 @@ import {
 import type { Cluster, Group, Overview, Session } from './types'
 import { Access } from './access'
 import { SettingsPage } from './settings'
-import { Tenants, Tasks } from './workloads'
+import { Tenants } from './workloads'
 import { Nodes } from './nodes'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import './styles/index.css'
@@ -206,61 +206,6 @@ function Login({ login, expired }: { login: (s: Session) => void; expired: boole
         </div>
       </main>
     </div>
-  )
-}
-
-function WorkloadsHub({ hash }: { hash: string }) {
-  const { t } = useUI()
-  const { can } = useAuth()
-  const hasMonitor = can('monitor.read')
-  const hasSettings = can('settings.read')
-  const tabFromHash =
-    hash === '#settings' && hasSettings
-      ? 'settings'
-      : hash === '#tenants' && hasMonitor
-        ? 'workspaces'
-        : hash === '#tasks' && hasMonitor
-          ? 'tasks'
-          : null
-  const [tab, setTab] = useState<string>(tabFromHash ?? (hasMonitor ? 'tasks' : 'settings'))
-  useEffect(() => {
-    if (tabFromHash) setTab(tabFromHash)
-  }, [tabFromHash])
-
-  const activeTab = !hasMonitor && tab !== 'settings' ? 'settings' : tab
-  if (!hasMonitor && hasSettings) {
-    return <SettingsPage />
-  }
-
-  return (
-    <Tabs value={activeTab} onValueChange={setTab} className="grid min-w-0 grid-cols-1 gap-4">
-      <TabsList aria-label={t('运行负载', 'Workloads')}>
-        {hasMonitor && (
-          <>
-            <TabsTrigger value="tasks">{t('后台任务', 'Background Jobs')}</TabsTrigger>
-            <TabsTrigger value="workspaces">{t('工作区与身份', 'Workspaces')}</TabsTrigger>
-          </>
-        )}
-        {hasSettings && (
-          <TabsTrigger value="settings">{t('全局容量与清理', 'Host Limits & Cleanup')}</TabsTrigger>
-        )}
-      </TabsList>
-      {hasMonitor && activeTab === 'tasks' && (
-        <TabsContent value="tasks">
-          <Tasks />
-        </TabsContent>
-      )}
-      {hasMonitor && activeTab === 'workspaces' && (
-        <TabsContent value="workspaces">
-          <Tenants />
-        </TabsContent>
-      )}
-      {hasSettings && activeTab === 'settings' && (
-        <TabsContent value="settings">
-          <SettingsPage />
-        </TabsContent>
-      )}
-    </Tabs>
   )
 }
 
@@ -463,16 +408,17 @@ function Shell({ signOut }: { signOut: () => void }) {
   const [hash, setHash] = useState(location.hash)
   const [selectedGroup, setSelectedGroup] = useState<string | undefined>(undefined)
   const [live, connect] = useState(false)
+  const [range, setRange] = useState('24h')
   const [series, sample] = useState<Array<{ time: string; running: number; queued: number }>>([])
   const { run } = useAction()
   const groupsQuery = useAdmin<{ groups: Group[] }>('groups', can('groups.read'), 30000)
   const groups = groupsQuery.data?.groups ?? []
   const pages = usePages()
   const normalizedHash =
-    hash === '#groups' || hash === '#tokens' || hash === '#audit'
+    hash === '#groups' || hash === '#tokens'
       ? '#spaces'
-      : hash === '#tasks' || hash === '#tenants' || hash === '#settings'
-        ? '#workloads'
+      : hash === '#workloads' || hash === '#failures' || hash === '#history'
+        ? '#tasks'
         : hash
   const current = pages.find((p) => '#' + p.id === normalizedHash) ?? pages[0]
   const page = current?.id || ''
@@ -486,6 +432,7 @@ function Shell({ signOut }: { signOut: () => void }) {
   }, [groups, selectedGroup])
 
   useEffect(() => {
+    connect(false)
     sample([])
   }, [selectedGroup])
 
@@ -539,6 +486,8 @@ function Shell({ signOut }: { signOut: () => void }) {
       value={{
         group: selectedGroup,
         setGroup: setSelectedGroup,
+        range,
+        setRange,
         groups,
         isSuperadmin,
       }}
@@ -565,7 +514,11 @@ function Shell({ signOut }: { signOut: () => void }) {
               <Suspense fallback={<Pending loading error={null} />}>
                 {page === 'overview' && <Dashboard series={series} />}
                 {page === 'spaces' && <Access hash={hash} />}
-                {page === 'workloads' && <WorkloadsHub hash={hash} />}
+                {page === 'sandboxes' && <Sandboxes />}
+                {page === 'tenants' && <Tenants key={selectedGroup} />}
+                {page === 'tasks' && <TaskPage key={hash + selectedGroup} />}
+                {page === 'settings' && <SettingsPage />}
+                {page === 'audit' && <Access key="audit" hash="#audit" />}
                 {page === 'nodes' && <Nodes />}
                 {!current && (
                   <section className="rounded-2xl border border-solid border-border/85 bg-card p-6">

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/caller"
 	"github.com/xy200303/runbox/internal/shared/config"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	"github.com/xy200303/runbox/internal/shared/workspace"
 	"github.com/xy200303/runbox/internal/shared/workspace/fileops"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
@@ -586,6 +588,7 @@ func (s *Service) Fence() {
 // Presigned single-use transfer grants
 
 type TransferGrant struct {
+	Admin bool `json:"admin,omitempty"`
 	sandbox.TransferRequest
 	Subject   string    `json:"subject"`
 	Group     string    `json:"group,omitempty"`
@@ -701,6 +704,12 @@ func (s *Service) IssueTransfer(
 		Parent:          parent.Digest,
 		ExpiresAt:       expires,
 	}
+	return s.storeTransfer(ctx, grant, presign, advertiseURL)
+}
+
+func (s *Service) storeTransfer(ctx context.Context, grant TransferGrant, presign bool, advertiseURL string) (sandbox.Transfer, error) {
+	var out sandbox.Transfer
+	req, expires := grant.TransferRequest, grant.ExpiresAt
 	data, err := json.Marshal(grant)
 	if err != nil {
 		return out, err
@@ -713,7 +722,7 @@ func (s *Service) IssueTransfer(
 	} else {
 		out.Token = raw
 	}
-	if err := s.cache.Put(ctx, transferCacheKey(raw), string(data), expires.Sub(now)); err != nil {
+	if err := s.cache.Put(ctx, transferCacheKey(raw), string(data), time.Until(expires)); err != nil {
 		return sandbox.Transfer{}, sandbox.NewError(503, "unavailable", "temporary state is unavailable")
 	}
 	return out, nil
@@ -764,3 +773,90 @@ func mkdirAllInRoot(root *os.Root, rel string, uid int) error {
 	}
 	return nil
 }
+
+// AdminFile uses the registered directory and credentials without provisioning,
+// refreshing last access or preventing concurrent business requests.
+func (s *Service) AdminFile(ctx context.Context, req contract.AdminFileRequest) (contract.AdminFileResult, error) {
+	var empty contract.AdminFileResult
+	key := req.Key
+	if !sandbox.ValidKey(key) || s.identities == nil {
+		return empty, sandbox.NotFound("workspace not found")
+	}
+	release, ok := s.exec.PinWorkspace(key)
+	if !ok || s.moving(key) {
+		if ok {
+			release()
+		}
+		return empty, migrationBusy()
+	}
+	defer release()
+	uid, ok := s.identities.Lookup(key)
+	if !ok {
+		return empty, sandbox.NotFound("workspace not found")
+	}
+	if !proc.CanDropPrivileges() {
+		uid = 0
+	} else if uid <= 0 {
+		return empty, sandbox.Forbidden("workspace unavailable")
+	}
+	dir := s.workspacePath(key)
+	if err := workspace.VerifyRoot(dir, uid); err != nil {
+		return empty, sandbox.NotFound("workspace not found")
+	}
+	op := fileops.Request{Op: fileops.Browse, Path: req.Path, Offset: req.Offset}
+	switch {
+	case req.Operation != nil:
+		op.Op, op.Operation = fileops.Manage, req.Operation
+	case req.Transfer != nil:
+		t := req.Transfer
+		if _, err := sandbox.NormalizeRel(req.Path); err != nil {
+			return empty, err
+		}
+		if TransferPermission(t.Method) == "" || t.ParentID == "" {
+			return empty, sandbox.BadRequest("invalid transfer")
+		}
+		until := time.Now().UTC().Add(time.Minute)
+		if t.ExpiresAt != nil && t.ExpiresAt.Before(until) {
+			until = *t.ExpiresAt
+		}
+		if !until.After(time.Now()) {
+			return empty, sandbox.Unauthorized("expired Admin token")
+		}
+		// This is a path and method grant, not a second upload budget. The data
+		// handler evaluates the live policy, including chunked bodies, at use time.
+		grant := TransferGrant{
+			Admin: true, Subject: key, Volume: s.volumeID,
+			Group: s.identities.LookupGroup(key), Namespace: s.identities.LookupNamespace(key),
+			Parent: t.ParentID, ExpiresAt: until,
+			TransferRequest: sandbox.TransferRequest{
+				Path: req.Path, Method: t.Method, Origin: t.Origin, MaxBytes: math.MaxInt64,
+			},
+		}
+		signed, err := s.storeTransfer(ctx, grant, true, t.Endpoint)
+		if err != nil {
+			return empty, err
+		}
+		return contract.AdminFileResult{Transfer: &sandbox.WorkspaceTransfer{URL: signed.URL, ExpiresAt: until}}, nil
+	case req.Text:
+		op.Op, op.Content, op.Limit = fileops.EditorText, req.Content, contract.MaxEditorBytes
+	}
+	if req.Content != nil || (op.Operation != nil && (op.Operation.Action == "copy" || op.Operation.Action == "create" || op.Operation.Action == "mkdir")) {
+		if err := s.admission.CheckAllocation(dir); err != nil {
+			return empty, err
+		}
+		ns := s.identities.LookupNamespace(key)
+		budget := s.admission.EffectiveBudget(key, ns)
+		maxUpload := s.opts.MaxUploadBytes
+		if sp, ok := s.ResolveSpaceSpec(ctx, s.identities.LookupGroup(key), ns); ok && sp.MaxUploadBytes > 0 {
+			maxUpload = sp.MaxUploadBytes
+		}
+		op.Limit = budget.Upload(maxUpload)
+		if op.Op == fileops.EditorText {
+			op.Limit = min(op.Limit, contract.MaxEditorBytes)
+		}
+	}
+	result, err := s.files.Do(ctx, dir, uid, op, nil)
+	return contract.AdminFileResult{Directory: result.Directory, Content: result.Content, Outcomes: result.Outcomes}, err
+}
+
+func (s *Service) History() monitor.Sample { return s.exec.History() }

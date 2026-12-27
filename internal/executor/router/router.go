@@ -75,6 +75,7 @@ func New(cfg config.Config, svc *service.Service, opts Options, logger *slog.Log
 	engine.GET("/v1/capabilities", auth(""), h.HandleCapabilities)
 
 	internal := engine.Group("/internal/v1")
+	internal.GET("/measurements", h.HandleMeasurements)
 	internal.GET("/state", h.HandleExecState)
 	internal.POST("/evict", h.HandleExecEvict)
 	internal.GET("/tasks", h.HandleExecTasks)

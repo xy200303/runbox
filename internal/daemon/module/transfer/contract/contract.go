@@ -4,8 +4,10 @@ package contract
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -23,7 +25,55 @@ type HostIdentity struct {
 	Budget    admission.Budget
 }
 
+const MaxEditorBytes = 1 << 20
+
+type AdminTransfer struct {
+	Method    string     `json:"method"`
+	ParentID  string     `json:"parent_id"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Origin    string     `json:"origin,omitempty"`
+	Endpoint  string     `json:"endpoint"`
+}
+
+type AdminFileRequest struct {
+	Operation *sandbox.FileOperation `json:"operation,omitempty"`
+	Transfer  *AdminTransfer         `json:"transfer,omitempty"`
+	Key       string                 `json:"key"`
+	Path      string                 `json:"path"`
+	Offset    int                    `json:"offset,omitempty"`
+	Text      bool                   `json:"text,omitempty"`
+	Content   *[]byte                `json:"content,omitempty"` // nil reads, a non-nil empty slice clears the file
+}
+
+func (r AdminFileRequest) Action() string {
+	if r.Operation != nil {
+		return "workspace." + r.Operation.Action
+	}
+	if r.Transfer != nil {
+		if r.Transfer.Method == "PUT" {
+			return "workspace.upload"
+		}
+		return "workspace.download"
+	}
+	if r.Content != nil {
+		return "workspace.write"
+	}
+	if r.Text {
+		return "workspace.read"
+	}
+	return "workspace.browse"
+}
+
+type AdminFileResult struct {
+	Transfer  *sandbox.WorkspaceTransfer `json:"transfer,omitempty"`
+	Outcomes  []sandbox.FileOutcome      `json:"outcomes,omitempty"`
+	Directory sandbox.DirectoryPage      `json:"directory"`
+	Content   []byte                     `json:"content,omitempty"`
+}
+
 type WorkspaceHost interface {
+	History() monitor.Sample
+	AdminFile(context.Context, AdminFileRequest) (AdminFileResult, error)
 	VolumeID() string
 	WorkspacesDir() string
 	Ready(ctx context.Context) error

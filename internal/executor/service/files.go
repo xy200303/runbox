@@ -85,7 +85,8 @@ func (s *Service) WritePath(ctx context.Context, id sandbox.Identity, name strin
 	if size > limit {
 		return false, sandbox.TooLarge(fmt.Sprintf("file exceeds the %d byte upload limit", limit))
 	}
-	use, err := s.acquire(ctx, c, true)
+	// A signed Admin upload may create a file, never recreate a deleted workspace.
+	use, err := s.acquire(ctx, c, !c.CreateOnly())
 	if err != nil {
 		return false, err
 	}
@@ -94,7 +95,7 @@ func (s *Service) WritePath(ctx context.Context, id sandbox.Identity, name strin
 	if size > limit {
 		return false, sandbox.TooLarge("file exceeds upload policy")
 	}
-	result, err := s.files.Do(ctx, use.dir, use.uid, fileops.Request{Op: fileops.Put, Path: name, Limit: limit, Restricted: c.TransferLimit() > 0}, reader)
+	result, err := s.files.Do(ctx, use.dir, use.uid, fileops.Request{Op: fileops.Put, Path: name, Limit: limit, Restricted: c.TransferLimit() > 0, CreateOnly: c.CreateOnly()}, reader)
 	return result.Created, err
 }
 

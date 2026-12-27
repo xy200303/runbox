@@ -14,7 +14,11 @@ import (
 var bundle embed.FS
 
 // Serve exposes the SPA entry point and its single-level asset directory.
-func Serve(w http.ResponseWriter, r *http.Request) {
+func Serve(w http.ResponseWriter, r *http.Request) { serve(w, r, "'self'") }
+
+// ServeCluster allows direct HTTPS PUTs only on the worker file route.
+func ServeCluster(w http.ResponseWriter, r *http.Request) { serve(w, r, "'self' https://*:*/v1/path") }
+func serve(w http.ResponseWriter, r *http.Request, connect string) {
 	rawPath := r.URL.Path
 	if rawPath == "/admin" {
 		http.Redirect(w, r, "/admin/", http.StatusFound)
@@ -27,7 +31,7 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case name == "":
 		name = "index.html"
-	case name == "mark.svg" || name == "SHADCN-ADMIN-LICENSE.txt":
+	case name == "mark.svg" || name == "SHADCN-ADMIN-LICENSE.txt" || name == "MONACO-EDITOR-LICENSE.txt":
 	case strings.HasPrefix(name, "assets/") && !strings.ContainsAny(strings.TrimPrefix(name, "assets/"), "/\\"):
 	default:
 		http.NotFound(w, r)
@@ -42,7 +46,7 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src "+connect+"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
 	if strings.HasPrefix(name, "assets/") {

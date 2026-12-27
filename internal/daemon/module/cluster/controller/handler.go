@@ -71,7 +71,7 @@ func (h *Handler) RegisterAdminRoutes(api *gin.RouterGroup) {
 	require := h.access.RequireAdmin
 	api.GET("/events", require(""), func(c *gin.Context) {
 		actor := middleware.Caller(c)
-		if !actor.Has(authcontract.NodesRead) {
+		if !actor.Has(authcontract.NodesRead) || c.Request.URL.RawQuery != "" {
 			if !actor.Has(authcontract.Monitor) {
 				httpx.Fail(c, h.log, sandbox.Forbidden("monitor permission required"))
 				return

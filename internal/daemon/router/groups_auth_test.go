@@ -196,9 +196,36 @@ func TestExplicitGroupsMultiTenantNamespacesAndWebSessionJWT(t *testing.T) {
 		t.Fatalf("expected group_admin to see only uni-agent, got status=%d groups=%+v", gResp.StatusCode, gPayload.Groups)
 	}
 
-	// Revoking the underlying token immediately invalidates the live JWT cookie (0 stale cache window).
+	groupAdmin, err := sandbox.NewAdminClient(sandbox.AdminClientOptions{BaseURL: ts.URL, Token: groupAdminCred.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := sandbox.GroupScopedIdentity("uni-agent", "tenant_a", "alice").CanonicalKey()
+	if err := groupAdmin.UploadWorkspaceFile(ctx, key, "shared.txt", strings.NewReader("group"), -1); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := tenantAClient.ReadPath(ctx, sandbox.Identity{}, "shared.txt"); err != nil || string(got) != "group" {
+		t.Fatalf("group upload mismatch: %v", err)
+	}
+	if _, err := tenantBClient.ReadPath(ctx, sandbox.Identity{}, "shared.txt"); err == nil {
+		t.Fatal("admin upload crossed tenant boundary")
+	}
+	download, err := groupAdmin.PresignWorkspaceFile(ctx, key, sandbox.WorkspaceTransferRequest{Method: "GET", Path: "shared.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Revocation invalidates both the live JWT cookie and unused download URL.
 	if err := adm.RevokeToken(ctx, groupAdminCred.ID); err != nil {
 		t.Fatalf("RevokeToken failed: %v", err)
+	}
+	downloadResp, err := http.Get(download)
+	if err != nil {
+		t.Fatal("download transport error")
+	}
+	downloadResp.Body.Close()
+	if downloadResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked download returned %d", downloadResp.StatusCode)
 	}
 	sReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/admin/v1/session", nil)
 	sReq.AddCookie(sessionCookie)

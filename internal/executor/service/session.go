@@ -86,5 +86,24 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 	if timeout == 0 {
 		timeout = s.opts.DefaultTimeout
 	}
-	return s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, req.Secrets, min(timeout, s.opts.MaxTimeout))
+	started := time.Now()
+	result, err := s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, req.Secrets, min(timeout, s.opts.MaxTimeout))
+	e := sandbox.Execution{IdentityHash: c.Key(), Group: c.EffectiveGroup(), Namespace: c.Namespace(), Kind: "session", FinishedAt: time.Now().UTC(), DurationMS: result.DurationMS}
+	if err != nil {
+		// A rejected request (e.g. a missing session) never ran any code.
+		api, ok := err.(*sandbox.Error)
+		if !ok || (api.Code != "timeout" && api.Code != "canceled") {
+			return result, err
+		}
+		e.Reason = api.Code
+		e.DurationMS = time.Since(started).Milliseconds()
+	} else {
+		code := result.ExitCode
+		e.ExitCode = &code
+		if code != 0 {
+			e.Reason = "exit_code"
+		}
+	}
+	s.history.Record(e)
+	return result, err
 }

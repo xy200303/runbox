@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.9 — 2026-12-28
+
+- Check execution history, failure details, live resource usage and container readiness in Admin. Each node keeps its most recent 8,192 execution records in memory.
+- Browse a workspace folder by folder, edit UTF-8 text in Monaco, and create, rename, copy, move or delete files and folders. File operations run with the workspace user's permissions. Uploads preserve existing files with the same name.
+- Stream uploads and downloads through the existing file service. Admin issues a single-use signed URL for each request. Remote workspaces transfer data directly to the owning Worker. The 1 MiB editor limit does not apply to file transfers.
+- Use the new [AdminClient operations](https://runbox.xyun.dev/en/guide/admin-api) in Go, Python and Node.js. Upgrade the Server and Workers together to enable the new Admin views and file operations. Browsers need HTTPS access to the advertised Worker addresses.
+
 ## 0.6.8 — 2026-12-27
 
 - Compile Chinese documents with LuaLaTeX or XeLaTeX in the full image. The image includes `luatexja`, Zapf Dingbats metrics, `siunitx`, `algorithm2e`, `algorithm`, `algorithmic` and `algpseudocode`.

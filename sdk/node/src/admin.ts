@@ -1,8 +1,16 @@
+import { Readable } from 'node:stream'
+import { chunksOf } from './multipart.js'
 import { nodePath } from './routes.js'
 import type { IsolationTier, JoinConfig, NodeStatus, PoolStats, WorkspaceMigration, WorkspaceMigrationResult } from './routes.js'
 import type { TerminationReason } from './operations.js'
-import type { BuiltinTokenRole, GroupEgressMode } from './types.js'
-import { HttpClient, RunboxError, validScopeName } from './http.js'
+import type { ByteStream, UploadedFile, ListEntry, BuiltinTokenRole, GroupEgressMode } from './types.js'
+import { HttpClient, RunboxError, validScopeName, toError, type StreamInit } from './http.js'
+
+export interface FileOperation {
+  action: 'create' | 'mkdir' | 'copy' | 'move' | 'rename' | 'delete'
+  paths: string[]
+  destination?: string
+}
 
 export interface AdminClientOptions {
   baseUrl: string
@@ -108,6 +116,60 @@ export interface GatewayStats {
   rejected: number
   waited: number
   wait_us: number
+}
+
+export interface Execution {
+  stateless?: boolean
+  identity_hash: string
+  group: string
+  namespace: string
+  node_id?: string
+  kind: 'command' | 'job' | 'terminal' | 'session'
+  finished_at: string
+  duration_ms: number
+  exit_code?: number
+  reason?: string
+}
+
+export interface SandboxSample extends Workload {
+  id: string
+  image: string
+  isolation: string
+  runtime: string
+  last_used: string
+  standby: boolean
+  unavailable?: boolean
+  owner_error_at?: string
+  cpu_cores_used?: number
+  usage?: NonNullable<Overview['node']>['container']
+}
+export interface Machine {
+  node_id?: string
+  cpu_percent?: number
+  memory_total?: number
+  memory_used: number
+  volume: VolumeStatus
+  pool?: PoolStats
+  sandboxes?: SandboxSample[]
+}
+export interface ExecutionTotals {
+  completed: number
+  failed: number
+  duration_ms: number
+}
+export interface Insights extends ExecutionTotals {
+  version: string
+  ready: boolean
+  started_at: string
+  observed_at: string
+  coverage_start: string
+  partial?: boolean
+  workspaces: number
+  executing_workspaces: number
+  intervals: (ExecutionTotals & { start: string })[]
+  recent: Execution[]
+  failures: Execution[]
+  machines?: Machine[]
 }
 
 export interface Overview extends Workload {
@@ -387,6 +449,66 @@ export class AdminClient extends HttpClient {
     )
     if (result.partial) throw new RunboxError(503, 'partial_result', 'one or more workers did not report')
     return result.namespaces
+  }
+
+  insights(options: { group?: string; namespace?: string; window?: 'today' | '1h' | '24h'; utcOffset?: number } = {}): Promise<Insights> {
+    const { utcOffset, ...scope } = options
+    return this.json('GET', '/admin/v1/insights' + monitorQuery({ ...scope, utc_offset: utcOffset }))
+  }
+
+  browseWorkspace(hash: string, options: { group?: string; namespace?: string; path?: string; offset?: number } = {}): Promise<{ entries: ListEntry[]; next?: number }> {
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('invalid workspace key')
+    return this.json('GET', '/admin/v1/identities/' + hash + '/files' + monitorQuery(options))
+  }
+
+  private workspaceTextURL(hash: string, path: string, scope: { group?: string; namespace?: string }): string {
+    if (!/^[0-9a-f]{64}$/.test(hash) || !path) throw new Error('invalid workspace key or file path')
+    return '/admin/v1/identities/' + hash + '/text' + monitorQuery({ ...scope, path })
+  }
+
+  async readWorkspaceText(hash: string, path: string, scope: { group?: string; namespace?: string } = {}): Promise<string> {
+    return (await this.json<{ content: string }>('GET', this.workspaceTextURL(hash, path, scope))).content
+  }
+
+  writeWorkspaceText(hash: string, path: string, content: string, scope: { group?: string; namespace?: string } = {}): Promise<void> {
+    return this.json('PUT', this.workspaceTextURL(hash, path, scope), { content })
+  }
+
+  async manageWorkspaceFiles(hash: string, operation: FileOperation): Promise<{ path: string; error?: string }[]> {
+    if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('invalid workspace key')
+    const result = await this.json<{ results: { path: string; error?: string }[] }>('POST', '/admin/v1/identities/' + hash + '/files', operation)
+    return result.results
+  }
+
+  async presignWorkspaceFile(hash: string, method: 'GET' | 'PUT', path: string): Promise<string> {
+    if (!/^[0-9a-f]{64}$/.test(hash) || !path) throw new Error('invalid workspace key or file path')
+    const { url } = await this.json<{ url: string }>('POST', '/admin/v1/identities/' + hash + '/transfers', { method, path })
+    if (url.startsWith('/admin/v1/path?')) return this.baseUrl + url
+    const worker = new URL(url)
+    if (worker.protocol !== 'https:' || worker.pathname !== '/v1/path' || worker.username || worker.password || !worker.search || worker.hash) {
+      throw new Error('invalid workspace transfer URL')
+    }
+    return worker.href
+  }
+
+  async uploadWorkspaceFile(hash: string, path: string, source: ByteStream | Uint8Array | Blob): Promise<UploadedFile> {
+    const url = await this.presignWorkspaceFile(hash, 'PUT', path)
+    const body = source instanceof Uint8Array || source instanceof Blob
+      ? source : Readable.toWeb(Readable.from(chunksOf({ path, stream: source })))
+    // Use only the one-time signature on the data connection.
+    const response = await this.fetchImpl(url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' },
+      body, duplex: 'half', redirect: 'error', credentials: 'omit',
+    } as StreamInit)
+    return this.parse<UploadedFile>(response)
+  }
+
+  async downloadWorkspaceFile(hash: string, path: string): Promise<ReadableStream<Uint8Array>> {
+    const url = await this.presignWorkspaceFile(hash, 'GET', path)
+    const response = await this.fetchImpl(url, { redirect: 'error', credentials: 'omit' })
+    if (!response.ok) throw await toError(response)
+    if (!response.body) throw new Error('missing workspace file stream')
+    return response.body
   }
 
   listIdentities(options: { group?: string; namespace?: string; after?: string; limit?: number } = {}): Promise<IdentityPage> {

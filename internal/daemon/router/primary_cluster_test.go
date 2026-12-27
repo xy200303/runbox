@@ -400,6 +400,16 @@ func TestStandaloneToPrimaryUpgradePreservesExistingWorkspaces(t *testing.T) {
 	if route.NodeID != localNode.NodeID() {
 		t.Fatalf("expected historical alice bound to primary %s, got %s", localNode.NodeID(), route.NodeID)
 	}
+	key, _ := sandbox.ScopedIdentity("acme", "alice").CanonicalKey()
+	file, err := adm.DownloadWorkspaceFile(ctx, key, "legacy/report.txt")
+	if err != nil {
+		t.Fatalf("Admin failed to open a primary-local workspace: %v", err)
+	}
+	data, err := io.ReadAll(file)
+	file.Close()
+	if err != nil || string(data) != "from-standalone" {
+		t.Fatalf("Admin returned wrong content from the local node: %v", err)
+	}
 	raw, err := clusterClient.ReadPath(ctx, sandbox.Identity{}, "legacy/report.txt")
 	if err != nil || string(raw) != "from-standalone" {
 		t.Fatalf("expected preserved standalone file 'from-standalone', got %q (err=%v)", string(raw), err)

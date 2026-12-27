@@ -223,6 +223,7 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	go func() {
 		defer cancel()
 		res, err := proc.Run(jobCtx, run.spec)
+		s.record(run, "job", state.StartedAt, res, err)
 		run.release()
 		s.work.finish(j, res, err)
 	}()

@@ -256,3 +256,57 @@ export interface Audit {
   replacement?: string
   namespaces?: string[]
 }
+
+export interface Execution {
+  stateless?: boolean
+  identity_hash: string
+  group: string
+  namespace: string
+  node_id?: string
+  kind: 'command' | 'job' | 'terminal' | 'session'
+  finished_at: string
+  duration_ms: number
+  exit_code?: number
+  reason?: string
+}
+
+export interface SandboxSample extends Load {
+  id: string
+  image: string
+  isolation: string
+  runtime: string
+  last_used: string
+  standby: boolean
+  unavailable?: boolean
+  owner_error_at?: string
+  cpu_cores_used?: number
+  usage?: Usage
+}
+export interface Machine {
+  node_id?: string
+  cpu_percent?: number
+  memory_total?: number
+  memory_used: number
+  volume: Volume
+  pool?: PoolStats
+  sandboxes?: SandboxSample[]
+}
+export interface Totals {
+  completed: number
+  failed: number
+  duration_ms: number
+}
+export interface Insights extends Totals {
+  version: string
+  ready: boolean
+  started_at: string
+  observed_at: string
+  coverage_start: string
+  partial?: boolean
+  workspaces: number
+  executing_workspaces: number
+  intervals: (Totals & { start: string })[]
+  recent: Execution[]
+  failures: Execution[]
+  machines?: Machine[]
+}

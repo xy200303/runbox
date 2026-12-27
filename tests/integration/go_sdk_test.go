@@ -129,6 +129,38 @@ func TestLiveSDK(t *testing.T) {
 	}
 	if page, err := admin.ListIdentities(ctx, sandbox.IdentityQuery{Namespace: &ns}); err != nil || len(page.Identities) != 1 {
 		t.Fatal("identity page failed", err)
+	} else {
+		dir, err := admin.BrowseWorkspace(ctx, page.Identities[0].IdentityHash, sandbox.DirectoryQuery{Namespace: &ns, Path: "目录"})
+		if err != nil || len(dir.Entries) == 0 {
+			t.Fatal("cannot browse workspace", err)
+		}
+		key := page.Identities[0].IdentityHash
+		result, err := admin.ManageWorkspaceFiles(ctx, key, sandbox.FileOperation{Action: "create", Paths: []string{"new.txt"}})
+		if err != nil || len(result) != 1 || result[0].Error != "" {
+			t.Fatal("file operation", err, result)
+		}
+		if err := admin.UploadWorkspaceFile(ctx, key, "go.bin", strings.NewReader("\x00\xff"), 2); err != nil {
+			t.Fatal("upload failed", err)
+		}
+		body, err := admin.DownloadWorkspaceFile(ctx, key, "go.bin")
+		if err != nil {
+			t.Fatal("download failed", err)
+		}
+		raw, err := io.ReadAll(body)
+		body.Close()
+		if err != nil || string(raw) != "\x00\xff" {
+			t.Fatal("download failed", err)
+		}
+		q := sandbox.WorkspaceTextQuery{Namespace: &ns, Path: "目录/输入 file"}
+		if content, err := admin.ReadWorkspaceText(ctx, key, q); err != nil || content != "go" {
+			t.Fatal("cannot read file", err)
+		}
+		if err := admin.WriteWorkspaceText(ctx, key, q, "go"); err != nil {
+			t.Fatal("cannot save file", err)
+		}
+	}
+	if history, err := admin.Insights(ctx, sandbox.InsightsQuery{Namespace: &ns, Window: "24h"}); err != nil || history.Workspaces != 1 || len(history.Machines) != 0 || history.Completed == 0 {
+		t.Fatal("bad execution history", err)
 	}
 	if stopped, err := admin.StopTask(ctx, job.ID); err != nil || stopped.Status != "canceled" {
 		t.Fatal("job cancel failed", err)

@@ -2,11 +2,15 @@
 package workspace
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
+
+// ErrOwner signals a mismatched UID without exposing a host path.
+var ErrOwner = errors.New("invalid workspace owner or directory")
 
 // VerifyRoot checks only the private root itself. It never walks or repairs contents.
 func VerifyRoot(dir string, uid int) error {
@@ -14,8 +18,11 @@ func VerifyRoot(dir string, uid int) error {
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || (uid > 0 && statUID(info) != uid) {
-		return fmt.Errorf("invalid workspace owner or directory")
+	if !info.IsDir() {
+		return fmt.Errorf("invalid workspace directory")
+	}
+	if uid > 0 && statUID(info) != uid {
+		return ErrOwner
 	}
 	return nil
 }
@@ -58,7 +65,7 @@ func EnsureSingleRoot(dir string, uid int) (bool, error) {
 	}
 	if uid > 0 && statUID(info) != uid {
 		if len(entries) != 0 {
-			return false, fmt.Errorf("invalid workspace owner or directory")
+			return false, ErrOwner
 		}
 		if err := os.Lchown(dir, uid, uid); err != nil {
 			return false, err

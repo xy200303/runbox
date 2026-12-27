@@ -10,6 +10,7 @@ const {
   RUNBOX_TEST_ADMIN_TOKEN: admin,
   RUNBOX_TEST_ROLE: role,
   RUNBOX_TEST_JOIN: credential,
+  RUNBOX_TEST_FILE_NODE: worker,
   RUNBOX_CHROME: executablePath,
 } = process.env
 if (!base?.startsWith('https://127.0.0.1:') || !admin || !credential)
@@ -46,7 +47,13 @@ try {
   })
   page.on('request', (req) => {
     if (
-      !req.url().startsWith(base + '/') ||
+      (!req.url().startsWith(base + '/') &&
+        !(
+          worker &&
+          req.url().startsWith(worker + '/v1/path?') &&
+          !req.headers().authorization &&
+          !req.headers()['x-csrf-token']
+        )) ||
       req.url().includes(admin) ||
       req.url().includes(credential)
     )
@@ -82,7 +89,20 @@ try {
       () => document.querySelectorAll('.recharts-xAxis .recharts-cartesian-axis-tick').length >= 3
     )
   }
+  await page.getByText('执行成功率', { exact: true }).first().waitFor()
+  await click('查看实时负载')
+  await heading('实时负载')
+  await click('查看执行历史')
+  await click('近 1 小时')
+  await click('只看未成功')
+  await page.getByText('退出码 7', { exact: true }).first().waitFor()
+  await click('全部')
+  await click('近 24 小时')
   await screen('overview')
+  await nav('沙箱管理')
+  await heading('沙箱管理')
+  await screen('sandboxes')
+  await nav('运行概览')
   assert.ok(
     (await ctx.cookies()).some(
       (c) => c.name === '__Host-runbox' && c.secure && c.httpOnly && c.sameSite === 'Strict'
@@ -92,8 +112,7 @@ try {
   await heading('运行概览')
   console.log(role, 'login, SSE and session restoration passed')
   if (role === 'controller') {
-    await nav('运行负载')
-    await tab('工作区与身份')
+    await nav('工作区管理')
     await chooseOption(page.getByRole('combobox', { name: '命名空间' }), 'acme')
     await page.getByRole('columnheader', { name: '节点', exact: true }).first().waitFor()
     await page.locator('table').first().locator('tbody tr').nth(2).waitFor()
@@ -106,7 +125,7 @@ try {
     await dlg.getByText('64 KiB', { exact: true }).waitFor()
     await screen('policy')
     await click('关闭', dlg)
-    await page.getByRole('button', { name: '身份策略', exact: true }).first().click()
+    await page.getByRole('button', { name: '工作区策略', exact: true }).first().click()
     await dlg.getByText('64 KiB', { exact: true }).waitFor()
     assert.equal(await upload.inputValue(), '')
     await click('关闭', dlg)
@@ -124,7 +143,27 @@ try {
     )
     await click('关闭', dlg)
     console.log('controller namespace policy, identity inheritance and restoration passed')
-    await tab('后台任务')
+    await page.getByRole('button', { name: '查看文件', exact: true }).first().click()
+    const data = Buffer.alloc(2 * 1024 * 1024 + 37, 123)
+    const uploadRequest = page.waitForRequest(
+      (req) => req.method() === 'PUT' && req.url().startsWith(worker + '/v1/path?')
+    )
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'cluster.bin',
+      mimeType: 'application/octet-stream',
+      buffer: data,
+    })
+    const headers = await (await uploadRequest).allHeaders()
+    assert.ok(!headers.authorization && !headers.cookie && !headers['x-csrf-token'])
+    const direct = page.waitForEvent('download')
+    await click('下载 cluster.bin')
+    const file = await direct
+    assert.ok(file.url().startsWith(worker + '/v1/path?'))
+    let received = 0
+    for await (const chunk of await file.createReadStream()) received += chunk.length
+    assert.equal(received, data.length)
+    console.log('Cross-origin Worker upload and browser download passed')
+    await nav('任务管理')
     await heading('后台任务')
     await page.getByText('other', { exact: true }).waitFor()
     const scoped = page.getByRole('row').filter({ hasText: 'acme' })
@@ -183,11 +222,11 @@ try {
       'runboxd --role=worker',
     ].join(' \\\n  ')
     assert.ok(native === expected)
-    const worker = spawn('docker', ['exec', '-i', container, 'sh', '-s'], {
+    const workerProcess = spawn('docker', ['exec', '-i', container, 'sh', '-s'], {
       stdio: ['pipe', 'ignore', 'ignore'],
     })
-    worker.stdin.end(native + '\n')
-    worker.unref()
+    workerProcess.stdin.end(native + '\n')
+    workerProcess.unref()
     await dlg.getByText('待审批', { exact: true }).waitFor()
     await click('关闭', dlg)
     await click('批准')
@@ -213,16 +252,114 @@ try {
     await second.close()
     console.log('controller approval, join commands, copy and cross-tab rotation passed')
   } else {
-    await nav('运行负载')
-    await tab('工作区与身份')
+    await nav('工作区管理')
     await chooseOption(page.getByRole('combobox', { name: '命名空间' }), 'acme')
     await page.locator('table').first().waitFor()
-    await tab('后台任务')
+    await page.getByRole('button', { name: '查看文件', exact: true }).first().click()
+    await click('samples')
+    await click('nested')
+    await page.getByText('readme.txt', { exact: true }).first().waitFor()
+    assert.equal(await dlg.count(), 0)
+    await screen('directory')
+    await click('readme.txt')
+    const lines = page.locator('.monaco-editor .view-lines').first()
+    await lines.waitFor()
+    await lines.click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.insertText('Runbox workspace')
+    await page.getByText('有未保存的修改', { exact: true }).waitFor()
+    await click('返回目录', dlg)
+    await click('取消', dlg)
+    await page.keyboard.press('Control+s')
+    await page.getByText('已保存', { exact: true }).waitFor()
+    await click('返回目录', dlg)
+    await click('readme.txt')
+    await lines.waitFor()
+    assert.match(await lines.textContent(), /Runbox\s+workspace/)
+    await click('example.py', dlg)
+    await lines.waitFor()
+    await page.waitForFunction(
+      () =>
+        new Set(
+          Array.from(document.querySelectorAll('.view-lines span[class^=mtk]'), (v) => v.className)
+        ).size >= 2
+    )
+    await lines.click()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.insertText('# Runbox')
+    await page.getByText('有未保存的修改', { exact: true }).waitFor()
+    await screen('editor')
+    await click('readme.txt', dlg)
+    await click('取消', dlg)
+    assert.ok((await lines.textContent()).includes('Runbox'))
+    await click('保存文件', dlg)
+    await page.getByText('已保存', { exact: true }).waitFor()
+    await click('返回目录', dlg)
+    const workspace = page.getByRole('region', { name: '文件管理', exact: true })
+    const entry = (n) => workspace.getByRole('button', { name: n, exact: true })
+    await click('修改时间', workspace)
+    await workspace.getByRole('searchbox').fill('readm')
+    assert.equal(await entry('example.py').count(), 0)
+    await workspace.getByRole('searchbox').clear()
+    await click('文件名', workspace)
+    await click('新建文件夹')
+    await page.locator('#entry-name').fill('reports')
+    await click('确定', workspace)
+    await entry('reports').waitFor()
+    await click('新建文件')
+    await page.locator('#entry-name').fill('draft.txt')
+    await click('确定', workspace)
+    await click('重命名 draft.txt')
+    await page.locator('#entry-name').fill('notes.md')
+    await click('确定', workspace)
+    await entry('notes.md').waitFor()
+    await workspace.locator('input[type=file]').setInputFiles({
+      name: 'demo.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.alloc(2 * 1024 * 1024 + 37, 123),
+    })
+    await entry('demo.bin').waitFor()
+    const download = page.waitForEvent('download')
+    await click('下载 demo.bin')
+    const downloaded = await download
+    assert.equal(downloaded.suggestedFilename(), 'demo.bin')
+    let bytes = 0
+    for await (const part of await downloaded.createReadStream()) bytes += part.length
+    assert.equal(bytes, 2 * 1024 * 1024 + 37)
+    for (const name of ['notes.md', 'demo.bin'])
+      await workspace.getByRole('checkbox', { name: '选择 ' + name }).click()
+    await page.mouse.move(1, 1)
+    await page.locator('[data-sonner-toast]').last().waitFor({ state: 'detached' })
+    await screen('files')
+    await click('复制', workspace)
+    await click('reports', workspace)
+    await click('粘贴到此处', workspace)
+    await entry('demo.bin').waitFor()
+    await workspace.getByRole('checkbox', { name: '全选本页' }).click()
+    await click('移动', workspace)
+    await click('上一级', workspace)
+    await entry('reports').waitFor()
+    await click('上一级', workspace)
+    await entry('nested').waitFor()
+    await click('粘贴到此处', workspace)
+    await entry('notes.md').waitFor()
+    for (const name of ['notes.md', 'demo.bin'])
+      await workspace.getByRole('checkbox', { name: '选择 ' + name }).click()
+    await click('删除', workspace)
+    await click('确认删除', dlg)
+    await entry('notes.md').waitFor({ state: 'detached' })
+    await click('根目录', workspace)
+    await entry('samples').waitFor()
+    await click('返回工作区', workspace)
+    console.log(
+      'Inline navigation, tree editor, upload/download, new, rename, copy, move and delete passed'
+    )
+    await nav('任务管理')
     await heading('后台任务')
     await click('停止')
     await click('停止任务', dlg)
     await page.getByText('已取消', { exact: true }).waitFor()
-    await tab('全局容量与清理')
+    await nav('资源配置')
     await page.locator('#max_queue').fill('13')
     await click('保存更改')
     await page.getByText('配置已生效。').waitFor()
@@ -258,7 +395,15 @@ try {
   assert.match(await dlg.locator('#token-role').innerText(), /分组管理员/)
   await click('取消', dlg)
   await page.getByText(issuedSecret.slice(0, 11), { exact: true }).first().waitFor()
-  await page.getByRole('button', { name: '轮换', exact: true }).first().click()
+  const issuedRow = page
+    .getByRole('row')
+    .filter({ hasText: issuedSecret.slice(0, 11) })
+    .first()
+  if (role === 'standalone') {
+    const envRow = page.getByRole('row').filter({ hasText: 'env:readonly' })
+    assert.equal(await envRow.getByRole('button', { name: '轮换' }).count(), 0)
+  }
+  await click('轮换', issuedRow)
   await click('生成新令牌', dlg)
   await page.locator('.secret-output').waitFor()
   await click('已保存')
@@ -268,7 +413,7 @@ try {
   await page.getByRole('button', { name: '撤销', exact: true }).first().click()
   await click('撤销访问令牌', dlg)
   await page.getByText('已撤销', { exact: true }).first().waitFor()
-  await tab('审计记录')
+  await nav('审计日志')
   await page.getByText('token.revoke', { exact: true }).first().waitFor()
   await page.getByTitle('深色模式').click()
   await page.getByTitle('Switch to English').click()
@@ -304,15 +449,38 @@ try {
   await click('Sign out')
   await heading('Sign in to Runbox Admin')
   console.log(role, 'read-only login after account switch and permission-based navigation passed')
+  if (role === 'standalone') {
+    await page.locator('#credential').fill(process.env.RUNBOX_TEST_FILE_READER)
+    await click('Sign in')
+    await nav('Workspaces')
+    await page.getByRole('button', { name: 'Browse files', exact: true }).first().click()
+    await click('samples')
+    await click('nested')
+    assert.equal(await page.getByRole('button', { name: 'Upload', exact: true }).count(), 0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await screen('files-mobile-dark')
+    await click('example.py')
+    await dlg.getByText('Read only', { exact: false }).first().waitFor()
+    await page.locator('.monaco-editor').first().waitFor()
+    assert.equal(await dlg.getByRole('button', { name: 'Save file' }).count(), 0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await screen('editor-mobile-dark')
+    await click('Toggle file tree', dlg)
+    await click('readme.txt', dlg)
+    await page.locator('.monaco-editor .view-lines').first().waitFor()
+    assert.equal(await dlg.evaluate((el) => el.scrollWidth > el.clientWidth + 1), false)
+    await click('Close', dlg)
+    console.log('Read-only text preview without save controls passed')
+  }
   if (role === 'controller') {
     await page.locator('#credential').fill(process.env.RUNBOX_TEST_TENANT)
     await click('Sign in')
     await nav('Overview')
     await page.getByText('Live', { exact: true }).waitFor()
-    await page.getByText('acme', { exact: true }).first().waitFor()
+    await page.getByText('Workspaces', { exact: true }).first().waitFor()
     assert.equal(await page.getByRole('link', { name: 'Nodes', exact: true }).count(), 0)
-    await nav('Workloads')
-    await tab('Workspaces')
+    await nav('Workspaces')
+    assert.equal(await page.getByRole('button', { name: 'Browse files' }).count(), 0)
     assert.equal(await page.getByRole('button', { name: 'Default policy' }).count(), 0)
     await chooseOption(page.getByRole('combobox', { name: 'Namespace' }), 'acme')
     await click('Namespace policy')
@@ -320,7 +488,7 @@ try {
     assert.ok(await dlg.locator('#policy-max_upload_bytes').isDisabled())
     assert.equal(await dlg.getByRole('button', { name: 'Save policy' }).count(), 0)
     await click('Close', dlg)
-    await tab('Background Jobs')
+    await nav('Tasks')
     await heading('Jobs')
     await page.getByRole('columnheader', { name: 'Worker', exact: true }).waitFor()
     await page.locator('tbody tr').nth(3).waitFor()

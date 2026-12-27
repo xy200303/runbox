@@ -27,6 +27,7 @@ import (
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/config"
 	"github.com/xy200303/runbox/internal/shared/httpx"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -36,6 +37,8 @@ type ByteCounters struct {
 }
 
 type Handler struct {
+	ready      func(context.Context) error
+	started    time.Time
 	cfg        config.Config
 	svc        *service.Service
 	access     *middleware.Access
@@ -58,9 +61,10 @@ func New(
 	pool poolcontract.Manager,
 	cluster clustercontract.ControlPlane,
 	counters ByteCounters,
-	logger *slog.Logger,
+	logger *slog.Logger, ready func(context.Context) error, started time.Time,
 ) *Handler {
 	return &Handler{
+		ready: ready, started: started,
 		cfg:        cfg,
 		svc:        svc,
 		access:     access,
@@ -83,8 +87,14 @@ func (h *Handler) RegisterAdminRoutes(api *gin.RouterGroup) {
 	if h.cluster == nil {
 		api.GET("/events", require(authcontract.Monitor), h.MonitorEvents)
 	}
+	api.GET("/insights", require(authcontract.Monitor), h.getInsights)
 	api.GET("/overview", require(authcontract.Monitor), h.getOverview)
 	api.GET("/namespaces", require(authcontract.Monitor), h.getNamespaces)
+	api.GET("/identities/:hash/files", require(authcontract.Monitor), h.browse)
+	api.POST("/identities/:hash/files", require(authcontract.Monitor), h.browse)
+	api.POST("/identities/:hash/transfers", require(authcontract.Monitor), h.browse)
+	api.GET("/identities/:hash/text", require(authcontract.Monitor), h.browse)
+	api.PUT("/identities/:hash/text", require(authcontract.Monitor), h.browse)
 	api.GET("/identities", require(authcontract.Monitor), h.getIdentities)
 	api.GET("/tasks", require(authcontract.Monitor), h.getTasks)
 	api.POST("/tasks/:id/stop", require(authcontract.StopTasks), h.stopTask)
@@ -129,7 +139,7 @@ func (f monitorFilter) allows(grp, ns string) bool {
 	return f.allowsGroup(grp) && f.allowsNamespace(ns)
 }
 
-func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string) (monitorFilter, bool) {
+func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj string, actions ...string) (monitorFilter, bool) {
 	values, err := url.ParseQuery(c.Request.URL.RawQuery)
 	grpVals := values["group"]
 	nsVals := values["namespace"]
@@ -138,6 +148,15 @@ func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string
 		return monitorFilter{}, false
 	}
 	for name := range values {
+		if c.FullPath() == "/admin/v1/insights" && (name == "window" || name == "utc_offset") && len(values[name]) == 1 {
+			continue
+		}
+		if c.FullPath() == "/admin/v1/identities/:hash/text" && name == "path" && len(values[name]) == 1 {
+			continue
+		}
+		if c.Request.Method == http.MethodGet && c.FullPath() == "/admin/v1/identities/:hash/files" && (name == "path" || name == "offset") && len(values[name]) == 1 {
+			continue
+		}
 		if name != "group" && name != "namespace" && (c.FullPath() != "/admin/v1/identities" || (name != "limit" && name != "after")) {
 			httpx.Fail(c, h.log, sandbox.BadRequest("unsupported filter"))
 			return monitorFilter{}, false
@@ -146,6 +165,14 @@ func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string
 
 	t := middleware.Caller(c)
 	var out monitorFilter
+	enforce := func(group string) bool {
+		for _, action := range actions {
+			if !h.tokens.Enforce(t.ID, group, casbinObj, action) {
+				return false
+			}
+		}
+		return true
+	}
 
 	if len(grpVals) == 1 && strings.TrimSpace(grpVals[0]) != "" {
 		targetGroup := strings.TrimSpace(grpVals[0])
@@ -153,7 +180,7 @@ func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string
 			httpx.Fail(c, h.log, sandbox.BadRequest("invalid group"))
 			return monitorFilter{}, false
 		}
-		if !t.AllowsGroup(targetGroup) || (h.tokens != nil && !t.IsSuperadmin() && !h.tokens.Enforce(t.ID, targetGroup, casbinObj, casbinAct)) {
+		if !t.AllowsGroup(targetGroup) || (h.tokens != nil && !t.IsSuperadmin() && !enforce(targetGroup)) {
 			httpx.Fail(c, h.log, sandbox.Forbidden("group is outside token permissions"))
 			return monitorFilter{}, false
 		}
@@ -170,7 +197,7 @@ func (h *Handler) parseMonitorFilter(c *gin.Context, casbinObj, casbinAct string
 			if !all {
 				filtered := make([]string, 0, len(allowed))
 				for _, g := range allowed {
-					if h.tokens.Enforce(t.ID, g, casbinObj, casbinAct) {
+					if enforce(g) {
 						filtered = append(filtered, g)
 					}
 				}
@@ -236,9 +263,9 @@ func (h *Handler) localTasks(f monitorFilter) []sandbox.TaskInfo {
 	return tasks
 }
 
-func (h *Handler) overview(f monitorFilter, includeNode bool) sandbox.Overview {
-	snapshot, active := h.svc.Admission().Occupancy()
-	out := sandbox.Overview{ObservedAt: time.Now().UTC()}
+func (h *Handler) overview(ctx context.Context, f monitorFilter, includeNode bool) sandbox.Overview {
+	snapshot, active, partial := monitor.Live(ctx, h.svc.Admission(), h.pool)
+	out := sandbox.Overview{Partial: partial, ObservedAt: time.Now().UTC()}
 	for key, v := range active {
 		grp := h.keyGroup(key)
 		if !f.allows(grp, v.Namespace) {
@@ -313,7 +340,7 @@ func (h *Handler) getOverview(c *gin.Context) {
 	f, ok := h.parseMonitorFilter(c, authcontract.ObjOverview, authcontract.ActRead)
 	if ok && !h.clusterWorkloads(c, f, "overview") {
 		tok := middleware.Caller(c)
-		httpx.WriteJSON(c, http.StatusOK, h.overview(f, tok.IsSuperadmin()))
+		httpx.WriteJSON(c, http.StatusOK, h.overview(c.Request.Context(), f, tok.IsSuperadmin()))
 	}
 }
 
@@ -372,7 +399,7 @@ func (h *Handler) MonitorEvents(c *gin.Context) {
 			rows, err := h.cluster.Monitor(c.Request.Context(), f.scope(), "overview")
 			return rows.Overview, err
 		}
-		return h.overview(f, tok.IsSuperadmin()), nil
+		return h.overview(c.Request.Context(), f, tok.IsSuperadmin()), nil
 	})
 }
 
@@ -389,7 +416,7 @@ func (h *Handler) getNamespaces(c *gin.Context) {
 		httpx.Fail(c, h.log, unavailable())
 		return
 	}
-	_, active := h.svc.Admission().Occupancy()
+	_, active, partial := monitor.Live(c.Request.Context(), h.svc.Admission(), h.pool)
 	type groupNS struct {
 		group string
 		ns    string
@@ -432,7 +459,7 @@ func (h *Handler) getNamespaces(c *gin.Context) {
 		}
 		return rows[i].Namespace < rows[j].Namespace
 	})
-	httpx.WriteJSON(c, http.StatusOK, gin.H{"namespaces": rows})
+	httpx.WriteJSON(c, http.StatusOK, gin.H{"namespaces": rows, "partial": partial})
 }
 
 func (h *Handler) getIdentities(c *gin.Context) {
@@ -460,8 +487,8 @@ func (h *Handler) getIdentities(c *gin.Context) {
 		httpx.Fail(c, h.log, unavailable())
 		return
 	}
-	_, active := h.svc.Admission().Occupancy()
-	page := sandbox.IdentityPage{Identities: []sandbox.IdentityInfo{}}
+	_, active, partial := monitor.Live(c.Request.Context(), h.svc.Admission(), h.pool)
+	page := sandbox.IdentityPage{Partial: partial, Identities: []sandbox.IdentityInfo{}}
 	if len(rows) > limit {
 		page.Next = rows[limit-1].Key
 		rows = rows[:limit]

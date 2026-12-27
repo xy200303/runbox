@@ -25,6 +25,7 @@ import (
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/caller"
 	"github.com/xy200303/runbox/internal/shared/config"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -158,6 +159,9 @@ func (l *LocalNode) beatOnce(ctx context.Context) error {
 	}
 	var poolStats *sandbox.PoolStats
 	if l.pool != nil {
+		current := l.pool.Load()
+		snap.Running += current.Running
+		snap.Queued += current.Queued
 		ps := l.pool.Stats()
 		poolStats = &ps
 	}
@@ -416,6 +420,9 @@ func (w *Worker) sync(ctx, lifecycle context.Context, received []dto.Acknowledge
 	healthy := state != nil && w.host.Ready(ctx) == nil
 	var poolStats *sandbox.PoolStats
 	if w.pool != nil {
+		current := w.pool.Load()
+		limits.Running += current.Running
+		limits.Queued += current.Queued
 		ps := w.pool.Stats()
 		poolStats = &ps
 	}
@@ -633,6 +640,28 @@ func collectProbe(
 	p dto.Probe,
 ) dto.Report {
 	switch p.Kind {
+	case "insights":
+		if p.Query == nil || p.Query.Step < time.Minute || !p.Query.Start.Before(p.Query.End) {
+			return dto.Report{Failed: true}
+		}
+		result := p.Query.Collect(ctx, host.History(), pool, policy.Admission().Snapshot().Volume(host.WorkspacesDir()))
+		return dto.Report{Insights: &result}
+	case "workspace_file":
+		if p.File == nil || !sandbox.ValidKey(p.File.Key) {
+			return dto.Report{Failed: true}
+		}
+		if _, ok := leases.Load(p.File.Key); !ok {
+			return dto.Report{Missing: true}
+		}
+		result, err := host.AdminFile(ctx, *p.File)
+		if err != nil {
+			var apiErr *sandbox.Error
+			if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 {
+				return dto.Report{FileStatus: apiErr.Status}
+			}
+			return dto.Report{Failed: true}
+		}
+		return dto.Report{File: &result}
 	case "cleanup":
 		if p.RetentionSeconds <= 0 || int64(p.RetentionSeconds) > 9223372036 {
 			return dto.Report{Failed: true}
@@ -699,7 +728,7 @@ func collectProbe(
 		}
 		return dto.Report{Tasks: tasks}
 	case "identities", "overview", "namespaces":
-		_, active := policy.Admission().Occupancy()
+		_, active, partial := monitor.Live(ctx, policy.Admission(), pool)
 		out := map[string]dto.Usage{}
 		if p.Kind == "identities" {
 			for _, key := range p.Subjects {
@@ -729,7 +758,7 @@ func collectProbe(
 				}
 			}
 		}
-		return dto.Report{Usage: out}
+		return dto.Report{Usage: out, Partial: partial}
 	}
 	return dto.Report{Failed: true}
 }

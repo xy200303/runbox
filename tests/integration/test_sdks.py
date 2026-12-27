@@ -98,12 +98,30 @@ def verify_python(base, token):
 
 def verify_admin(base, env):
     with AdminClient(env["RUNBOX_ADMIN_URL"], env["RUNBOX_ADMIN_TOKEN"]) as admin:
-        assert admin.openapi()["openapi"] == "3.1.0"
+        spec = admin.openapi()
+        assert spec["openapi"] == "3.1.0"
+        transfer = spec["paths"]["/identities/{hash}/transfers"]["post"]
+        assert "201" in transfer["responses"] and "files.read" in transfer["x-permissions-all"]
         assert admin.preview_cleanup(600)["eligible"] == 0
         assert admin.overview()["node"]["volume"]["available"]
         assert "node" not in admin.overview(namespace="sdk")
         assert any(ns["namespace"] == "sdk" for ns in admin.list_namespaces())
         assert admin.list_tasks("sdk")
+        stats = admin.insights(window="1h", namespace="sdk")
+        assert stats["completed"] and "machines" not in stats
+        workspace = admin.list_identities(namespace="sdk")["identities"][0]
+        assert admin.browse_workspace(workspace["identity_hash"])["entries"]
+        key = workspace["identity_hash"]
+        assert admin.read_workspace_text(key, "目录/输入 file", namespace="sdk") == "go"
+        admin.write_workspace_text(key, "目录/输入 file", "go")
+        assert admin.manage_workspace_files(key, "create", ["python.txt"]) == [{"path": "python.txt"}]
+        block = bytes(range(256)) * 256
+        admin.upload_workspace_file(key, "python.bin", (block for _ in range(128)))
+        total = 0
+        for part in admin.download_workspace_file(key, "python.bin", len(block)):
+            assert part == block
+            total += len(part)
+        assert total == 8 << 20
         page = admin.list_identities(limit=1)
         assert len(page["identities"]) == 1 and page["next"]
         assert page["identities"] != admin.list_identities(after=page["next"])["identities"]

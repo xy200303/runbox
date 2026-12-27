@@ -28,7 +28,7 @@ Runbox 管理面挂载在 `/admin/v1` 路径下，用于签发与热更新业务
 | `settings.write` | 否（全局） | 修改全局并发上限、排队长度、磁盘保护水位及保留时长。 |
 | `policies.write` | 是 | 查看或修改默认、命名空间级、单工作区级资源策略。 |
 | `monitor.read` | 是 | 查看运行总览、SSE 事件流、命名空间、身份列表、在途任务及读取资源策略。 |
-| `tasks.stop` | 是 | 强制终止指定在途命令或后台任务。 |
+| `tasks.stop` | 是 | 停止指定后台任务。 |
 | `audit.read` | 是 | 读取管理面变更审计日志。 |
 | `nodes.read` | 否（全局） | 查看集群节点列表、入群开关状态及集群 SSE 流。 |
 | `nodes.write` | 否（全局） | 审批从节点入群、排空、恢复调度、移除节点及触发工作区在线热迁移。 |
@@ -632,17 +632,75 @@ curl -fsS -X PATCH "$url/identities/$IDENTITY_HASH/policy" "${auth[@]}" \
 
 ## 5.2.5 运行监控、事件流与审计接口
 
-这组接口提供实时工作负载观测、三态容器池统计、卡死任务强制止损以及全量变更审计追溯。
+用概览查看当前负载，用执行历史排查失败，再按工作区编号检查产物。
 
 | 方法 | 路径与参数 | 所需权限 | 说明 |
 | --- | --- | --- | --- |
-| `GET` | `/admin/v1/overview?namespace=...` | `monitor.read` | 查看在途命令数、排队数、活跃身份数、后台任务数；未限定 `namespace` 时同时返回宿主机网关、磁盘与容器池统计（`node.pool`）。 |
+| `GET` | `/admin/v1/insights?window=24h` | `monitor.read` | 查询执行次数、未成功次数、耗时合计、分时统计和最近记录。超级管理员查看全部分组时还可获得主机与容器读数。 |
+| `GET` | `/admin/v1/identities/{hash}/files?path=reports` | `monitor.read` 和 `files.read` | 浏览一层目录，返回名称、类型、文件大小和修改时间。 |
+| `POST` | `/admin/v1/identities/{hash}/files` | `monitor.read`、`files.read` 和 `files.write` | 在工作区内操作文件或目录，逐项返回结果。 |
+| `POST` | `/admin/v1/identities/{hash}/transfers` | `monitor.read` 和 `files.read`，上传还需 `files.write` | 生成单次有效的上传或下载地址。 |
+| `GET` | `/admin/v1/identities/{hash}/text?path=reports/main.tex` | `monitor.read` 和 `files.read` | 读取已有的 UTF-8 文本文件。 |
+| `PUT` | `/admin/v1/identities/{hash}/text?path=reports/main.tex` | `monitor.read`、`files.read` 和 `files.write` | 原子替换文件，成功返回 HTTP 204。 |
+| `GET` | `/admin/v1/overview?namespace=...` | `monitor.read` | 查看在途命令数、排队数、活跃身份数、后台任务数；单机超级管理员未限定分组或命名空间时同时返回网关、磁盘与容器池统计（`node.pool`）。 |
 | `GET` | `/admin/v1/events?namespace=...` | `monitor.read` 或 `nodes.read` | `text/event-stream` SSE 实时推送流（每 3 秒推送一次 `event: overview` 或集群 `event: cluster` 快照）。 |
 | `GET` | `/admin/v1/namespaces?namespace=...` | `monitor.read` | 按命名空间汇总身份总数、在途与排队任务数以及资源采样，返回 `{"namespaces": [...]}`。 |
 | `GET` | `/admin/v1/identities?namespace=...&after=...&limit=100` | `monitor.read` | 游标分页列出已注册的工作区身份哈希、所属节点与最后活跃时间（`limit` 取值 `1..500`，默认 `100`；下一页将返回的 `next` 作为 `after` 传入）。 |
-| `GET` | `/admin/v1/tasks?namespace=...` | `monitor.read` | 列出当前正在运行的命令与后台任务，返回 `{"tasks": [...]}`。 |
+| `GET` | `/admin/v1/tasks?namespace=...` | `monitor.read` | 列出正在运行和近期结束的后台任务，返回 `{"tasks": [...]}`。 |
 | `POST` | `/admin/v1/tasks/{id}/stop` | `tasks.stop` | 强制取消指定在途任务并写入审计日志。单机任务 `` `{id}` `` 为 32 位十六进制号，集群模式下格式为 `` `<node_id>.<identity_hash>.<job_id>` ``（直接取自 `GET /admin/v1/tasks` 的 `id` 字段）。 |
 | `GET` | `/admin/v1/audit` | `audit.read` | 按时间倒序返回调用方授权范围内的全部管理面操作审计事件，返回 `{"events": [...]}`。 |
+
+### 执行历史和目录分页
+
+两个接口都支持 `group` 和 `namespace`。省略时查询令牌有权访问的范围。`window` 可选 `1h`、`24h`（默认）或 `today`。今天从调用方当地零时开始，`utc_offset` 按分钟表示当地时间与 UTC 的时差，默认 0，北京时间传 480。`completed` 包含 `failed`，`duration_ms` 是所有已结束执行的总耗时。读取 `coverage_start`、`observed_at` 和 `partial` 判断覆盖范围。每个节点保留最近 8,192 条记录，重启后重新采集。
+
+从 `identities` 接口获取 `identity_hash`。省略 `path` 表示根目录，子路径使用正斜杠。返回的 `entries` 每页最多 100 项，下一页把 `next` 传给 `offset`，没有 `next` 就已到最后一页。目录在翻页期间发生变化时，刷新后从头读取。浏览会产生 `workspace.browse` 审计事件。
+
+### 批量管理文件
+
+向 `/files` 提交 JSON。`paths` 为同一目录下的 1 至 100 个相对路径。复制和移动时，`destination` 指定目标文件夹，空字符串表示工作区根目录。返回的 `results` 按请求顺序列出 `path`，失败项带有 `error`，例如 `exists` 或 `not_found`。即使 HTTP 状态码为 200，也应逐项检查。已有的同名目标不会被覆盖。
+
+```json
+{"action":"copy","paths":["src/main.py","src/tests"],"destination":"backup"}
+```
+
+`action` 可选 `copy`、`move`、`delete`、`mkdir`、`create` 和 `rename`。后三种操作一次只传一个路径。重命名时 `destination` 只填新名称，`create` 创建空文件。删除目录会递归删除全部内容，无法撤销。三套 AdminClient 分别提供 Go 的 `ManageWorkspaceFiles`、Node 的 `manageWorkspaceFiles` 和 Python 的 `manage_workspace_files`。
+
+### 流式上传和下载
+
+1. 向 `POST /admin/v1/identities/{hash}/transfers` 提交 `{"method":"PUT","path":"reports/data.bin"}`。下载时把请求体中的 `method` 换成 `GET`。接口返回 `201` 和 `url`、`expires_at`。地址只允许对指定路径执行一次指定操作。请在 60 秒内发起传输，管理令牌更早到期时以令牌为准。
+2. 相对地址 `/admin/v1/path?...` 使用 Admin 的域名和端口。完整的 HTTPS 地址指向所属 Worker 的 `/v1/path`，文件内容直接在客户端和 Worker 之间传输。保留原始签名参数，关闭重定向，不附加鉴权头，也不要把地址写入日志。
+3. 上传时用 PUT 流式发送原始字节，设置 `Content-Type: application/octet-stream`。新建成功返回 `201`，同名文件已存在时返回 `409`，保留原文件。下载时用 GET 读取响应流，支持单段 `Range`。重试或读取下一段时重新申请地址。
+
+资源网关在实际传输时检查当前生效的策略，分块上传也会检查。Admin 没有额外的文件大小上限。1 MiB 仅用于在线文本编辑。
+
+| AdminClient | 上传 | 下载 |
+| --- | --- | --- |
+| Go | `UploadWorkspaceFile` 接收 `io.Reader` 和长度，长度未知时填 `-1` | `DownloadWorkspaceFile` 返回 `io.ReadCloser`，用完后关闭 |
+| Node | `uploadWorkspaceFile` 接收流、`Blob` 或 `Uint8Array` | `downloadWorkspaceFile` 返回 Web `ReadableStream` |
+| Python | `upload_workspace_file` 接收二进制文件对象、字节串或分块迭代器 | 迭代 `download_workspace_file` 分块读取 |
+
+### 读取和保存文本
+
+将 `entries[].path` 中的相对路径传给 `/text` 接口。GET 返回形如 `{"content":"hello"}` 的 JSON 对象。PUT 提交同样的结构，传入空字符串会清空文件。只支持已有的普通 UTF-8 文件，不能含 NUL 字节，不能是符号链接或有多个硬链接的文件。编辑上限为 1 MiB，工作区写入上限可能更低。文件不存在返回 404，超出上限返回 413，内容格式不支持返回 415。PUT 不传版本号，最后一次成功写入的内容会保留。
+
+Admin 会校验分组和命名空间，集群中由所属 Worker 执行操作。业务端的大文件传输仍走原有数据接口。审计动作 `workspace.read` 和 `workspace.write` 记录操作请求，不保存路径和正文。三套 `AdminClient` 分别提供 Go 的 `ReadWorkspaceText` 和 `WriteWorkspaceText`、Node 的 `readWorkspaceText` 和 `writeWorkspaceText`、Python 的 `read_workspace_text` 和 `write_workspace_text`。
+
+```python
+stats = admin.insights(window="today", utc_offset=480)
+page = admin.browse_workspace(identity_hash, path="reports")
+```
+
+```typescript
+const stats = await admin.insights({ window: 'today', utcOffset: 480 })
+const page = await admin.browseWorkspace(identityHash, { path: 'reports' })
+```
+
+```go
+stats, err := admin.Insights(ctx, runbox.InsightsQuery{Window: "today", UTCOffset: 480})
+if err != nil { return err }
+page, err := admin.BrowseWorkspace(ctx, identityHash, runbox.DirectoryQuery{Path: "reports"})
+```
 
 ### `GET /admin/v1/overview` 响应示例（含容器池统计）
 
@@ -688,7 +746,7 @@ curl -fsS -X PATCH "$url/identities/$IDENTITY_HASH/policy" "${auth[@]}" \
 }
 ```
 
-其中 `node.pool` 直观展示了宿主机三态容器池状态：`shared_ready` 为就绪的共享空间容器数，`dedicated_active` 为当前唤醒中的单工作区独享容器数，`ephemeral_active` 为运行中的一次性容器数，`warm_standby` / `warm_target` 为无状态预热池当前就绪数与目标容量。
+`node.pool` 中，`shared_ready` 表示就绪的共享容器，`dedicated_active` 包含已分配但暂时空闲的独享容器，`ephemeral_active` 是正在使用的一次性容器数，`warm_standby` 和 `warm_target` 分别表示已预热数量和目标数量。
 
 ### 多语言调用示例
 

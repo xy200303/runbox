@@ -1,6 +1,16 @@
 import { createContext, useContext } from 'react'
 import type { LucideIcon } from 'lucide-react'
-import { Gauge, IdCard, Layers, LogOut, Network } from 'lucide-react'
+import {
+  Gauge,
+  IdCard,
+  Layers,
+  LogOut,
+  Network,
+  Folder,
+  ListChecks,
+  SlidersHorizontal,
+  History,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
   Sidebar,
@@ -20,7 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useAuth, useUI } from '@/ui'
 
 export interface AdminPageItem {
-  id: 'overview' | 'spaces' | 'workloads' | 'nodes'
+  id: 'overview' | 'spaces' | 'sandboxes' | 'tenants' | 'tasks' | 'audit' | 'settings' | 'nodes'
   label: string
   icon: LucideIcon
   show: boolean
@@ -30,25 +40,34 @@ export const Navigation = createContext({ page: '', logout: () => {} })
 
 export function usePages(): AdminPageItem[] {
   const { t } = useUI()
-  const { can } = useAuth()
+  const { can, isSuperadmin } = useAuth()
   const monitor = can('monitor.read')
   const nodes = can('nodes.read')
   return (
     [
-      { id: 'overview', label: t('运行概览', 'Overview'), icon: Gauge, show: monitor || nodes },
+      { id: 'overview', label: t('运行概览', 'Overview'), icon: Gauge, show: monitor },
+      { id: 'nodes', label: t('集群节点', 'Nodes'), icon: Network, show: nodes },
+      {
+        id: 'sandboxes',
+        label: t('沙箱管理', 'Sandboxes'),
+        icon: Layers,
+        show: monitor && isSuperadmin,
+      },
+      { id: 'tenants', label: t('工作区管理', 'Workspaces'), icon: Folder, show: monitor },
+      { id: 'tasks', label: t('任务管理', 'Tasks'), icon: ListChecks, show: monitor },
+      {
+        id: 'settings',
+        label: t('资源配置', 'Resource settings'),
+        icon: SlidersHorizontal,
+        show: can('settings.read'),
+      },
       {
         id: 'spaces',
         label: t('分组与令牌', 'Groups & Tokens'),
         icon: IdCard,
-        show: can('groups.read') || can('tokens.read') || can('tokens.write') || can('audit.read'),
+        show: can('groups.read') || can('tokens.read') || can('tokens.write'),
       },
-      {
-        id: 'workloads',
-        label: t('运行负载', 'Workloads'),
-        icon: Layers,
-        show: monitor || can('settings.read'),
-      },
-      { id: 'nodes', label: t('集群节点', 'Nodes'), icon: Network, show: nodes },
+      { id: 'audit', label: t('审计日志', 'Audit Log'), icon: History, show: can('audit.read') },
     ] satisfies AdminPageItem[]
   ).filter((x) => x.show)
 }

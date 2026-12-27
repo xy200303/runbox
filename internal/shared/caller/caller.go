@@ -10,6 +10,7 @@ import (
 
 // Caller binds a validated SDK identity to the canonical key used for workspace directories.
 type Caller struct {
+	createOnly    bool
 	id            sandbox.Identity
 	key           string
 	workspaceDir  string
@@ -38,6 +39,16 @@ func ResolveContext(ctx context.Context, id sandbox.Identity) (Caller, error) {
 	return Resolve(id)
 }
 
+// WithCreateOnly narrows a verified transfer to creating a new file.
+func WithCreateOnly(ctx context.Context) context.Context {
+	c, ok := Verified(ctx)
+	if !ok {
+		return ctx
+	}
+	c.createOnly = true
+	return context.WithValue(ctx, verifiedKey{}, c)
+}
+func (c Caller) CreateOnly() bool           { return c.createOnly }
 func (c Caller) Key() string                { return c.key }
 func (c Caller) Identity() sandbox.Identity { return c.id }
 func (c Caller) Group() string              { return c.id.Group }

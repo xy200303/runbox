@@ -1,6 +1,6 @@
 ---
 title: "4.2 Admin & Governance"
-description: Sign in to :8099/admin/, master every metric and control across all four Admin pages, and automate quotas, retention previews, and audit trails via AdminClient.
+description: Sign in to :8099/admin/, inspect execution history, sandbox resources and workspace files, and automate quotas, retention previews, and audit trails via AdminClient.
 ---
 
 ## 4.2.1 Admin Authentication & Session Security
@@ -24,42 +24,55 @@ Two built-in boundaries make production hardening straightforward:
 - **Strict separation between business tokens and admin access**: Space-bound tokens (`rb_<space>_...`) can only call `/v1/*` and `/mcp` data-plane endpoints and are rejected on `/admin/` and `/admin/v1/*`.
 - **Headless API-only mode**: If your internal control plane talks directly to `/admin/v1/*` and you want to disable the browser UI, set `RUNBOX_ADMIN_UI_ENABLED=false` in `runboxd.env`.
 
-## 4.2.2 Governance Views & Operational Controls
+## 4.2.2 Finding the cause of an operational problem
 
-All four pages apply changes live in SQLite (or PostgreSQL in HA clusters) and take effect immediately on new requests without restarting `runboxd`.
+Check the selected group first. Workspace, task and execution metrics follow that selection. Host and container samples are available to superadmins viewing all groups.
 
-### Overview
+| Page | What to check |
+| --- | --- |
+| Overview | Is the service ready? Are requests waiting? How many executions failed? |
+| Nodes | Which nodes can take new workspaces? When did they last report? Pausing placement keeps existing workspaces on the node until you migrate them. |
+| Sandboxes | Which containers are using memory, which images are running and how many containers are on standby? |
+| Workspaces | Which group, namespace and node own a workspace? When was it last used? What files does it contain? |
+| Tasks | Check or stop background jobs and look up exit codes for completed executions. |
+| Resource settings | Adjust node and workspace concurrency, queue capacity and idle retention. |
+| Groups & Tokens | Choose storage and images per group and grant access with tokens. |
+| Audit Log | Check who changed a setting, rotated a token or requested a directory listing. |
 
-The Overview page summarizes real-time workload pressure, gateway admission health, container pool readiness, and host disk headroom (optionally filtered by business space):
+### Reading execution metrics
 
-- **Live Workloads & Gateway Admission**: Displays active foreground executions (`running`), waiting requests (`queued`), background jobs (`running_jobs`), and `active_identities`, alongside cumulative gateway counters for `admitted`, `waited`, and `rejected` requests. Rising `rejected` counts indicate either burst traffic exceeding concurrency + queue limits or triggered disk protection watermarks.
-- **3-Tier Container Pool Counters (`pool`)**: Shows ready multi-tenant containers (`shared_ready`), running space/identity containers (`dedicated_active`), active one-shot sandboxes (`ephemeral_active`), and pre-booted standby capacity (`warm_standby / warm_target`), plus local Docker health, image readiness, and gVisor (`runsc`) availability.
-- **Disk Bytes & Inode Watermarks (`volume`)**: Tracks `bytes_free / bytes_total` and `inodes_free / inodes_total` on `RUNBOX_ROOT`. Whenever free space or free inodes drop below your configured thresholds, `allocation_blocked` flips to `true` to block new identity allocations before the host disk fills up.
+Choose Today, Last hour or Last 24 hours. Each completed command, code submission to a session, background job or terminal session counts once at finish time. File transfers, directory listings, rejected requests and commands that never started are excluded. Success rate divides successful executions by all finished executions. Timeouts, cancellations and nonzero exits count as unsuccessful. Average duration excludes gateway queue time. Both metrics remain unavailable until an execution finishes.
 
-### Spaces & Tokens
+Each node keeps up to 8,192 recent records in memory. Restarting a node starts a new history. Check the displayed coverage and partial results warning when records roll over or workers go offline. A migrated workspace can contribute to activity on both nodes. Registered workspaces do not identify unique people. Select the success rate to review up to 50 recent unsuccessful executions. Records exclude commands, environment variables and output.
 
-Every `rb_<space>_...` credential defines an isolated business space (see [Spaces & Tokens](/en/guide/tokens) for the full data model):
+Live load starts sampling when you open Admin and retains the latest 100 samples at three-second intervals. Jobs, terminals and persistent sessions can hold concurrency slots. Avoid adding their counts to the number of occupied slots.
 
-- **Visual Space Provisioning**: Create an isolated space token (the raw secret is displayed once) with an optional custom host `WorkspaceDir` (for example `/mnt/nvme/bi` to pin analytics tenants onto a dedicated SSD) and default isolation mode (`shared`, `dedicated`, or `ephemeral`).
-- **Per-Space Container Envelope**: Configure a dedicated container toggle (`isolated`), image tier (`full`, `toolbox`, `minimal`, or a custom private registry image), `cpus`, `memory_mb`, `pids`, `--network=none` toggle, OCI `runtime` (`runc` or `runsc`), `idle_ttl_seconds` before sleeping idle containers, default command timeout, max upload size, and workspace retention TTL.
-- **Live Editing, Zero-Downtime Rotation & Revocation**: Edit quotas in-place at any time, click **Rotate** to issue a replacement secret without recreating workspaces, or click **Revoke** to invalidate a credential immediately and monitor worker revocation acknowledgments across a cluster.
+### Reading resource usage
 
-### Workloads & Policies
+Host CPU is sampled between readings. Memory used is total minus available memory. Disk usage covers all programs on the filesystem containing the workspace root. Custom group directories may reside on other disks. On Docker Desktop, host metrics describe the operating system running the service. Container counters come from the Linux virtual machine.
 
-This page governs active executions, host-level admission protection, and hierarchical tenant quotas:
+Shared containers serve multiple workspaces. Dedicated containers belong to one workspace and may remain idle. One-shot containers are removed when a request ends. Standby counts prestarted, unassigned one-shot containers. Each container reports CPU in cores, memory and processes from its cgroup when available. Missing samples are labeled.
 
-- **Inspect & Stop Active Tasks**: Filter active tasks by space/namespace (standalone task IDs look like `<job>`; cluster task IDs look like `<node>.<subject>.<job>`) and click **Stop** to terminate runaway processes immediately.
-- **Gateway Concurrency & Disk Safety Thresholds (`settings`)**: Tune node-wide concurrency (`max_concurrency`), per-identity concurrency (`max_identity_concurrency`), queue depth (`max_queue`), Linux disk safety thresholds (`min_free_bytes`, `min_free_inodes`), workspace `retention_seconds`, and `sweep_interval_seconds`.
-- **Retention Cleanup Preview**: Before shortening `retention_seconds`, run a live preview to see exactly how many idle workspaces are `eligible` for deletion versus how many `active` workspaces remain protected.
-- **Hierarchical `default -> namespace -> identity` Policies**: Resource policies inherit cleanly from global `default` down to a `namespace` (business space) and finally an individual `identity` (64-character SHA-256 `identity_hash`). Override `cpu_millis`, `memory_high_bytes`, `memory_max_bytes`, `pids_max`, `max_upload_bytes`, `max_stdout_bytes`, `max_timeout_seconds`, session lifetimes, `network_mode` (open, deny, allowlist, public), and ingress/egress bandwidth limits at any tier; set a field to `null` (`None` in Python) to clear an override and inherit from the parent tier again.
+### Browsing and editing workspace files
 
-### Cluster Nodes
+1. Open **Workspaces**, filter by namespace and check the workspace ID and node.
+2. Choose **Browse files** to open the file manager. Use the column headings to sort by name, size or modification time. Sorting, filtering and selection apply to the current page. Select a folder to enter it or use the breadcrumbs and **Up one level** to return. Each page contains at most 100 entries. The byte total covers regular files on that page only.
+3. Select a file to open Monaco Editor. Expand folders on the left to switch files. On small screens, toggle the tree with the button in the upper left. Use **Ctrl+F** to find text and **Ctrl+G** to go to a line. The editor opens existing UTF-8 text files up to 1 MiB. Binary files, symlinks and files with multiple hard links are blocked.
+4. With write access, choose **Save file** or press **Ctrl+S** or **⌘S**. Closing with unsaved changes prompts for confirmation. Saving replaces the entire file without a version check. Coordinate edits with any agent writing the same file. The last successful write wins.
+5. Choose **Back to folder** to continue browsing. Refresh if the directory changes. Browsing leaves idle retention unchanged. Host paths and container system directories cannot be traversed.
 
-On a cluster Server, the Nodes page orchestrates your fleet of execution hosts (see [Multi-Host Cluster & Live Migration](/en/guide/cluster)):
+#### Organizing files
 
-- **One-Line `runbox join` Generator**: Toggle worker admission (`enabled`) and approval mode (automatic or manual approval), reveal or rotate the `rbj_...` join token, and copy a ready-to-run `runbox join` command.
-- **Master Local Scheduling Toggle**: Enable or pause container placement on the Server host itself (equivalent to `sudo runbox schedule on|off`).
-- **Drain, Resume & Online Workspace Migration**: Click **Drain** before host maintenance to stop new placements, click **Migrate** to stream existing workspaces directly to another healthy node (all workspaces, one namespace, or one identity), and click **Resume** when maintenance finishes.
+- Choose **New folder** or **New file** and enter a name. Use the pencil icon on a row to rename an item.
+- Drop files onto the list or choose **Upload** to select multiple files. Use the download icon on a row to retrieve a file. Files stream through the regular file API. The resource gateway applies your configured limits. The 1 MiB limit only applies to opening and saving text in the editor. For remote workspaces, the browser needs HTTPS access to the owning Worker.
+- Select files and folders, choose **Copy** or **Move**, navigate to the destination in the same workspace and choose **Paste here**. Existing names are preserved. If some items fail, the list shows which ones can be retried elsewhere. Folder copies include subdirectories. The workspace upload limit applies to the total bytes copied.
+- Choose **Delete** and review the paths in the confirmation dialog. Deleting a folder permanently removes its contents. Download any files you need to keep first.
+
+#### Access scope
+
+Group admins can read and write within their scope. The server's `RUNBOX_READONLY_TOKEN` allows viewing only. Group viewers and monitoring-only tokens cannot see file names. Browsing and viewing require `monitor.read` and `files.read`. Saving also requires `files.write` and respects workspace upload limits and filesystem permissions. In a cluster Admin sends the request to the worker that owns the workspace. Audit entries record the workspace ID and operation without file paths or contents.
+
+If the directory owner check fails, compare the directory owner inside Linux with the assigned workspace UID. Some Windows mounts in Docker Desktop present every directory as root-owned. Run the service and store workspaces on a Linux filesystem in WSL if the mount cannot preserve UIDs. Keep ownership checks enabled.
 
 ## 4.2.3 Programmatic Governance & Auditing
 

@@ -79,6 +79,37 @@ func (h *Handler) RegisterRoutes(engine *gin.Engine, forward gin.HandlerFunc, de
 	engine.DELETE("/v1/workspace", h.access.RequireAuth(authcontract.DeleteWorkspace), forward, h.handleDeleteWorkspace)
 }
 
+// RegisterAdminStreams mounts signed-only aliases on the Admin listener.
+// Standalone and local workspaces need no public data port for Admin transfers.
+func (h *Handler) RegisterAdminStreams(api *gin.RouterGroup) {
+	if h.svc == nil {
+		return
+	}
+	api.PUT("/path", h.signedAdminPath(authcontract.Write), httpx.SinglePathQuery, h.handleUpload)
+	api.GET("/path", h.signedAdminPath(authcontract.Read), httpx.SinglePathQuery, h.handlePath)
+}
+
+func (h *Handler) signedAdminPath(permission string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		q, err := url.ParseQuery(c.Request.URL.RawQuery)
+		if err != nil {
+			c.Abort()
+			httpx.Fail(c, h.log, sandbox.BadRequest("invalid path query"))
+			return
+		}
+		raw, err := h.svc.VerifySignedURL(c.Request, q, "/admin")
+		if err == nil {
+			err = h.consumeTransfer(c, raw, permission, q.Get("path"))
+		}
+		if err != nil {
+			c.Abort()
+			httpx.Fail(c, h.log, err)
+			return
+		}
+		c.Next()
+	}
+}
+
 func (h *Handler) createTransfer(c *gin.Context) {
 	id, err := h.access.Identity(c)
 	if err != nil {
@@ -179,7 +210,7 @@ func (h *Handler) consumeTransfer(c *gin.Context, raw, permission, relPath strin
 		return err
 	}
 	if c.Request.Method != g.Method || relPath != g.Path || permission != service.TransferPermission(g.Method) ||
-		len(hdr.Values("Origin")) > 1 || hdr.Get("Origin") != g.Origin || (g.Origin != "" && !service.ValidHTTPSOrigin(g.Origin)) ||
+		len(hdr.Values("Origin")) > 1 || hdr.Get("Origin") != g.Origin || (g.Origin != "" && !service.ValidHTTPSOrigin(g.Origin) && !(g.Admin && middleware.AdminOrigin(c.Request, h.cfg.TLSCert))) ||
 		len(hdr.Values("Range")) > 1 || strings.Contains(hdr.Get("Range"), ",") {
 		return sandbox.Forbidden("request outside transfer scope")
 	}
@@ -187,7 +218,7 @@ func (h *Handler) consumeTransfer(c *gin.Context, raw, permission, relPath strin
 	var nodeAuth clustercontract.NodeAuthorizer
 	if h.access.Worker != nil {
 		nodeAuth = h.access.Worker
-	} else if h.access.LocalNode != nil && strings.HasPrefix(g.Parent, "tok_") {
+	} else if h.access.LocalNode != nil && !g.Admin && strings.HasPrefix(g.Parent, "tok_") {
 		nodeAuth = h.access.LocalNode
 	}
 	if nodeAuth != nil {
@@ -197,6 +228,16 @@ func (h *Handler) consumeTransfer(c *gin.Context, raw, permission, relPath strin
 				Purpose:     authcontract.Business,
 				Permissions: []string{permission},
 			},
+		}
+	} else if h.tokens != nil && g.Admin {
+		if h.access.LocalNode != nil {
+			if err = h.access.LocalNode.CheckTransfer(ctx, g.Parent, g.Subject, g.Namespace); err != nil {
+				return err
+			}
+		}
+		parent, err = h.tokens.ResumeByID(g.Parent, authcontract.Admin)
+		if err == nil && (!parent.Has(authcontract.Monitor) || !parent.Has(authcontract.Read)) {
+			return sandbox.Forbidden("transfer no longer permitted")
 		}
 	} else if h.tokens != nil {
 		parent, err = h.tokens.Resume(g.Parent, authcontract.Business)
@@ -213,12 +254,18 @@ func (h *Handler) consumeTransfer(c *gin.Context, raw, permission, relPath strin
 	if err != nil {
 		return err
 	}
+	if g.Admin {
+		c.Header("Cache-Control", "no-store")
+		if g.Method == http.MethodPut {
+			ctx = caller.WithCreateOnly(ctx)
+		}
+	}
 	if g.Group != "" && g.Group != authcontract.DefaultGroup && h.tokens != nil {
 		if grp, ok := h.tokens.LookupGroup(g.Group); ok {
 			ctx = caller.WithSpace(ctx, grp.GroupSpec)
 			middleware.SetResolvedGroup(c, grp)
 		}
-	} else if !parent.IsMaster && parent.Name != "" && parent.Name != authcontract.DefaultGroup {
+	} else if !g.Admin && !parent.IsMaster && parent.Name != "" && parent.Name != authcontract.DefaultGroup {
 		ctx = caller.WithSpace(ctx, parent.SpaceSpec)
 	}
 	c.Request = c.Request.WithContext(ctx)

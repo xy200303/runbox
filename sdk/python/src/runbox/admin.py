@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Optional, Sequence, Union
 
-from .client import Client
+import urllib3
+
+from .client import Client, _error
 from .errors import RunboxError
 
 
@@ -65,6 +67,12 @@ def _monitor_path(
         filters["namespace"] = namespace
     query = urllib.parse.urlencode({k: v for k, v in filters.items() if v is not None})
     return "/admin/v1/" + name + ("?" + query if query else "")
+
+
+def _workspace_text_url(key: str, path: str, group: Optional[str], namespace: Optional[str]) -> str:
+    if not re.fullmatch(r"[0-9a-f]{64}", key) or not path:
+        raise ValueError("invalid workspace key or file path")
+    return _monitor_path("identities/" + key + "/text", namespace, group=group, path=path)
 
 
 class NetworkMode:
@@ -382,6 +390,100 @@ class AdminClient:
 
     def overview(self, namespace: Optional[str] = None, *, group: Optional[str] = None) -> Dict[str, Any]:
         return self._http._json("GET", _monitor_path("overview", namespace, group=group))
+
+    def insights(
+        self, *, group: Optional[str] = None, namespace: Optional[str] = None,
+        window: str = "24h", utc_offset: int = 0,
+    ) -> Dict[str, Any]:
+        path = _monitor_path("insights", namespace, group=group, window=window, utc_offset=utc_offset)
+        return self._http._json("GET", path)
+
+    def browse_workspace(
+        self, identity_hash: str, path: str = "", *, group: Optional[str] = None,
+        namespace: Optional[str] = None, offset: int = 0,
+    ) -> Dict[str, Any]:
+        if not re.fullmatch(r"[0-9a-f]{64}", identity_hash):
+            raise ValueError("invalid workspace key")
+        url = _monitor_path("identities/" + identity_hash + "/files", namespace, group=group, path=path, offset=offset)
+        return self._http._json("GET", url)
+
+    def read_workspace_text(
+        self, identity_hash: str, path: str, *, group: Optional[str] = None, namespace: Optional[str] = None,
+    ) -> str:
+        url = _workspace_text_url(identity_hash, path, group, namespace)
+        return self._http._json("GET", url)["content"]
+
+    def write_workspace_text(
+        self, identity_hash: str, path: str, content: str, *,
+        group: Optional[str] = None, namespace: Optional[str] = None,
+    ) -> None:
+        url = _workspace_text_url(identity_hash, path, group, namespace)
+        self._http._json("PUT", url, {"content": content})
+
+    def manage_workspace_files(
+        self, identity_hash: str, action: str, paths: Sequence[str], *,
+        destination: str = "",
+    ) -> List[Dict[str, Any]]:
+        if not re.fullmatch(r"[0-9a-f]{64}", identity_hash):
+            raise ValueError("invalid workspace key")
+        payload: Dict[str, Any] = {"action": action, "paths": list(paths), "destination": destination}
+        url = _monitor_path("identities/" + identity_hash + "/files")
+        return self._http._json("POST", url, payload)["results"]
+
+    def presign_workspace_file(self, identity_hash: str, method: str, path: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{64}", identity_hash) or not path or method not in ("GET", "PUT"):
+            raise ValueError("invalid workspace transfer")
+        endpoint = _monitor_path("identities/" + identity_hash + "/transfers")
+        url = self._http._json("POST", endpoint, {"method": method, "path": path})["url"]
+        if url.startswith("/admin/v1/path?"):
+            return self._http.base_url + url
+        worker = urllib.parse.urlsplit(url)
+        if (worker.scheme != "https" or not worker.hostname or worker.username is not None
+                or worker.path != "/v1/path" or not worker.query or worker.fragment):
+            raise ValueError("invalid workspace transfer URL")
+        return url
+
+    def _workspace_stream(self, identity_hash: str, method: str, path: str, body=None):
+        url = self.presign_workspace_file(identity_hash, method, path)
+        headers = {"Content-Type": "application/octet-stream"} if method == "PUT" else {}
+        try:
+            response = self._http._pool.request(
+                method, url, headers=headers, body=body, timeout=self._http.timeout,
+                redirect=False, retries=False, preload_content=False,
+            )
+        except (OSError, urllib3.exceptions.HTTPError):
+            raise RunboxError(0, "unreachable", "workspace transfer failed") from None
+        if not 200 <= response.status < 300:
+            try:
+                raise _error(response.status, response.read(1 << 20))
+            finally:
+                response.close()
+                response.release_conn()
+        return response
+
+    def upload_workspace_file(
+        self, identity_hash: str, path: str, source: Union[bytes, BinaryIO, Iterable[bytes]],
+    ) -> None:
+        """Stream a new file, leaving an existing destination untouched."""
+        response = self._workspace_stream(identity_hash, "PUT", path, source)
+        try:
+            response.drain_conn()
+        finally:
+            response.close()
+            response.release_conn()
+
+    def download_workspace_file(
+        self, identity_hash: str, path: str, chunk_size: int = 65536,
+    ) -> Iterator[bytes]:
+        """Yield the workspace file in bounded chunks."""
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        response = self._workspace_stream(identity_hash, "GET", path)
+        try:
+            yield from response.stream(chunk_size)
+        finally:
+            response.close()
+            response.release_conn()
 
     def list_namespaces(self, *, group: Optional[str] = None) -> List[Dict[str, Any]]:
         return _complete(self._http._json("GET", _monitor_path("namespaces", group=group)), "namespaces")

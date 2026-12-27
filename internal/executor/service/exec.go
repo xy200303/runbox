@@ -17,12 +17,13 @@ import (
 )
 
 type execution struct {
-	budget  admission.Budget
-	upload  int64
-	key     string
-	spec    proc.Spec
-	wait    time.Duration
-	release func()
+	group, namespace string
+	budget           admission.Budget
+	upload           int64
+	key              string
+	spec             proc.Spec
+	wait             time.Duration
+	release          func()
 }
 
 func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*execution, error) {
@@ -59,6 +60,7 @@ func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command stri
 		timeout = min(timeout, time.Duration(limit)*time.Second)
 	}
 	return &execution{
+		group: c.EffectiveGroup(), namespace: c.Namespace(),
 		budget: use.budget,
 		upload: use.budget.Upload(s.opts.MaxUploadBytes),
 		key:    c.Key(),
@@ -114,7 +116,9 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 	}
 	run.spec.Secrets = secrets
 	run.spec.Stdout, run.spec.Stderr = stdout, stderr
+	started := time.Now()
 	outcome, err := proc.Run(ctx, run.spec)
+	s.record(run, "command", started, outcome, err)
 	if err != nil {
 		return nil, executionError(err)
 	}
@@ -193,7 +197,9 @@ func (s *Service) Terminal(ctx context.Context, id sandbox.Identity, start sandb
 	session, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(s.work.ctx, cancel)()
+	started := time.Now()
 	code, err := proc.RunTerminal(session, run.spec, start.Cols, start.Rows, input, ready, output)
+	s.record(run, "terminal", started, &proc.Result{ExitCode: code}, err)
 	if err != nil {
 		return 0, executionError(err)
 	}
@@ -209,4 +215,24 @@ func executionError(err error) error {
 	default:
 		return sandbox.Internal(err.Error())
 	}
+}
+
+func (s *Service) record(run *execution, kind string, started time.Time, res *proc.Result, err error) {
+	e := sandbox.Execution{IdentityHash: run.key, Group: run.group, Namespace: run.namespace, Kind: kind, FinishedAt: time.Now().UTC(), DurationMS: time.Since(started).Milliseconds()}
+	switch {
+	case errors.Is(err, proc.ErrTimeout):
+		e.Reason = sandbox.TerminationTimeout
+	case errors.Is(err, proc.ErrCanceled):
+		e.Reason = sandbox.TerminationCanceled
+	case err != nil || res == nil:
+		e.Reason = "execution_error"
+	default:
+		code := res.ExitCode
+		e.ExitCode = &code
+		e.Reason = res.TerminationReason
+		if e.Reason == "" && code != 0 {
+			e.Reason = "exit_code"
+		}
+	}
+	s.history.Record(e)
 }

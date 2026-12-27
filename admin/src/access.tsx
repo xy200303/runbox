@@ -332,8 +332,12 @@ function AccessPanel({ hash }: { hash: string }) {
         enableHiding: false,
         cell: ({ row: { original: x } }) => {
           const st = tokenState(x)
-          if (x.is_master) {
-            return <span className="text-xs text-muted-foreground">runboxd.env</span>
+          if (x.is_master || x.id === 'tok_env_readonly') {
+            return (
+              <span className="text-xs text-muted-foreground">
+                {t('由环境变量管理', 'Managed by environment')}
+              </span>
+            )
           }
           if (!can('tokens.write') || x.id === session.token_id) {
             return '—'
@@ -402,8 +406,26 @@ function AccessPanel({ hash }: { hash: string }) {
     </div>
   )
 
+  if (hash === '#audit' && canAudit)
+    return (
+      <>
+        <div className="text-sm text-muted-foreground">
+          {t(
+            '查看谁在什么时候修改了配置、管理了令牌或访问了工作区目录。时间按当前设备显示。',
+            'Review configuration changes, token operations and directory access in local time.'
+          )}
+        </div>
+        <AuditList keyword={keyword} selectedGroup={selectedGroup} filterBar={filterBar} />
+      </>
+    )
   return (
     <>
+      <div className="text-sm text-muted-foreground">
+        {t(
+          '分组决定工作区存放位置和沙箱资源。令牌决定谁能使用这些分组、可以执行哪些操作。',
+          'Groups define storage and sandbox resources. Tokens grant access to groups and actions.'
+        )}
+      </div>
       <Tabs
         value={tab}
         onValueChange={(next) => {
@@ -415,7 +437,6 @@ function AccessPanel({ hash }: { hash: string }) {
         <TabsList aria-label={t('分组与令牌', 'Groups & Tokens')}>
           {canGroups && <TabsTrigger value="groups">{t('业务分组', 'Groups')}</TabsTrigger>}
           {canTokens && <TabsTrigger value="tokens">{t('访问令牌', 'Access Tokens')}</TabsTrigger>}
-          {canAudit && <TabsTrigger value="audit">{t('审计记录', 'Audit Log')}</TabsTrigger>}
         </TabsList>
 
         {canGroups && tab === 'groups' && (
@@ -467,12 +488,6 @@ function AccessPanel({ hash }: { hash: string }) {
                 )
               }
             />
-          </TabsContent>
-        )}
-
-        {canAudit && tab === 'audit' && (
-          <TabsContent value="audit">
-            <AuditList keyword={keyword} selectedGroup={selectedGroup} filterBar={filterBar} />
           </TabsContent>
         )}
       </Tabs>

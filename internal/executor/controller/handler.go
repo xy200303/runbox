@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -281,4 +282,13 @@ func scanFeatures() map[string]bool {
 	}
 	features["apply_patch"] = features["git"]
 	return features
+}
+
+func (h *Handler) HandleMeasurements(c *gin.Context) {
+	cursor, err := strconv.ParseUint(c.DefaultQuery("after", "0"), 10, 64)
+	if err != nil {
+		h.fail(c, sandbox.BadRequest("invalid sequence"))
+		return
+	}
+	httpx.WriteJSON(c, http.StatusOK, h.svc.Measurements(cursor))
 }

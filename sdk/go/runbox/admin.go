@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -292,14 +293,182 @@ func (a *AdminClient) ListNamespacesForGroup(ctx context.Context, group *string)
 	return result.Namespaces, err
 }
 
-func (a *AdminClient) ListIdentities(ctx context.Context, query IdentityQuery) (IdentityPage, error) {
+func monitorParams(group, namespace *string) url.Values {
 	params := url.Values{}
-	if query.Group != nil && *query.Group != "" {
-		params.Set("group", *query.Group)
+	if group != nil && *group != "" {
+		params.Set("group", *group)
 	}
-	if query.Namespace != nil {
-		params.Set("namespace", *query.Namespace)
+	if namespace != nil {
+		params.Set("namespace", *namespace)
 	}
+	return params
+}
+
+type InsightsQuery struct {
+	Group, Namespace *string
+	Window           string
+	UTCOffset        int
+}
+
+func (a *AdminClient) Insights(ctx context.Context, query InsightsQuery) (Insights, error) {
+	params := monitorParams(query.Group, query.Namespace)
+	if query.Window != "" {
+		params.Set("window", query.Window)
+	}
+	if query.UTCOffset != 0 {
+		params.Set("utc_offset", strconv.Itoa(query.UTCOffset))
+	}
+	var result Insights
+	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/insights?"+params.Encode(), nil, &result)
+	return result, err
+}
+
+type DirectoryQuery struct {
+	Group, Namespace *string
+	Path             string
+	Offset           int
+}
+
+// BrowseWorkspace lists file metadata. Omit Path for the root, and pass
+// the previous page's nonzero Next value as Offset to continue.
+func (a *AdminClient) BrowseWorkspace(ctx context.Context, hash string, query DirectoryQuery) (DirectoryPage, error) {
+	var result DirectoryPage
+	if !ValidKey(hash) {
+		return result, BadRequest("invalid workspace key")
+	}
+	params := monitorParams(query.Group, query.Namespace)
+	if query.Path != "" {
+		params.Set("path", query.Path)
+	}
+	if query.Offset != 0 {
+		params.Set("offset", strconv.Itoa(query.Offset))
+	}
+	err := a.transport.doJSON(ctx, http.MethodGet, "/admin/v1/identities/"+hash+"/files?"+params.Encode(), nil, &result)
+	return result, err
+}
+
+type WorkspaceText struct {
+	Content string `json:"content"`
+}
+
+type WorkspaceTextQuery struct {
+	Group, Namespace *string
+	Path             string
+}
+
+func (q WorkspaceTextQuery) url(hash, resource string) (string, error) {
+	if !ValidKey(hash) || q.Path == "" {
+		return "", BadRequest("invalid workspace key or file path")
+	}
+	params := monitorParams(q.Group, q.Namespace)
+	params.Set("path", q.Path)
+	return "/admin/v1/identities/" + hash + "/" + resource + "?" + params.Encode(), nil
+}
+
+func (a *AdminClient) ReadWorkspaceText(ctx context.Context, hash string, q WorkspaceTextQuery) (string, error) {
+	url, err := q.url(hash, "text")
+	if err != nil {
+		return "", err
+	}
+	var result WorkspaceText
+	err = a.transport.doJSON(ctx, http.MethodGet, url, nil, &result)
+	return result.Content, err
+}
+
+func (a *AdminClient) WriteWorkspaceText(ctx context.Context, hash string, q WorkspaceTextQuery, content string) error {
+	url, err := q.url(hash, "text")
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(WorkspaceText{Content: content})
+	if err != nil {
+		return err
+	}
+	return a.transport.doJSON(ctx, http.MethodPut, url, bytes.NewReader(data), nil)
+}
+
+// ManageWorkspaceFiles applies a selection from a single directory.
+// Inspect each outcome, even when err is nil.
+func (a *AdminClient) ManageWorkspaceFiles(ctx context.Context, hash string, op FileOperation) ([]FileOutcome, error) {
+	if !ValidKey(hash) {
+		return nil, BadRequest("invalid workspace key")
+	}
+	data, err := json.Marshal(op)
+	if err != nil {
+		return nil, err
+	}
+	var result FileResults
+	err = a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/identities/"+hash+"/files", bytes.NewReader(data), &result)
+	return result.Results, err
+}
+
+// PresignWorkspaceFile grants a single GET or PUT without disclosing Admin credentials.
+func (a *AdminClient) PresignWorkspaceFile(ctx context.Context, hash string, input WorkspaceTransferRequest) (string, error) {
+	if !ValidKey(hash) || input.Path == "" || (input.Method != http.MethodGet && input.Method != http.MethodPut) {
+		return "", BadRequest("invalid workspace transfer")
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return "", err
+	}
+	var result WorkspaceTransfer
+	if err = a.transport.doJSON(ctx, http.MethodPost, "/admin/v1/identities/"+hash+"/transfers", bytes.NewReader(data), &result); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(result.URL, "/admin/v1/path?") {
+		return a.transport.baseURL + result.URL, nil
+	}
+	u, err := url.Parse(result.URL)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "/v1/path" || u.RawQuery == "" || u.Fragment != "" {
+		return "", BadRequest("invalid workspace transfer URL")
+	}
+	return result.URL, nil
+}
+
+func (a *AdminClient) workspaceStream(ctx context.Context, hash, method, path string, body io.Reader, size int64) (io.ReadCloser, error) {
+	target, err := a.PresignWorkspaceFile(ctx, hash, WorkspaceTransferRequest{Method: method, Path: path})
+	if err != nil {
+		return nil, err
+	}
+	// Never forward the Admin token or expose signed URLs in transport errors.
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return nil, BadRequest("invalid workspace transfer request")
+	}
+	if method == http.MethodPut {
+		req.Header.Set("Content-Type", "application/octet-stream")
+		if size > 0 {
+			req.ContentLength = size
+		}
+	}
+	response, err := a.transport.send(req)
+	if err != nil {
+		if e, ok := err.(*Error); ok && e.Code == "unreachable" {
+			return nil, NewError(0, "unreachable", "workspace transfer failed")
+		}
+		return nil, err
+	}
+	return response.Body, nil
+}
+
+// UploadWorkspaceFile streams a new file. Pass -1 for an unknown size.
+func (a *AdminClient) UploadWorkspaceFile(ctx context.Context, hash, path string, r io.Reader, size int64) error {
+	body, err := a.workspaceStream(ctx, hash, http.MethodPut, path, r, size)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	_, err = io.Copy(io.Discard, body)
+	return err
+}
+
+// DownloadWorkspaceFile returns a stream that the caller must close.
+func (a *AdminClient) DownloadWorkspaceFile(ctx context.Context, hash, path string) (io.ReadCloser, error) {
+	return a.workspaceStream(ctx, hash, http.MethodGet, path, nil, 0)
+}
+
+func (a *AdminClient) ListIdentities(ctx context.Context, query IdentityQuery) (IdentityPage, error) {
+	params := monitorParams(query.Group, query.Namespace)
 	if query.After != "" {
 		params.Set("after", query.After)
 	}

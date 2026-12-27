@@ -19,6 +19,9 @@ const (
 	Get        = "get"
 	ReadText   = "read_text"
 	ChangeText = "change_text"
+	Browse     = "browse"
+	EditorText = "editor_text"
+	Manage     = "manage"
 	List       = "list"
 	Remove     = "remove"
 	Archive    = "archive"
@@ -26,14 +29,18 @@ const (
 )
 
 type Request struct {
+	CreateOnly bool   `json:",omitempty"`
 	Group      string `json:"-"`
 	Op, Path   string
 	Restricted bool
 	Paths      []string
 	Limit      int64
 	MaxFiles   int
+	Offset     int
 	Query      workspace.TextRange
 	Change     workspace.TextChange
+	Operation  *sandbox.FileOperation `json:",omitempty"`
+	Content    *[]byte                `json:",omitempty"`
 }
 type Result struct {
 	Status        int
@@ -42,8 +49,11 @@ type Result struct {
 	Size          int64
 	Modified      time.Time
 	Entries       []sandbox.ListEntry
+	Directory     sandbox.DirectoryPage
 	Page          workspace.TextPage
+	Content       []byte `json:",omitempty"`
 	Files         []sandbox.Output
+	Outcomes      []sandbox.FileOutcome `json:",omitempty"`
 }
 
 func failure(err error) Result {

@@ -396,3 +396,39 @@ func TestPresignedTransfer(t *testing.T) {
 	send("PUT", sign("PUT", 2), origin, "long", 413)
 	send("GET", sign("GET", 2), origin, "", 413)
 }
+
+func TestAdminTransferDoesNotRecreateRemovedWorkspace(t *testing.T) {
+	ts, biz, _, cfg := newTestServer(t, func(c *config.Config) { c.AdminEnabled = true })
+	ctx := t.Context()
+	admin, err := sandbox.NewAdminClient(sandbox.AdminClientOptions{BaseURL: ts.URL, Token: cfg.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := biz.UploadBytes(ctx, "old.txt", []byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := sandbox.NewIdentity("alice").CanonicalKey()
+	target, err := admin.PresignWorkspaceFile(ctx, key, sandbox.WorkspaceTransferRequest{Method: "PUT", Path: "new.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := biz.DeleteWorkspace(ctx, sandbox.Identity{}); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "PUT", target, strings.NewReader("new"))
+	if err != nil {
+		t.Fatal("invalid upload URL")
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal("upload transport error")
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("upload into removed workspace returned %d", res.StatusCode)
+	}
+	if _, err := admin.BrowseWorkspace(ctx, key, sandbox.DirectoryQuery{}); err == nil {
+		t.Fatal("workspace was recreated")
+	}
+}

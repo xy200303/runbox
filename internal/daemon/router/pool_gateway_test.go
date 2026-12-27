@@ -360,8 +360,16 @@ func TestPoolGatewayThreeTiersWakeAndFastFiles(t *testing.T) {
 	resp, raw = doReq(http.MethodPut, "/v1/text?path=report.txt", "ephemeral-artifact\n", "text/plain; charset=utf-8", map[string]string{
 		"X-Runbox-Isolation": sandbox.IsolationEphemeral,
 	})
-	if resp.StatusCode != http.StatusCreated || poolMgr.Stats().EphemeralActive != 0 {
-		t.Fatalf("stateful ephemeral failed: status=%d body=%s stats=%+v", resp.StatusCode, raw, poolMgr.Stats())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("stateful ephemeral failed: status=%d body=%s", resp.StatusCode, raw)
+	}
+	// The proxy flushes the body before the handler runs its deferred release.
+	// Observe that release without requiring it to precede the client's EOF.
+	for deadline := time.Now().Add(3 * time.Second); poolMgr.Stats().EphemeralActive != 0; {
+		if time.Now().After(deadline) {
+			t.Fatalf("ephemeral request was not released: %+v", poolMgr.Stats())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	presignBody, _ := json.Marshal(map[string]any{

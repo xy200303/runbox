@@ -7,6 +7,7 @@ import (
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	transfercontract "github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"github.com/xy200303/runbox/internal/shared/admission"
+	"github.com/xy200303/runbox/internal/shared/monitor"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
@@ -37,6 +38,8 @@ type NodeAuthorizer interface {
 }
 
 type ControlPlane interface {
+	Insights(context.Context, monitor.Query) (sandbox.Insights, error)
+	AdminFile(ctx context.Context, scope MonitorScope, req transfercontract.AdminFileRequest, actor, requestID string) (transfercontract.AdminFileResult, error)
 	NotifyWorkers()
 	Revocations(ctx context.Context, tokens []authcontract.Token) error
 	PreviewCleanup(ctx context.Context, seconds int) (sandbox.CleanupPreview, error)

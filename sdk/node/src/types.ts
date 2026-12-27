@@ -126,6 +126,7 @@ export interface ExecResult {
 }
 
 export interface ListEntry {
+  is_link?: boolean
   name: string
   path: string
   size: number

@@ -46,6 +46,12 @@ func managementEndpoints(cluster, adminUI bool) []adminEndpoint {
 	}
 	routes := []adminEndpoint{
 		{"get", "/openapi.json", "getAdminSpecification", "", "", "OpenAPI"},
+		{"get", "/insights", "getInsights", authcontract.Monitor, "", "Insights"},
+		{"get", "/identities/{hash}/files", "browseWorkspace", authcontract.Monitor, "", "DirectoryPage"},
+		{"post", "/identities/{hash}/files", "manageWorkspaceFiles", authcontract.Monitor, "FileOperation", "FileResults"},
+		{"post", "/identities/{hash}/transfers", "presignWorkspaceFile", authcontract.Monitor, "WorkspaceTransferRequest", "WorkspaceTransfer"},
+		{"get", "/identities/{hash}/text", "readWorkspaceText", authcontract.Monitor, "", "WorkspaceText"},
+		{"put", "/identities/{hash}/text", "writeWorkspaceText", authcontract.Monitor, "WorkspaceText", ""},
 		{"get", "/overview", "getOverview", authcontract.Monitor, "", "Overview"},
 		{"get", "/events", "watchEvents", events, "", "Stream"},
 		{"get", "/namespaces", "listNamespaces", authcontract.Monitor, "", "Namespaces"},
@@ -113,15 +119,21 @@ func adminSchemas(cluster, adminUI bool) (gin.H, error) {
 		"Groups": struct {
 			Groups []sandbox.GroupInfo `json:"groups"`
 		}{},
-		"TokenGrant":     sandbox.TokenGrant{},
-		"TokenPatch":     sandbox.TokenPatch{},
-		"SpacePatch":     sandbox.SpacePatch{},
-		"TokenInfo":      sandbox.TokenInfo{},
-		"IssuedToken":    sandbox.IssuedToken{},
-		"ResourcePolicy": sandbox.ResourcePolicy{},
-		"Overview":       sandbox.Overview{},
-		"IdentityPage":   sandbox.IdentityPage{},
-		"Task":           sandbox.TaskInfo{},
+		"TokenGrant":               sandbox.TokenGrant{},
+		"TokenPatch":               sandbox.TokenPatch{},
+		"SpacePatch":               sandbox.SpacePatch{},
+		"TokenInfo":                sandbox.TokenInfo{},
+		"IssuedToken":              sandbox.IssuedToken{},
+		"ResourcePolicy":           sandbox.ResourcePolicy{},
+		"Overview":                 sandbox.Overview{},
+		"Insights":                 sandbox.Insights{},
+		"DirectoryPage":            sandbox.DirectoryPage{},
+		"WorkspaceText":            sandbox.WorkspaceText{},
+		"FileOperation":            sandbox.FileOperation{},
+		"FileResults":              sandbox.FileResults{},
+		"WorkspaceTransferRequest": sandbox.WorkspaceTransferRequest{}, "WorkspaceTransfer": sandbox.WorkspaceTransfer{},
+		"IdentityPage": sandbox.IdentityPage{},
+		"Task":         sandbox.TaskInfo{},
 		"Tasks": struct {
 			Tasks   []sandbox.TaskInfo `json:"tasks"`
 			Partial bool               `json:"partial,omitempty"`
@@ -253,7 +265,7 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 			res["content"] = gin.H{"text/event-stream": gin.H{"schema": gin.H{"type": "string", "description": "Server-sent overview or cluster events"}}}
 		default:
 			res["content"] = media(ep.output)
-			if ep.operation == "createToken" || ep.operation == "createGroup" {
+			if ep.operation == "createToken" || ep.operation == "createGroup" || ep.operation == "presignWorkspaceFile" {
 				status = "201"
 			}
 		}
@@ -283,7 +295,7 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 			}
 		}
 		switch ep.path {
-		case "/overview", "/tasks", "/namespaces", "/identities", "/events", "/audit":
+		case "/insights", "/identities/{hash}/files", "/identities/{hash}/text", "/identities/{hash}/transfers", "/overview", "/tasks", "/namespaces", "/identities", "/events", "/audit":
 			params = append(params, gin.H{
 				"name":        "group",
 				"in":          "query",
@@ -292,7 +304,7 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 			})
 		}
 		switch ep.path {
-		case "/overview", "/tasks", "/namespaces", "/identities", "/events":
+		case "/insights", "/identities/{hash}/files", "/identities/{hash}/text", "/identities/{hash}/transfers", "/overview", "/tasks", "/namespaces", "/identities", "/events":
 			params = append(params, gin.H{
 				"name":            "namespace",
 				"in":              "query",
@@ -300,6 +312,30 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 				"schema":          gin.H{"type": "string"},
 				"description":     "Omit for all permitted namespaces. Empty selects unscoped identities.",
 			})
+		}
+		if ep.path == "/insights" {
+			params = append(params, gin.H{"name": "window", "in": "query", "schema": gin.H{"type": "string", "enum": []string{"today", "1h", "24h"}}}, gin.H{"name": "utc_offset", "in": "query", "schema": gin.H{"type": "integer", "minimum": -720, "maximum": 840}})
+		}
+		if ep.path == "/identities/{hash}/text" {
+			op["description"] = "Open an existing UTF-8 file up to 1 MiB. PUT atomically replaces the whole file. The last save wins."
+			perms := []string{authcontract.Monitor, authcontract.Read}
+			if ep.method == "put" {
+				perms = append(perms, authcontract.Write)
+			}
+			op["x-permissions-all"] = perms
+			params = append(params, gin.H{"name": "path", "in": "query", "required": true, "schema": gin.H{"type": "string", "minLength": 1, "maxLength": 4096}})
+		}
+		if ep.path == "/identities/{hash}/transfers" {
+			op["description"] = "Sign one GET or create-only PUT on the owning node. PUT also requires files.write. Stream directly to the URL without credentials."
+			op["x-permissions-all"] = []string{authcontract.Monitor, authcontract.Read}
+		}
+		if ep.path == "/identities/{hash}/files" && ep.method == "post" {
+			op["description"] = "Create, mkdir, copy, move, rename or delete. Up to 100 entries from one folder. Check each result. Use transfers for file data."
+			op["x-permissions-all"] = []string{authcontract.Monitor, authcontract.Read, authcontract.Write}
+		} else if ep.path == "/identities/{hash}/files" {
+			op["x-permissions-all"] = []string{authcontract.Monitor, authcontract.Read}
+			op["description"] = "Requires monitor.read and files.read within the workspace group and namespace. Returns one page of metadata without file contents."
+			params = append(params, gin.H{"name": "path", "in": "query", "description": "Relative directory, requires files.read and monitor.read.", "schema": gin.H{"type": "string"}}, gin.H{"name": "offset", "in": "query", "schema": gin.H{"type": "integer", "minimum": 0}})
 		}
 		if ep.path == "/identities" {
 			params = append(params,

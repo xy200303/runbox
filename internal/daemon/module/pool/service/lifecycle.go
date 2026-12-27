@@ -137,6 +137,7 @@ func (m *Manager) spawnInstance(
 	}
 	ctrlClient := &http.Client{Transport: transport, Timeout: 8 * time.Second}
 	inst := &instance{
+		image: image, runtime: runtime,
 		id:            cid,
 		dockerID:      dockerID,
 		tier:          tier,
@@ -157,6 +158,7 @@ func (m *Manager) spawnInstance(
 		m.destroyInstance(context.Background(), inst)
 		return nil, err
 	}
+	m.instances.Store(inst.id, inst)
 	return inst, nil
 }
 
@@ -185,6 +187,13 @@ func (m *Manager) waitReady(ctx context.Context, inst *instance) error {
 func (m *Manager) destroyInstance(ctx context.Context, inst *instance) {
 	if inst == nil {
 		return
+	}
+	if _, ok := m.instances.LoadAndDelete(inst.id); ok && m.ctx.Err() == nil {
+		// The last request can finish between two Admin polls, particularly
+		// on one-shot sandboxes. Collect the final delta before Docker removal.
+		ctxRead, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
+		m.readInstance(ctxRead, inst, true)
+		cancel()
 	}
 	inst.transport.CloseIdleConnections()
 	_ = m.docker.RemoveContainer(ctx, inst.dockerID)

@@ -37,6 +37,17 @@ func TestAdminSettingsPolicyAndMonitoring(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, _ := sandbox.NewIdentity("alice").CanonicalKey()
+	page, err := a.BrowseWorkspace(ctx, key, sandbox.DirectoryQuery{})
+	if err != nil || len(page.Entries) == 0 {
+		t.Fatalf("workspace listing: %+v %v", page, err)
+	}
+	if _, err := a.BrowseWorkspace(ctx, key, sandbox.DirectoryQuery{Path: "../bad"}); err == nil {
+		t.Fatal("accepted unsafe directory")
+	}
+	insights, err := a.Insights(ctx, sandbox.InsightsQuery{Window: "today", UTCOffset: 480})
+	if err != nil || insights.Completed != 0 || insights.Workspaces != 1 || len(insights.Machines) != 1 || !insights.Ready {
+		t.Fatalf("invalid insights: %+v %v", insights, err)
+	}
 	field := "max_identity_concurrency"
 	cap := int64(2)
 	for _, scope := range []sandbox.PolicyTarget{{}, {Namespace: "tenant"}, {IdentityHash: key}} {
