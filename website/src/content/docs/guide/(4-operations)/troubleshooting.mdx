@@ -5,7 +5,7 @@ description: 30 秒宿主机自检命令，以及鉴权与管理台登录、生�
 
 ## 4.4.1 宿主机快速自检流程
 
-遇到接口报错或任务异常时，先在目标宿主机上执行以下三条命令（Linux 与系统级 macOS 请加 `sudo`，Windows 请在管理员 PowerShell 中运行）：
+遇到请求失败或节点异常时，先在目标宿主机运行以下三条命令。Linux 和系统级 macOS 安装请加 `sudo`。Windows 可以直接使用普通 PowerShell，Runbox 会在需要时请求管理员授权。
 
 ```bash
 runbox status          # 检查服务进程存活、/ready 就绪状态、容器池水位与集群节点心跳

@@ -46,7 +46,7 @@ func cmdClusterInit(args []string, stdin io.Reader, stdout io.Writer) error {
 	allowHTTP := fs.Bool("allow-http", false, "allow internal HTTP cluster URLs")
 	envFile := fs.String("env-file", plat.DefaultEnvFile(), "path to runboxd.env")
 	restart := fs.Bool("restart", false, "restart runboxd service after configuring")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 	existing := readEnvFile(*envFile)
@@ -120,7 +120,10 @@ func cmdJoinCommand(args []string, stdout io.Writer) error {
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
-	fileEnv := readEnvFile(*envFile)
+	fileEnv, err := readAdminEnvFile(*envFile, *tokenFlag)
+	if err != nil {
+		return err
+	}
 	_, adminURL, masterTok := resolveAdminConnection(fileEnv, "", *adminURLFlag, *tokenFlag)
 	if masterTok == "" {
 		return errors.New("master RUNBOX_TOKEN required (configure RUNBOX_TOKEN in runboxd.env or pass --token)")
@@ -143,7 +146,10 @@ func cmdJoinCommand(args []string, stdout io.Writer) error {
 	if strings.HasPrefix(joinCfg.ControllerURL, "http://") || fileEnv["RUNBOX_ALLOW_HTTP_CLUSTER"] == "true" {
 		allowFlag = " --allow-http"
 	}
-	fmt.Fprintf(stdout, "# Existing Linux / macOS / Windows host with runbox installed:\nsudo runbox join %s --token '%s' --advertise %s%s --restart\n\n# Fresh Linux / macOS host (Mainland China / Gitee mirror):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --mirror cn --controller %s --join-token '%s' --advertise %s%s\n\n# Fresh Linux / macOS host (Global / GitHub):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --controller %s --join-token '%s' --advertise %s%s\n",
+	quotePS := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "''") + "'" }
+	fmt.Fprintf(stdout, "# Existing Windows host (PowerShell)\nrunbox join %s --token %s --advertise %s%s --restart\n\n",
+		quotePS(joinCfg.ControllerURL), quotePS(secret.Token), quotePS(*workerAdv), allowFlag)
+	fmt.Fprintf(stdout, "# Existing Linux / macOS host with runbox installed:\nsudo runbox join %s --token '%s' --advertise %s%s --restart\n\n# Fresh Linux / macOS host (Mainland China / Gitee mirror):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --mirror cn --controller %s --join-token '%s' --advertise %s%s\n\n# Fresh Linux / macOS host (Global / GitHub):\ncurl -fL --progress-bar %s -o install.sh && sudo sh install.sh -y --controller %s --join-token '%s' --advertise %s%s\n",
 		joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag,
 		giteeInstallScriptURL, joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag,
 		githubInstallScriptURL, joinCfg.ControllerURL, secret.Token, *workerAdv, allowFlag)
@@ -171,13 +177,18 @@ func cmdSchedule(args []string, stdout io.Writer) error {
 	default:
 		return errors.New("usage: runbox schedule <on|off>")
 	}
+	if done, err := authorizeCommand(plat, fs, stdout); done || err != nil {
+		return err
+	}
 
 	fileEnv := readEnvFile(*envFile)
 	schedVal := "false"
 	if enable {
 		schedVal = "true"
 	}
-	_ = updateEnvFile(*envFile, map[string]string{"RUNBOX_SCHEDULABLE": schedVal})
+	if err := updateEnvFile(*envFile, map[string]string{"RUNBOX_SCHEDULABLE": schedVal}); err != nil {
+		return fmt.Errorf("persist scheduling policy in %s: %w", *envFile, err)
+	}
 
 	_, adminURL, masterTok := resolveAdminConnection(fileEnv, "", *adminURLFlag, *tokenFlag)
 	if masterTok == "" {

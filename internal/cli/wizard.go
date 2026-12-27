@@ -447,7 +447,11 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 		sock := firstNonEmpty(os.Getenv("RUNBOX_DOCKER_SOCKET"), existing["RUNBOX_DOCKER_SOCKET"], plat.DefaultDockerEndpoint())
 		if sel.mergeDaemon {
 			if len(inspectSystemDockerMirrors(sock)) == 0 {
-				if changed, mErr := mergeDockerDaemonMirrors(plat.DefaultDockerDaemonJSON(), defaultChinaDockerDaemonMirrors); mErr == nil && changed {
+				changed, err := mergeDockerDaemonMirrors(plat.DefaultDockerDaemonJSON(), defaultChinaDockerDaemonMirrors)
+				if err != nil {
+					return fmt.Errorf("configure Docker mirrors: %w", err)
+				}
+				if changed {
 					noteOK(p.tr("已将国内镜像加速源合并至 "+plat.DefaultDockerDaemonJSON(), "Merged registry mirrors into "+plat.DefaultDockerDaemonJSON()))
 					plat.ReloadDocker(p.out)
 				}
@@ -488,7 +492,7 @@ func applyWizardSelections(p *prompter, opts wizardOptions, sel *wizardSelection
 			svcOut = &svcBuf
 		}
 		if err := serviceControl("restart", opts.envFile, svcOut, true); err != nil {
-			noteWarn(p.tr("服务启动提示: "+err.Error(), "Service start note: "+err.Error()))
+			return fmt.Errorf("%s: %w", p.tr("配置已保存，但重启服务失败", "configuration saved but service restart failed"), err)
 		} else if opts.railOpen {
 			msg := strings.TrimSpace(svcBuf.String())
 			if msg == "" {
@@ -569,7 +573,7 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 		noCheckPort := fs.Bool("no-port-check", false, "skip local TCP port occupancy check")
 		noRestart := fs.Bool("no-restart", false, "write configuration without restarting service")
 		skipProbe := fs.Bool("skip-probe", false, "skip HTTP preflight probe")
-		if err := parseInterspersed(fs, args); err != nil {
+		if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 			return err
 		}
 		existing := readEnvFile(*envFile)
@@ -599,7 +603,7 @@ func cmdMode(args []string, stdin io.Reader, stdout io.Writer) error {
 		adminAddrFlag := fs.String("admin-addr", "", "alias for --admin-port")
 		chinaMirror := fs.Bool("china-mirror", false, "enable mainland China registry mirror fallback")
 		restart := fs.Bool("restart", false, "restart runboxd service after switching")
-		if err := parseInterspersed(fs, rest); err != nil {
+		if done, err := parseManagedFlags(fs, rest, stdout); done || err != nil {
 			return err
 		}
 		existing := readEnvFile(*envFile)

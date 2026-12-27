@@ -29,7 +29,10 @@ func cmdToken(args []string, stdout io.Writer) error {
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
-	fileEnv := readEnvFile(*envFile)
+	fileEnv, err := readAdminEnvFile(*envFile, "")
+	if err != nil {
+		return err
+	}
 	_, adminURL, masterTok := resolveAdminConnection(fileEnv, "", "", "")
 	if *raw {
 		if masterTok == "" {
@@ -93,7 +96,10 @@ func cmdTokenAdmin(sub string, args []string, stdout io.Writer) error {
 		return err
 	}
 
-	fileEnv := readEnvFile(*envFile)
+	fileEnv, err := readAdminEnvFile(*envFile, *tokenFlag)
+	if err != nil {
+		return err
+	}
 	_, adminURL, masterTok := resolveAdminConnection(fileEnv, *urlFlag, *adminURLFlag, *tokenFlag)
 	if masterTok == "" {
 		return errors.New("master RUNBOX_TOKEN required (ensure RUNBOX_TOKEN is set in runboxd.env or pass --token)")

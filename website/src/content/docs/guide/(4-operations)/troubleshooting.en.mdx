@@ -5,7 +5,7 @@ description: Run a 30-second host self-check and resolve authentication errors, 
 
 ## 4.4.1 Host Quick Self-Check
 
-Whenever a request fails or a node looks unhealthy, start with three commands on the target host (prefix with `sudo` on Linux and system-level macOS; run in an elevated PowerShell window on Windows):
+Start with these three commands on the affected host. Use `sudo` on Linux and on system-wide macOS installations. On Windows, run them in a regular PowerShell window. Runbox requests administrator approval when needed.
 
 ```bash
 runbox status          # Check daemon health, /ready status, 3-tier container pool, and cluster nodes

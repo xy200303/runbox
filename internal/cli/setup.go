@@ -27,7 +27,7 @@ func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
 	noCheckPort := fs.Bool("no-port-check", false, "skip local TCP port occupancy check")
 	noRestart := fs.Bool("no-restart", false, "write configuration without restarting background service")
 	skipProbe := fs.Bool("skip-probe", false, "skip HTTP preflight probe against cluster server")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 

@@ -42,7 +42,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$DefaultVersion = "v0.6.6"
+$DefaultVersion = "v0.6.7"
 
 # Pure-ASCII Unicode message table so BOM-less `irm -OutFile` and `iex (irm ...)`
 # render identically without mojibake on CP936 (GBK) and CP65001 (UTF-8) consoles.
@@ -124,6 +124,42 @@ $Script:ErrGlyph = Format-Msg "errMark"
 function Write-Step([string]$Msg) { Write-Host "`n==> $Msg" -ForegroundColor Cyan }
 function Write-Ok([string]$Msg)   { Write-Host "  $($Script:OkGlyph) $Msg" -ForegroundColor Green }
 function Write-Note([string]$Msg) { Write-Host "  ! $Msg" -ForegroundColor Yellow }
+
+function Protect-RunboxConfig([string]$Path, [bool]$PerUser) {
+  # Protect a new empty file before writing tokens. Keep the DACL independent
+  # of the default Users permissions inherited from ProgramData.
+  if (-not (Test-Path -LiteralPath $Path)) {
+    [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None).Dispose()
+  }
+  $item = Get-Item -LiteralPath $Path -Force
+  if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.LinkType) {
+    throw "Expected an unlinked Runbox configuration file at $Path"
+  }
+  $sddl = "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+  if ($PerUser) {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sddl += "(A;;FA;;;$sid)"
+  }
+  # Use the platform file APIs so Windows PowerShell 5.1 also works when
+  # launched from PowerShell 7 with a different PSModulePath.
+  $acl = [Security.AccessControl.FileSecurity]::new()
+  $acl.SetSecurityDescriptorSddlForm($sddl, [Security.AccessControl.AccessControlSections]::Access)
+  if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    [IO.File]::SetAccessControl($Path, $acl)
+  } else {
+    [IO.FileSystemAclExtensions]::SetAccessControl($item, $acl)
+  }
+}
+
+function Invoke-RunboxCommand {
+  & $RunboxExe @args
+  $code = $LASTEXITCODE
+  # Older CLIs may replace the file with one inheriting directory permissions.
+  if (Test-Path -LiteralPath $EnvFile) {
+    Protect-RunboxConfig $EnvFile ([bool]$UserScope)
+  }
+  if ($code -ne 0) { throw "runbox $($args[0]) failed with exit code $code" }
+}
 
 function Complete-AndExit([int]$Code) {
   if ($ElevatedChild -and (-not $NonInteractive)) {
@@ -445,6 +481,7 @@ try {
   # 1. Pre-start Docker Desktop under the normal user's desktop session if it isn't running yet.
   # 2. Request Windows UAC Administrator elevation so RunboxDaemon Windows Service & Machine PATH work natively.
   if ((-not $IsAdmin) -and (-not $UserScope)) {
+    if ($ElevatedChild) { throw "Windows administrator approval was not granted." }
     Write-Step (Format-Msg "preflight")
     if (-not (Test-DockerEngineReady)) {
       $preCli = Find-DockerCliExe -PfDir $pfRoot
@@ -586,7 +623,8 @@ try {
       $legacyRaw = [string](Get-Content -Raw $usrEnv)
       $sysRootSlash = ($sysDataRoot -replace "\\", "/")
       $migratedRaw = $legacyRaw -replace "(?m)^RUNBOX_ROOT=.*$", ("RUNBOX_ROOT=" + $sysRootSlash)
-      Set-Content -Path $sysEnv -Value $migratedRaw -Encoding UTF8
+      Protect-RunboxConfig $sysEnv $false
+      Set-Content -LiteralPath $sysEnv -Value $migratedRaw -Encoding UTF8
       $didMigrateEnv = $true
     }
     if (Test-Path $usrInstallDir) {
@@ -623,6 +661,9 @@ try {
     $RunboxExe  = $usrExe
   }
 
+  if (Test-Path -LiteralPath $EnvFile) {
+    Protect-RunboxConfig $EnvFile ([bool]$UserScope)
+  }
   $InstalledVer = ""
   if (Test-Path $RunboxExe) {
     try {
@@ -694,13 +735,11 @@ try {
       if ($ExplicitConfig) {
         Write-Ok (Format-Msg "updCfg" @($InstalledVer))
       } elseif ($UseWizard -and (-not $Reconfigure)) {
-        & $RunboxExe setup --already-installed --env-file $EnvFile @PortArgs
-        $code = [int]$LASTEXITCODE
-        Complete-AndExit $code
+        Invoke-RunboxCommand setup --already-installed --env-file $EnvFile @PortArgs
+        Complete-AndExit 0
       } elseif ($Reconfigure) {
-        & $RunboxExe setup --env-file $EnvFile @PortArgs
-        $code = [int]$LASTEXITCODE
-        Complete-AndExit $code
+        Invoke-RunboxCommand setup --env-file $EnvFile @PortArgs
+        Complete-AndExit 0
       } else {
         Write-Ok (Format-Msg "upToDate" @($InstalledVer))
         Complete-AndExit 0
@@ -727,7 +766,7 @@ try {
 
       Write-Step (Format-Msg "step4" @($InstallDir))
       if (Test-Path $RunboxExe) {
-        try { & $RunboxExe stop --env-file $EnvFile 2>$null | Out-Null } catch {}
+        Invoke-RunboxCommand stop --env-file $EnvFile
       }
       New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
       New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
@@ -752,7 +791,8 @@ try {
         $exampleEnv = Join-Path $ExtractDir "runboxd.env.example"
         if (Test-Path $exampleEnv) {
           $rawEnv = ([string](Get-Content -Raw $exampleEnv)) -replace "/var/lib/runbox", ($DataRoot -replace "\\", "/")
-          Set-Content -Path $EnvFile -Value $rawEnv -Encoding UTF8
+          Protect-RunboxConfig $EnvFile ([bool]$UserScope)
+          Set-Content -LiteralPath $EnvFile -Value $rawEnv -Encoding UTF8
         }
       }
       if ($ReadyDockerPipe -eq "//./pipe/dockerDesktopLinuxEngine" -and (-not (Test-DockerPipePing "docker_engine")) -and (Test-Path $EnvFile)) {
@@ -794,16 +834,16 @@ try {
       }
       $curImg = Safe-Trim ($rawImgLine -replace "^RUNBOX_POOL_IMAGE=", "")
       if ($curImg -eq "") {
-        & $RunboxExe pull full --env-file $EnvFile
+        Invoke-RunboxCommand pull full --env-file $EnvFile
       } elseif ($curImg -like "xy200303/runbox:v*-minimal") {
-        & $RunboxExe pull minimal --save --env-file $EnvFile
+        Invoke-RunboxCommand pull minimal --save --env-file $EnvFile
       } elseif ($curImg -like "xy200303/runbox:v*-toolbox") {
-        & $RunboxExe pull toolbox --save --env-file $EnvFile
+        Invoke-RunboxCommand pull toolbox --save --env-file $EnvFile
       } elseif ($curImg -like "xy200303/runbox:v*") {
-        & $RunboxExe pull full --save --env-file $EnvFile
+        Invoke-RunboxCommand pull full --save --env-file $EnvFile
       }
     }
-    & $RunboxExe restart --env-file $EnvFile
+    Invoke-RunboxCommand restart --env-file $EnvFile
     Write-Ok (Format-Msg "upgDone" @($InstalledVer, $Tag))
     & $RunboxExe status --env-file $EnvFile
     Complete-AndExit 0
@@ -814,23 +854,23 @@ try {
   if ($ChinaMirror) { $SetupArgs += "--china-mirror" }
 
   if ($UseWizard) {
-    & $RunboxExe setup @SetupArgs
+    Invoke-RunboxCommand setup @SetupArgs
     & $RunboxExe doctor --env-file $EnvFile
     Complete-AndExit 0
   }
 
   if ($ReadyDockerPipe -or (Test-DockerEngineReady)) {
     $pullTier = if ($Image) { $Image } else { "full" }
-    & $RunboxExe pull $pullTier --save --env-file $EnvFile
+    Invoke-RunboxCommand pull $pullTier --save --env-file $EnvFile
   }
 
   $AllowArgs = if ($AllowHttp) { @("--allow-http") } else { @() }
   if ($Role -eq "worker" -or ($Controller -and $JoinToken -and $Advertise)) {
-    & $RunboxExe join $Controller --token $JoinToken --advertise $Advertise --env-file $EnvFile @PortArgs @AllowArgs --restart
+    Invoke-RunboxCommand join $Controller --token $JoinToken --advertise $Advertise --env-file $EnvFile @PortArgs @AllowArgs --restart
   } elseif ($Role -eq "primary" -or ($Role -ne "worker" -and $Advertise)) {
-    & $RunboxExe cluster init --advertise $Advertise --env-file $EnvFile @PortArgs @AllowArgs --restart
+    Invoke-RunboxCommand cluster init --advertise $Advertise --env-file $EnvFile @PortArgs @AllowArgs --restart
   } else {
-    & $RunboxExe mode server --env-file $EnvFile @PortArgs --restart
+    Invoke-RunboxCommand mode server --env-file $EnvFile @PortArgs --restart
   }
   & $RunboxExe doctor --env-file $EnvFile
   Complete-AndExit 0

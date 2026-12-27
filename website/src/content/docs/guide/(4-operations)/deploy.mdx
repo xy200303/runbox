@@ -23,7 +23,7 @@ Runbox 在装有 Docker 的 Linux、macOS 与 Windows 宿主机上直接运行�
 | macOS（普通用户级） | `~/.local/bin/runbox` · `~/.local/bin/runboxd` | `~/Library/Application Support/Runbox/runboxd.env` | `~/Library/Application Support/Runbox` | `launchd`（用户 LaunchAgent）· `~/Library/Logs/Runbox/runboxd.log` |
 | Windows (`amd64` / `arm64`，管理员) | `C:\Program Files\Runbox\runbox.exe` · `runboxd.exe` | `C:\ProgramData\Runbox\runboxd.env` | `C:\ProgramData\Runbox` | Windows Service（`RunboxDaemon`）· `C:\ProgramData\Runbox\logs\runboxd.log` |
 
-日常运维无需记忆不同系统的服务命令，`runbox` CLI 在三端提供一致的生命周期入口（Linux 与系统级 macOS 请加 `sudo`，Windows 请在管理员 PowerShell 中运行）：
+以下命令用于管理宿主机服务。Linux 和系统级 macOS 安装请加 `sudo`。Windows 可以直接使用普通 PowerShell，Runbox 会在需要时请求管理员授权。
 
 ```bash
 runbox status          # 查看守护进程健康状态、容器池水位与集群节点

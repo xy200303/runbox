@@ -2,7 +2,7 @@
 
 // Package windows implements Runbox host integration for Windows (native
 // RunboxDaemon Windows Service via golang.org/x/sys/windows/svc/mgr, detached
-// user-mode fallback, Docker Desktop named pipe and hot-swap .zip self-upgrade).
+// per-user installs, Docker Desktop named pipe and hot-swap .zip self-upgrade).
 package windows
 
 import (
@@ -28,11 +28,23 @@ import (
 
 const ServiceName = "RunboxDaemon"
 
-type Adapter struct{}
+type Adapter struct {
+	installDir string
+}
 
-func New() *Adapter { return &Adapter{} }
+func New() *Adapter {
+	return &Adapter{installDir: shared.InstallBinDir(defaultInstallDir())}
+}
 
-func programDataRoot() string {
+func (a *Adapter) userInstall() bool {
+	local := os.Getenv("LOCALAPPDATA")
+	return local != "" && strings.EqualFold(a.installDir, filepath.Join(local, "Programs", "Runbox"))
+}
+
+func (a *Adapter) DefaultRootDir() string {
+	if a.userInstall() {
+		return filepath.Join(os.Getenv("LOCALAPPDATA"), "Runbox")
+	}
 	pd := os.Getenv("ProgramData")
 	if pd == "" {
 		pd = `C:\ProgramData`
@@ -40,21 +52,22 @@ func programDataRoot() string {
 	return filepath.Join(pd, "Runbox")
 }
 
-func (*Adapter) OSName() string                { return "Windows" }
-func (*Adapter) ServiceBackend() string        { return "winsvc" }
+func (*Adapter) OSName() string { return "Windows" }
+func (a *Adapter) ServiceBackend() string {
+	if a.userInstall() {
+		return "user-process"
+	}
+	return "winsvc"
+}
 func (*Adapter) UsesVMContainerBridge() bool   { return true }
 func (*Adapter) DefaultDockerEndpoint() string { return "//./pipe/docker_engine" }
 
-func (*Adapter) DefaultEnvFile() string {
-	return filepath.Join(programDataRoot(), "runboxd.env")
+func (a *Adapter) DefaultEnvFile() string {
+	return filepath.Join(a.DefaultRootDir(), "runboxd.env")
 }
 
-func (*Adapter) DefaultRootDir() string {
-	return programDataRoot()
-}
-
-func (*Adapter) DefaultLogFile() string {
-	return filepath.Join(programDataRoot(), "logs", "runboxd.log")
+func (a *Adapter) DefaultLogFile() string {
+	return filepath.Join(a.DefaultRootDir(), "logs", "runboxd.log")
 }
 
 func (*Adapter) DefaultPoolSocketRoot() string {
@@ -80,31 +93,56 @@ func pidFilePath(envFile string) string {
 	return filepath.Join(filepath.Dir(envFile), "runboxd.pid")
 }
 
+// mgr.Connect and mgr.OpenService request full control. Existing services
+// need only the rights used by the selected operation.
+func openRunboxService(action string) (*mgr.Service, error) {
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return nil, fmt.Errorf("connect Windows Service Manager: %w", err)
+	}
+	defer windows.CloseServiceHandle(manager)
+	access := uint32(windows.SERVICE_QUERY_STATUS)
+	if action == "stop" || action == "restart" {
+		access |= windows.SERVICE_STOP
+	}
+	if action == "start" || action == "restart" {
+		access |= windows.SERVICE_START | windows.SERVICE_QUERY_CONFIG | windows.SERVICE_CHANGE_CONFIG
+	}
+	name, err := windows.UTF16PtrFromString(ServiceName)
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.OpenService(manager, name, access)
+	if err != nil {
+		return nil, fmt.Errorf("open Windows service %s: %w", ServiceName, err)
+	}
+	return &mgr.Service{Name: ServiceName, Handle: handle}, nil
+}
+
 func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error {
 	if strings.TrimSpace(envFile) == "" {
 		envFile = a.DefaultEnvFile()
+	}
+	envFile, err := filepath.Abs(envFile)
+	if err != nil {
+		return err
 	}
 	logFile := a.DefaultLogFile()
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
 		return err
 	}
-
-	m, err := mgr.Connect()
-	if err != nil {
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-			return a.userModeProcessControl(action, envFile, logFile, stdout)
-		}
-		return fmt.Errorf("connect Windows Service Manager: %w", err)
+	if a.userInstall() {
+		return a.userModeProcessControl(action, envFile, logFile, stdout)
 	}
-	defer m.Disconnect()
 
 	switch action {
 	case "stop":
-		s, oErr := m.OpenService(ServiceName)
-		if oErr != nil {
-			// Also clean up any user-mode background process if service isn't registered.
-			_ = stopUserModeProcess(envFile)
+		s, oErr := openRunboxService(action)
+		if errors.Is(oErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
 			return nil
+		}
+		if oErr != nil {
+			return oErr
 		}
 		defer s.Close()
 		if err := stopWindowsServiceAndWait(s, 15*time.Second); err != nil {
@@ -114,11 +152,10 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 		return nil
 
 	case "start", "restart":
-		daemonBin, rErr := shared.ResolveSiblingDaemon("runboxd.exe", filepath.Join(defaultInstallDir(), "runboxd.exe"))
-		if rErr != nil {
-			return rErr
+		daemonBin := filepath.Join(a.installDir, "runboxd.exe")
+		if _, err := os.Stat(daemonBin); err != nil {
+			return err
 		}
-		_ = stopUserModeProcess(envFile)
 		svcCfg := mgr.Config{
 			StartType:   mgr.StartAutomatic,
 			DisplayName: "Runbox Sandbox Host Daemon",
@@ -126,20 +163,34 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 		}
 		svcArgs := []string{"--env-file", envFile, "--log-file", logFile}
 
-		s, oErr := m.OpenService(ServiceName)
-		if oErr != nil {
+		s, oErr := openRunboxService(action)
+		if errors.Is(oErr, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			h, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CREATE_SERVICE)
+			if err != nil {
+				return fmt.Errorf("connect Windows Service Manager for registration: %w", err)
+			}
+			m := &mgr.Mgr{Handle: h}
+			defer m.Disconnect()
 			s, oErr = m.CreateService(ServiceName, daemonBin, svcCfg, svcArgs...)
 			if oErr != nil {
 				return fmt.Errorf("register Windows service %s: %w", ServiceName, oErr)
 			}
-		} else {
-			if cfg, cErr := s.Config(); cErr == nil {
-				cfg.BinaryPathName = fmt.Sprintf(`"%s" --env-file "%s" --log-file "%s"`, daemonBin, envFile, logFile)
-				cfg.StartType = mgr.StartAutomatic
-				_ = s.UpdateConfig(cfg)
-			}
+		} else if oErr != nil {
+			return oErr
 		}
 		defer s.Close()
+		cfg, err := s.Config()
+		if err != nil {
+			return fmt.Errorf("read Windows service configuration: %w", err)
+		}
+		command := windows.ComposeCommandLine(append([]string{daemonBin}, svcArgs...))
+		if cfg.BinaryPathName != command || cfg.StartType != mgr.StartAutomatic {
+			cfg.BinaryPathName = command
+			cfg.StartType = mgr.StartAutomatic
+			if err := s.UpdateConfig(cfg); err != nil {
+				return fmt.Errorf("update Windows service configuration: %w", err)
+			}
+		}
 
 		if action == "restart" {
 			if err := stopWindowsServiceAndWait(s, 15*time.Second); err != nil {
@@ -147,7 +198,10 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 			}
 		}
 		st, qErr := s.Query()
-		if qErr == nil && st.State == svc.Running {
+		if qErr != nil {
+			return fmt.Errorf("query Windows service %s: %w", ServiceName, qErr)
+		}
+		if st.State == svc.Running {
 			fmt.Fprintf(stdout, "Windows service %s is already running.\n", ServiceName)
 			return nil
 		}
@@ -222,7 +276,7 @@ func (a *Adapter) userModeProcessControl(action, envFile, logFile string, stdout
 		}
 		_ = lf.Close()
 		_ = os.WriteFile(pidFilePath(envFile), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600)
-		fmt.Fprintf(stdout, "Started background runboxd.exe (PID %d). Run in an Administrator shell to register as an auto-start Windows Service.\n", cmd.Process.Pid)
+		fmt.Fprintf(stdout, "Started background runboxd.exe (PID %d).\n", cmd.Process.Pid)
 		return nil
 	default:
 		return fmt.Errorf("unsupported service action %q", action)
@@ -278,14 +332,15 @@ func (a *Adapter) InstallPackage(pkgPath, format, envFile string, stdout io.Writ
 		return fmt.Errorf("unexpected Windows package format %q", format)
 	}
 	// Stop daemon before replacing runboxd.exe so runboxd.exe is unlocked cleanly.
-	_ = a.ServiceControl("stop", envFile, stdout)
-	targetDir := shared.InstallBinDir(defaultInstallDir())
-	if err := shared.ExtractZipBinariesWindows(pkgPath, targetDir, map[string]bool{
+	if err := a.ServiceControl("stop", envFile, stdout); err != nil {
+		return fmt.Errorf("stop daemon before upgrade: %w", err)
+	}
+	if err := shared.ExtractZipBinariesWindows(pkgPath, a.installDir, map[string]bool{
 		"runbox.exe":  true,
 		"runboxd.exe": true,
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Installed updated runbox.exe & runboxd.exe into %s\n", targetDir)
+	fmt.Fprintf(stdout, "Installed updated runbox.exe & runboxd.exe into %s\n", a.installDir)
 	return nil
 }

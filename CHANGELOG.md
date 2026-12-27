@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.7 — 2026-12-27
+
+- Run Windows service commands, configuration changes and upgrades from an ordinary PowerShell window. System installations request UAC approval when necessary. Checking for updates, running an up-to-date installation and using a per-user installation skip the prompt.
+- Keep per-user configuration and logs under `%LOCALAPPDATA%\Runbox`. Report system service failures without starting a second daemon. Forward Join and Admin tokens through a restricted local pipe during CLI elevation.
+- Restrict the default system `runboxd.env` to SYSTEM and Administrators. Reinstall or run `runbox start` with the new CLI to apply permissions to a legacy file. For Admin API calls from a regular terminal, provide `RUNBOX_TOKEN` and the appropriate Admin URL.
+- Require a SHA-256 checksum for Windows upgrade packages. Surface configuration write and service restart failures, and honor `--no-restart` when reconfiguring after an upgrade.
+- Mirror only host packages, install scripts and checksums to Gitee. Existing attachments are retained when retrying the mirror job.
+
 ## 0.6.6 — 2026-12-27
 
 - Go, Python and Node clients discover cluster mode automatically and connect directly to Workers. Explicit proxy mode remains available. Concurrent calls share reusable routes only.

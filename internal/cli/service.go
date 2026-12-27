@@ -16,7 +16,7 @@ func cmdServiceAction(action string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet(action, flag.ContinueOnError)
 	envFile := fs.String("env-file", plat.DefaultEnvFile(), "path to runboxd.env")
 	wait := fs.Bool("wait", action != "stop", "wait briefly for /health after start or restart")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 	return serviceControl(action, *envFile, stdout, *wait)
@@ -52,7 +52,7 @@ func cmdLogs(args []string, stdout io.Writer) error {
 	envFile := fs.String("env-file", plat.DefaultEnvFile(), "path to runboxd.env")
 	follow := fs.Bool("f", false, "follow live log output")
 	lines := fs.Int("n", 100, "number of recent log lines")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 	return plat.StreamLogs(*lines, *follow, *envFile, stdout)

@@ -1,9 +1,9 @@
 ---
 title: "5.3 CLI 与配置参考"
-description: Runbox v0.6.0 命令行工具全量参数、runboxd.env 环境变量字典与 Prometheus 监控告警配置参考。
+description: Runbox 命令行工具全量参数、runboxd.env 环境变量字典与 Prometheus 监控告警配置参考。
 ---
 
-安装完成后，宿主机同时具备守护进程 `runboxd` 与运维管理命令行 `runbox`。在宿主机本地执行 `runbox` 子命令时，工具会自动读取 `runboxd.env` 中的监听地址和主密钥 `RUNBOX_TOKEN`，无需手动反复粘贴密钥。
+安装完成后，宿主机同时具备守护进程 `runboxd` 与运维管理命令行 `runbox`。当前用户有读取权限时，CLI 会自动读取 `runboxd.env` 中的监听地址和主密钥 `RUNBOX_TOKEN`，无需手动反复粘贴密钥。
 
 ## 5.3.1 跨平台系统路径规范
 
@@ -11,7 +11,7 @@ description: Runbox v0.6.0 命令行工具全量参数、runboxd.env 环境变�
 | --- | --- | --- | --- |
 | 配置文件 `runboxd.env` | `/etc/runbox/runboxd.env` | 用户态：`~/Library/Application Support/Runbox/runboxd.env`；`sudo`：`/etc/runbox/runboxd.env` | `C:\ProgramData\Runbox\runboxd.env` |
 | 数据根目录 `RUNBOX_ROOT` | `/var/lib/runbox` | 用户态：`~/Library/Application Support/Runbox`；`sudo`：`/var/lib/runbox` | `C:\ProgramData\Runbox` |
-| 系统服务单元 | `runboxd.service` | `dev.xyun.runboxd` | `RunboxDaemon`（非管理员自动退化为后台进程） |
+| 系统服务单元 | `runboxd.service` | `dev.xyun.runboxd` | `RunboxDaemon`（仅 `-UserScope` 使用用户后台进程） |
 | 默认 Docker 端点 | `/var/run/docker.sock` | 自动探测 `/var/run/docker.sock`、Docker Desktop、OrbStack、Colima | `//./pipe/docker_engine` |
 
 所有 `runbox` 子命令均支持通过 `--env-file <path>` 显式指定其他配置文件路径。修改配置文件后，也可运行 `runboxd --env-file /etc/runbox/runboxd.env --check` 离线校验语法与参数合法性。
@@ -42,6 +42,22 @@ sudo runbox upgrade --version v0.6.0 --mirror cn
 # 切换为单机服务并将网页后台独立绑定到本机 127.0.0.1:8100
 sudo runbox mode server --port 8099 --admin-port 127.0.0.1:8100 --restart
 ```
+
+#### Windows 管理员授权
+
+在普通 PowerShell 中运行命令即可。系统级安装需要管理员权限时，Windows 会弹出 UAC 授权窗口。确认后，命令在新窗口继续执行，原终端等待执行结果。取消授权会在修改文件或服务前终止操作。
+
+| 操作 | 请求授权的条件 |
+| --- | --- |
+| `start`、`stop`、`restart` | 管理 `RunboxDaemon` 系统服务 |
+| `setup`、`mode`、`cluster init`、`join` | 写入受保护的配置文件或重启系统服务 |
+| `upgrade` 或 `update` | 安装新版本、强制重装或重新配置。仅执行 `--check` 不请求授权 |
+| `pull --save`、`mirror`、`schedule` | 需要写入受保护的配置文件 |
+| `logs` | 当前用户没有日志读取权限 |
+
+系统级 `runboxd.env` 仅允许 SYSTEM 和管理员访问。普通终端调用 Admin 接口时，可通过密钥管理工具注入 `RUNBOX_TOKEN`。如果单独配置了管理地址，还需指定 `RUNBOX_ADMIN_URL`。要用 `runbox token` 读取本机配置中的主 Token，请打开管理员终端。Admin 接口调用本身不会触发 UAC。
+
+使用 `install.ps1 -UserScope` 安装时，配置和日志保存在 `%LOCALAPPDATA%\Runbox` 下，CLI 只管理当前用户的后台进程，无需提权。系统服务操作失败时不会自动启动另一个用户进程。
 
 ### 服务生命周期与环境诊断
 

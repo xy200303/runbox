@@ -7,6 +7,10 @@ on:
         description: Existing vX.Y.Z tag at the selected commit (optional when running on a tag)
         type: string
         required: false
+      sync_gitee:
+        description: Mirror Runbox installers to Gitee from the Actions runner
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -140,6 +144,7 @@ jobs:
 
   # Retry this job independently of the published images, SDKs and GitHub Release.
   gitee:
+    if: inputs.sync_gitee
     needs: github-release
     runs-on: ubuntu-latest
     env:

@@ -161,6 +161,10 @@ func downloadAssetFromReleaseBase(ctx context.Context, baseReleaseURL, assetName
 		}
 	}
 
+	// Windows ZIP packages are unpacked directly by the elevated process.
+	if strings.HasSuffix(assetName, ".zip") && expectedSHA == "" {
+		return fmt.Errorf("missing SHA-256 checksum for %s", assetName)
+	}
 	c := &http.Client{Timeout: 10 * time.Minute}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseReleaseURL+"/"+assetName, nil)
 	if err != nil {
@@ -235,7 +239,10 @@ func downloadReleaseAsset(ctx context.Context, mirrorMode, tag, assetName, destP
 }
 
 func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
-	plat := platform.Current()
+	return runUpgrade(platform.Current(), args, stdin, stdout)
+}
+
+func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io.Writer) error {
 	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
 	envFile := fs.String("env-file", plat.DefaultEnvFile(), "path to runboxd.env")
 	targetFlag := fs.String("version", "", "target version tag (default: latest release)")
@@ -283,6 +290,9 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 		}
 	}
 
+	if strings.ContainsAny(targetTag, "/\\:?#") {
+		return fmt.Errorf("invalid release tag %q", targetTag)
+	}
 	cmp := compareSemver(version, targetTag)
 	role := normalizeRoleLabel(existing["RUNBOX_ROLE"], existing["RUNBOX_ADVERTISE_URL"])
 	addr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
@@ -304,6 +314,23 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 		return nil
 	}
 
+	// The elevated process must install the same release without another lookup.
+	if cmp < 0 || *force || *reconfigure {
+		if err := fs.Set("version", targetTag); err != nil {
+			return err
+		}
+		if err := fs.Set("mirror", mirrorMode); err != nil {
+			return err
+		}
+		if done, err := authorizeCommand(plat, fs, stdout); done || err != nil {
+			return err
+		}
+	}
+
+	setupArgs := []string{"--env-file", *envFile}
+	if *noRestart {
+		setupArgs = append(setupArgs, "--no-restart")
+	}
 	if cmp >= 0 && !*force {
 		fmt.Fprintln(stdout, ui.renderCard(
 			tr("Runbox 已是最新版本", "Runbox is Already Up to Date"),
@@ -319,7 +346,7 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 			)),
 		))
 		if *reconfigure {
-			return cmdSetup([]string{"--env-file", *envFile}, stdin, stdout)
+			return cmdSetup(setupArgs, stdin, stdout)
 		}
 		return nil
 	}
@@ -377,7 +404,9 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 			}
 		}
 		if updateEnv {
-			_ = updateEnvFile(*envFile, map[string]string{"RUNBOX_POOL_IMAGE": newImg})
+			if err := updateEnvFile(*envFile, map[string]string{"RUNBOX_POOL_IMAGE": newImg}); err != nil {
+				return fmt.Errorf("save pool image in %s: %w", *envFile, err)
+			}
 		}
 	}
 
@@ -387,13 +416,13 @@ func cmdUpgrade(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	if !*noRestart {
 		if err := serviceControl("restart", *envFile, stdout, true); err != nil {
-			fmt.Fprintf(stdout, "%s %v\n", ui.warn.Render("!"), err)
+			return fmt.Errorf("installed %s but failed to restart runboxd: %w", targetTag, err)
 		}
 	}
 
 	fmt.Fprintf(stdout, "%s %s\n", ui.ok.Render("✓"), tr("已成功升级至 "+targetTag+"（原有配置与工作区已完整保留）", "Upgraded to "+targetTag+" (configuration and workspaces preserved)"))
 	if *reconfigure {
-		return cmdSetup([]string{"--env-file", *envFile}, stdin, stdout)
+		return cmdSetup(setupArgs, stdin, stdout)
 	}
 	return nil
 }

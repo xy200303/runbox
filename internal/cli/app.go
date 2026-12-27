@@ -41,6 +41,19 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 }
 
 func runCLIWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if len(args) > 0 && args[0] == "--uac-child" {
+		p, ok := platform.Current().(interface {
+			ElevatedArgs([]string) ([]string, error)
+		})
+		if !ok {
+			return errors.New("UAC is only available on Windows")
+		}
+		var err error
+		args, err = p.ElevatedArgs(args[1:])
+		if err != nil {
+			return err
+		}
+	}
 	if len(args) == 0 {
 		printUsage(stdout)
 		return nil
@@ -121,15 +134,30 @@ Business Spaces, Tokens & Images:
 }
 
 func readEnvFile(path string) map[string]string {
+	values, _ := loadEnvFile(path)
+	return values
+}
+
+// An explicit credential allows Admin commands to run without reading the
+// service configuration. A protected file should not look like an empty token.
+func readAdminEnvFile(path, token string) (map[string]string, error) {
+	values, err := loadEnvFile(path)
+	if err != nil && !os.IsNotExist(err) && firstNonEmpty(token, os.Getenv("RUNBOX_TOKEN")) == "" {
+		return nil, fmt.Errorf("cannot read %s: %w. Use an authorized terminal or provide RUNBOX_TOKEN", path, err)
+	}
+	return values, nil
+}
+
+func loadEnvFile(path string) (map[string]string, error) {
 	out := map[string]string{}
 	f, err := os.Open(path)
 	if err != nil {
-		return out
+		return out, err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\uFEFF"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -144,7 +172,7 @@ func readEnvFile(path string) map[string]string {
 			out[k] = v
 		}
 	}
-	return out
+	return out, sc.Err()
 }
 
 func updateEnvFile(path string, updates map[string]string) error {
@@ -154,7 +182,7 @@ func updateEnvFile(path string, updates map[string]string) error {
 	var lines []string
 	seen := map[string]bool{}
 	if raw, err := os.ReadFile(path); err == nil {
-		for _, line := range strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n") {
+		for _, line := range strings.Split(strings.ReplaceAll(strings.TrimPrefix(string(raw), "\uFEFF"), "\r\n", "\n"), "\n") {
 			trimmed := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "export "))
 			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
 				if k, _, ok := strings.Cut(trimmed, "="); ok {
@@ -168,6 +196,8 @@ func updateEnvFile(path string, updates map[string]string) error {
 			}
 			lines = append(lines, line)
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read existing configuration %s: %w", path, err)
 	}
 	keys := make([]string, 0, len(updates))
 	for k := range updates {
@@ -180,11 +210,25 @@ func updateEnvFile(path string, updates map[string]string) error {
 		lines = append(lines, k+"="+updates[k])
 	}
 	content := strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0600); err != nil {
+	var tmp *os.File
+	var err error
+	if p, ok := platform.Current().(interface {
+		CreateConfigTemp(string) (*os.File, error)
+	}); ok {
+		tmp, err = p.CreateConfigTemp(path)
+	} else {
+		tmp, err = os.CreateTemp(filepath.Dir(path), ".runbox-*.tmp")
+	}
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.WriteString(content)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func resolveImageName(spec, ver string) string {
@@ -240,6 +284,7 @@ func parseInterspersed(fs *flag.FlagSet, args []string) error {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			flagsOnly = append(flagsOnly, "--")
 			positional = append(positional, args[i+1:]...)
 			break
 		}
@@ -271,7 +316,7 @@ func cmdPull(args []string, stdout io.Writer) error {
 	chinaMirror := fs.Bool("china-mirror", false, "enable mainland China fallback mirrors if host Docker pull fails")
 	mirrorsFlag := fs.String("mirrors", "", "optional comma-separated fallback registry mirror hosts")
 	save := fs.Bool("save", false, "record RUNBOX_POOL_IMAGE in runboxd.env")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 	tier := "full"
@@ -332,7 +377,7 @@ func cmdJoinWithInput(args []string, stdin io.Reader, stdout io.Writer) error {
 	envFile := fs.String("env-file", plat.DefaultEnvFile(), "path to runboxd.env")
 	allowHTTP := fs.Bool("allow-http", false, "allow internal HTTP cluster URLs")
 	restart := fs.Bool("restart", false, "restart runboxd service after writing configuration")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 	existing := readEnvFile(*envFile)
@@ -424,7 +469,10 @@ func cmdRelocate(args []string, stdout io.Writer) error {
 	if strings.TrimSpace(*fromNode) == "" {
 		return errors.New("usage: runbox relocate --from <node_id> [--to <node_id>] [--namespace <space>] [--identity <hash>]")
 	}
-	fileEnv := readEnvFile(*envFile)
+	fileEnv, err := readAdminEnvFile(*envFile, *tokenFlag)
+	if err != nil {
+		return err
+	}
 	_, adminURL, masterTok := resolveAdminConnection(fileEnv, "", *adminURLFlag, *tokenFlag)
 	if masterTok == "" {
 		return errors.New("master RUNBOX_TOKEN required (configure in runboxd.env or pass --token)")

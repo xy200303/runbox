@@ -242,7 +242,7 @@ func cmdMirror(args []string, stdout io.Writer) error {
 	mirrorsFlag := fs.String("mirrors", strings.Join(defaultChinaDockerDaemonMirrors, ","), "comma-separated Docker Hub registry mirrors")
 	reloadDocker := fs.Bool("reload", false, "reload or restart Docker Engine after updating daemon.json")
 	envOnly := fs.Bool("env-only", false, "only write RUNBOX_IMAGE_MIRRORS to runboxd.env without editing daemon.json")
-	if err := parseInterspersed(fs, args); err != nil {
+	if done, err := parseManagedFlags(fs, args, stdout); done || err != nil {
 		return err
 	}
 

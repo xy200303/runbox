@@ -1,9 +1,9 @@
 ---
 title: "5.3 CLI & Configuration"
-description: Complete Runbox v0.6.0 CLI command reference, runboxd.env environment variable dictionary, and Prometheus metrics & alerting guide.
+description: Complete Runbox CLI command reference, runboxd.env environment variable dictionary, and Prometheus metrics & alerting guide.
 ---
 
-A Runbox host installation provides two binaries: the background daemon `runboxd` and the operator CLI `runbox`. When invoked locally on the host, `runbox` reads the listener address and Master `RUNBOX_TOKEN` straight from `runboxd.env` so day-to-day administration requires zero manual token pasting.
+A Runbox host installation provides two binaries: the background daemon `runboxd` and the operator CLI `runbox`. When the current user can read the local configuration, `runbox` loads the listener address and Master `RUNBOX_TOKEN` straight from `runboxd.env` so day-to-day administration requires zero manual token pasting.
 
 ## 5.3.1 Cross-Platform System Paths
 
@@ -11,7 +11,7 @@ A Runbox host installation provides two binaries: the background daemon `runboxd
 | --- | --- | --- | --- |
 | Config file `runboxd.env` | `/etc/runbox/runboxd.env` | User: `~/Library/Application Support/Runbox/runboxd.env`; `sudo`: `/etc/runbox/runboxd.env` | `C:\ProgramData\Runbox\runboxd.env` |
 | Data root `RUNBOX_ROOT` | `/var/lib/runbox` | User: `~/Library/Application Support/Runbox`; `sudo`: `/var/lib/runbox` | `C:\ProgramData\Runbox` |
-| Service unit | `runboxd.service` | `dev.xyun.runboxd` | `RunboxDaemon` (falls back to a detached user process without Administrator privileges) |
+| Service unit | `runboxd.service` | `dev.xyun.runboxd` | `RunboxDaemon` (a separate background process for `-UserScope`) |
 | Default Docker endpoint | `/var/run/docker.sock` | Auto-discovers `/var/run/docker.sock`, Docker Desktop, OrbStack, and Colima | `//./pipe/docker_engine` |
 
 Every `runbox` subcommand accepts `--env-file <path>` to target a custom configuration file. You can also validate any configuration file offline before restarting by running `runboxd --env-file /etc/runbox/runboxd.env --check`.
@@ -42,6 +42,22 @@ sudo runbox upgrade --version v0.6.0
 # Switch to single-host server mode with an isolated loopback Admin port
 sudo runbox mode server --port 8099 --admin-port 127.0.0.1:8100 --restart
 ```
+
+#### Windows administrator approval
+
+Use a regular PowerShell window. For a system installation, approve the Windows UAC prompt to continue in a new administrator window. The original terminal waits for the result. Canceling the prompt stops the command before it changes files or services.
+
+| Operation | When Runbox requests approval |
+| --- | --- |
+| `start`, `stop`, `restart` | When managing the `RunboxDaemon` system service |
+| `setup`, `mode`, `cluster init`, `join` | When writing protected settings or restarting the service |
+| `upgrade` or `update` | When installing an update, forcing a reinstall or reconfiguring. `--check` never prompts |
+| `pull --save`, `mirror`, `schedule` | When updating a protected configuration file |
+| `logs` | Only when Windows denies read access |
+
+A system installation keeps `runboxd.env` readable by SYSTEM and Administrators. In a regular terminal, supply `RUNBOX_TOKEN` through your secret manager for Admin operations. Set `RUNBOX_ADMIN_URL` if you use a separate management address. To read the local master token with `runbox token`, open an administrator terminal. Admin API calls do not trigger UAC.
+
+An installation created with `install.ps1 -UserScope` keeps its own configuration and logs under `%LOCALAPPDATA%\Runbox`. It manages a separate background process without UAC. A failed system service operation never launches this process.
 
 ### Service Lifecycle & Diagnostics
 

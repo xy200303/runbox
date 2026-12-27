@@ -23,7 +23,7 @@ Re-running the install script or running `runbox upgrade` on any platform automa
 | macOS (non-root user) | `~/.local/bin/runbox` · `~/.local/bin/runboxd` | `~/Library/Application Support/Runbox/runboxd.env` | `~/Library/Application Support/Runbox` | `launchd` (User LaunchAgent) · `~/Library/Logs/Runbox/runboxd.log` |
 | Windows (`amd64` / `arm64`, Administrator) | `C:\Program Files\Runbox\runbox.exe` · `runboxd.exe` | `C:\ProgramData\Runbox\runboxd.env` | `C:\ProgramData\Runbox` | Windows Service (`RunboxDaemon`) · `C:\ProgramData\Runbox\logs\runboxd.log` |
 
-Use the unified `runbox` CLI across all three operating systems to manage the daemon lifecycle (prefix with `sudo` on Linux and system-level macOS; run in an elevated PowerShell window on Windows):
+Manage the host service with the following commands. Use `sudo` on Linux and on system-wide macOS installations. On Windows, run them in a regular PowerShell window. Runbox requests administrator approval when needed.
 
 ```bash
 runbox status          # Inspect daemon health, 3-tier container pool, and cluster nodes
