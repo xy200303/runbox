@@ -131,66 +131,40 @@ jobs:
           fi
           gh release create "$TAG" "${reports[@]}" --verify-tag --title "$TAG" "${notes[@]}"
 
-      - name: sync Go SDK submodule tag and Gitee Release assets
+      - name: publish Go SDK tag on GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git tag -f "sdk/go/${TAG}" "HEAD"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/sdk/go/${TAG}:refs/tags/sdk/go/${TAG}"
+
+  # Retry this job independently of the published images, SDKs and GitHub Release.
+  gitee:
+    needs: github-release
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: sync Runbox installers and host packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GITEE_USER: ${{ vars.GITEE_USER || 'xiaoyun2003' }}
           GITEE_REPO: ${{ vars.GITEE_REPO || 'xiaoyun2003/runbox' }}
-          NOTES: ${{ steps.notes.outputs.file }}
         run: |
-          git tag -f "sdk/go/${TAG}" "HEAD"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/sdk/go/${TAG}:refs/tags/sdk/go/${TAG}"
-          if [ -n "$GITEE_TOKEN" ]; then
-            gitee_remote="https://${GITEE_USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git"
-            git push --force "$gitee_remote" "HEAD:refs/heads/main" "refs/tags/${TAG}:refs/tags/${TAG}" "refs/tags/sdk/go/${TAG}:refs/tags/sdk/go/${TAG}"
-            python3 - "$GITEE_REPO" "$TAG" "$NOTES" <<'PY'
-          import json, os, pathlib, sys, urllib.error, urllib.request
-          repo, tag, notes_path = sys.argv[1], sys.argv[2], sys.argv[3]
-          token = os.environ["GITEE_TOKEN"]
-          body = pathlib.Path(notes_path).read_text(encoding="utf-8") if notes_path and os.path.exists(notes_path) else f"Runbox {tag}"
-          api_base = f"https://gitee.com/api/v5/repos/{repo}/releases"
-          release_id = None
-          try:
-              with urllib.request.urlopen(f"{api_base}/tags/{tag}?access_token={token}", timeout=20) as resp:
-                  existing = json.loads(resp.read().decode("utf-8"))
-                  if isinstance(existing, dict) and existing.get("id"):
-                      release_id = existing["id"]
-          except urllib.error.HTTPError:
-              pass
-          payload = json.dumps({
-              "access_token": token,
-              "tag_name": tag,
-              "name": f"Runbox {tag}",
-              "body": body,
-              "target_commitish": tag,
-          }).encode("utf-8")
-          if release_id:
-              req = urllib.request.Request(f"{api_base}/{release_id}", data=payload, headers={"Content-Type": "application/json"}, method="PATCH")
-          else:
-              req = urllib.request.Request(api_base, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-          try:
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  rel = json.loads(resp.read().decode("utf-8"))
-                  release_id = rel.get("id")
-                  print("Synced Gitee release:", resp.status, "id=", release_id)
-                  if release_id:
-                      pathlib.Path(os.environ["RUNNER_TEMP"], "gitee_release_id").write_text(str(release_id), encoding="utf-8")
-                      with urllib.request.urlopen(f"{api_base}/{release_id}/attach_files?access_token={token}", timeout=20) as aresp:
-                          for item in json.loads(aresp.read().decode("utf-8")):
-                              if item.get("id"):
-                                  dreq = urllib.request.Request(f"{api_base}/{release_id}/attach_files/{item['id']}?access_token={token}", method="DELETE")
-                                  urllib.request.urlopen(dreq, timeout=20).close()
-          except Exception as exc:
-              print("Gitee release API note:", exc)
-          PY
-            GITEE_RELEASE_ID="$(cat "${RUNNER_TEMP}/gitee_release_id" 2>/dev/null || true)"
-            if [ -n "$GITEE_RELEASE_ID" ]; then
-              for asset in dist/packages/* website/public/reports/runbox_benchmark_report.pdf website/public/reports/runbox_benchmark_sources.zip; do
-                [ -f "$asset" ] || continue
-                curl -fsSL -X POST "https://gitee.com/api/v5/repos/${GITEE_REPO}/releases/${GITEE_RELEASE_ID}/attach_files" \
-                  -F "access_token=${GITEE_TOKEN}" \
-                  -F "file=@${asset}" >/dev/null || echo "Note: failed uploading ${asset} to Gitee release"
-              done
-            fi
+          if [ -z "$GITEE_TOKEN" ]; then
+            echo "Gitee mirror is not configured."
+            exit 0
           fi
+          version="${TAG#v}"
+          gh release download "$TAG" --dir dist/packages \
+            --pattern "runbox_${version}_*" --pattern "runbox-${version}-*.rpm" \
+            --pattern install.sh --pattern install.ps1 --pattern SHA256SUMS
+          # The documented install commands fetch deploy/install.* from main.
+          gitee_remote="https://${GITEE_USER}:${GITEE_TOKEN}@gitee.com/${GITEE_REPO}.git"
+          git push "$gitee_remote" "HEAD:refs/heads/main" "refs/tags/${TAG}:refs/tags/${TAG}"
+          python3 scripts/sync_gitee.py "$TAG" dist/packages

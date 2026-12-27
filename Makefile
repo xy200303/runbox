@@ -85,6 +85,7 @@ coverage:
 check-project:
 	python scripts/check_project.py
 	python scripts/verify_release.py
+	python -m unittest scripts.test_sync_gitee
 	ruff check sdk/python tests scripts
 
 check: check-project fmt-check vet test-race

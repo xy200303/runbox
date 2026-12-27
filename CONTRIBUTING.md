@@ -94,7 +94,8 @@ gh workflow run ci.yml --ref my-branch -f full=true
 2. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`.
 3. After approval, push the `vX.Y.Z` tag. Go consumers use this repository tag directly. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
 4. Review the results, including Chinese LaTeX compilation in the full image. The GitHub Release includes the changelog, PDF and report sources. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun the failed jobs.
-5. When the documentation is ready, run `gh workflow run pages.yml --ref main`.
+5. With `GITEE_TOKEN` configured, the separate `gitee` job mirrors the Runbox version tag and updates `main` for the installer URLs. Its release attachments are limited to the eight host packages, both installers and `SHA256SUMS`. Reports stay on GitHub, images on Docker Hub, and the Go SDK tag on GitHub. If the mirror fails, resolve the reported error and rerun only that job. It skips existing files of the expected size and never removes older attachments.
+6. When the documentation is ready, run `gh workflow run pages.yml --ref main`.
 
 ## Shared checks
 
