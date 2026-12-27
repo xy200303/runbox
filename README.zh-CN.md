@@ -158,13 +158,13 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.7-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.7-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.7` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.8-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.8-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.8` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
-需要用 LuaLaTeX 编译中文论文、排版伪代码或使用更多专业字体时，请选 `xy200303/runbox:edge`。这是 full 的预览镜像，新增内容尚未包含在 `v0.6.7` 和当前的 `latest` 中。[字体清单与排版示例](https://runbox.xyun.dev/guide/latex)
+从 `v0.6.8` 起，full 镜像支持用 LuaLaTeX 编译中文论文，并内置伪代码宏包、科学计量单位和多种专业字体。[字体清单与排版示例](https://runbox.xyun.dev/guide/latex)
 
 ## 运维与集群扩容
 

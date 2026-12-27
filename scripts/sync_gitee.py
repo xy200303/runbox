@@ -60,6 +60,9 @@ def release_url(tag):
     except HTTPError as exc:
         if exc.code != 404:
             raise
+        release = None
+    # Gitee can also return HTTP 200 with JSON null for a tag without a release.
+    if release is None:
         notes = (
             f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/tag/{tag}"
         )

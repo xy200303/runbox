@@ -158,13 +158,13 @@ For Python MCP support install `python -m pip install 'runbox-sdk[mcp]'`. [SDK m
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.7-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.7-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.7` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.8-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.8-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.8` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
-For Chinese LuaLaTeX, pseudocode packages and additional publication fonts, use the full preview image `xy200303/runbox:edge`. These additions are exclusive to `edge` while `latest` points to `v0.6.7`. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
+Starting with `v0.6.8`, the full image supports Chinese LuaLaTeX documents, pseudocode, scientific units and additional publication fonts. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
 
 ## Operate & scale out
 

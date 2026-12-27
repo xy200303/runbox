@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.8 — 2026-12-27
+
+- Compile Chinese documents with LuaLaTeX or XeLaTeX in the full image. The image includes `luatexja`, Zapf Dingbats metrics, `siunitx`, `algorithm2e`, `algorithm`, `algorithmic` and `algpseudocode`.
+- Choose additional Noto CJK weights, AR PL UKai, TeX Gyre text and math families, EB Garamond, Linux Libertine, Inter, JetBrains Mono, Fira Code, Carlito and Caladea. The full image prebuilds LuaTeX font caches for new workspaces. The minimal and toolbox images keep their existing package sets.
+- Discover `lualatex`, `kpsewhich`, `fc-list`, `fc-match` and `pdffonts` through `GET /v1/capabilities`. See the [typesetting guide](https://runbox.xyun.dev/en/guide/latex) for a complete example.
+- Handle an empty release lookup when mirroring a new version to Gitee.
+
 ## 0.6.7 — 2026-12-27
 
 - Run Windows service commands, configuration changes and upgrades from an ordinary PowerShell window. System installations request UAC approval when necessary. Checking for updates, running an up-to-date installation and using a per-user installation skip the prompt.

@@ -1,8 +1,10 @@
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from scripts import sync_gitee
 
@@ -31,6 +33,25 @@ class MirrorTest(unittest.TestCase):
         digest = hashlib.sha256(b"test").hexdigest()
         self.sums = self.folder / "SHA256SUMS"
         self.sums.write_text("".join(f"{digest}  {name}\n" for name in self.packages))
+
+    @patch.dict(os.environ, GITEE_REPO="owner/runbox", GITHUB_REPOSITORY="org/runbox", GITHUB_SHA="a" * 40)
+    def test_release_lookup(self):
+        base = "https://gitee.com/api/v5/repos/owner/runbox/releases"
+        tag = "v1.2.3"
+        release = {"id": 42, "tag_name": tag, "target_commitish": tag}
+        for missing in (None, HTTPError(base, 404, "Not Found", {}, None)):
+            with self.subTest(missing=missing), patch.object(
+                sync_gitee, "api", side_effect=[missing, release, release]
+            ) as api:
+                for _ in range(2):
+                    self.assertEqual(sync_gitee.release_url(tag), f"{base}/42/attach_files")
+                self.assertEqual(api.call_count, 3)
+                self.assertEqual(api.call_args_list[1].args[1]["target_commitish"], tag)
+
+        with patch.object(sync_gitee, "api", side_effect=HTTPError(base, 503, "Unavailable", {}, None)) as api:
+            with self.assertRaises(HTTPError):
+                sync_gitee.release_url(tag)
+            api.assert_called_once()
 
     def test_partial_release_and_retry(self):
         remote = [{"name": self.packages[0], "size": 4}]

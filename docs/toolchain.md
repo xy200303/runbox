@@ -78,10 +78,9 @@ This keeps auxiliary files in `.tmp/latex` and publishes just the PDF in
 `out/`. Download it through `GET /v1/path?path=out/report.pdf`. Direct
 `xelatex`, `lualatex` and `pdflatex` commands are also available.
 
-### Extended typesetting in the full preview
+### Extended typesetting in the full image
 
-Use `xy200303/runbox:edge` or build from `main` for these additions. The
-`v0.6.7` release and its `latest` alias still use the previous toolchain.
+Use `xy200303/runbox:v0.6.8` to pin the full image with these packages and fonts.
 
 - Compile Chinese `ctexart` documents with LuaLaTeX via `luatexja`. XeLaTeX
   can use the supplied Zapf Dingbats metrics (`pzdr.tfm`) with `hyperref`.
