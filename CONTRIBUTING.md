@@ -23,7 +23,7 @@ Keep each Chinese page and its English sibling (e.g. `architecture.mdx` and
 ## Before opening a pull request
 
 ```bash
-python -m pip install ruff
+python -m pip install -r scripts/requirements-dev.txt
 make check
 python -m pip install './sdk/python[mcp]'
 npm --prefix sdk/node ci

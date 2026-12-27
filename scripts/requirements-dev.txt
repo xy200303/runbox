@@ -1,0 +1,2 @@
+# Keep the release and contributor lint checks on the same rule set.
+ruff==0.15.0
