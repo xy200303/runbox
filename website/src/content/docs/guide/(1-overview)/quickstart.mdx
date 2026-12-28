@@ -249,9 +249,9 @@ Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save
 
 | 镜像档位 | 版本标签 | 预装环境与适用场景 |
 | --- | --- | --- |
-| `minimal` | `v0.6.0-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
-| `toolbox` | `v0.6.0-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
-| `full` | `v0.6.0` | 完整预装中文 XeLaTeX、LibreOffice、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
+| `minimal` | `v0.6.13-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
+| `toolbox` | `v0.6.13-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
+| `full` | `v0.6.13` | 完整预装中文 XeLaTeX、LibreOffice、FFmpeg、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
 
 同时，宿主机容器池支持三种容器隔离形态，无需改动业务代码即可按空间策略或按单次调用切换：
 
@@ -263,7 +263,7 @@ Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save
 
 ### 在工作区安装软件
 
-从当前源码构建的三种镜像都提供 pip、uv、npm、pnpm、Pixi 和 mise。使用已经发布的镜像时，可先通过 `GET /v1/capabilities` 检查 `features`，或在沙箱内运行 `command -v uv`。需要在线安装时，分组的网络策略必须允许访问软件源。
+从 v0.6.13 起，三种镜像都提供 pip、uv、npm、pnpm、Pixi 和 mise。使用已经发布的镜像时，可先通过 `GET /v1/capabilities` 检查 `features`，或在沙箱内运行 `command -v uv`。需要在线安装时，分组的网络策略必须允许访问软件源。
 
 例如，使用普通工作区身份执行第一行，再用相同分组、命名空间和身份发起第二次请求执行第二行。
 
@@ -274,7 +274,7 @@ ruff --version
 
 第二次请求会显示 Ruff 版本号。安装目录保存在工作区中，Runbox 会在每次执行时设置 `PATH`，无需执行 `source`。`npm install -g`、`pnpm add -g`、`pixi global install` 和 `mise use -g` 的全局安装范围也仅限该工作区。工作区删除或过期后，安装的软件会一起清除。安装脚本能读写当前用户的文件，请选择可信的软件包。
 
-从源码构建的 `full` 镜像还为所有工作区预装了 LibreOffice、FFmpeg 和 ffprobe。可直接运行 `libreoffice --headless --convert-to pdf report.docx` 转换文档，或用 `ffprobe -v error -show_streams video.mp4` 查看视频参数。
+`full` 镜像还为所有工作区预装了 LibreOffice、FFmpeg 和 ffprobe。可直接运行 `libreoffice --headless --convert-to pdf report.docx` 转换文档，或用 `ffprobe -v error -show_streams video.mp4` 查看视频参数。
 
 ## 1.1.5 后续章节导读
 

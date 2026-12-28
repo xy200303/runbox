@@ -4,7 +4,7 @@ Build the full image with `docker build -f deploy/docker/Dockerfile.full -t runb
 Run shell commands through `POST /v1/exec` in the caller's workspace. The
 examples use the tools' own flags, output and exit codes.
 
-The table describes builds from this checkout. For a published image, check its capabilities before selecting a tool.
+The table describes v0.6.13. For older or custom images, check their capabilities before selecting a tool.
 
 | Target | Installed tools |
 |---|---|
@@ -128,7 +128,7 @@ This keeps auxiliary files in `.tmp/latex` and publishes just the PDF in
 
 ### Extended typesetting in the full image
 
-Use `xy200303/runbox:v0.6.12` to pin the full image with these packages and fonts.
+Use `xy200303/runbox:v0.6.13` to pin the full image with these packages and fonts.
 
 - Compile Chinese `ctexart` documents with LuaLaTeX via `luatexja`. XeLaTeX
   can use the supplied Zapf Dingbats metrics (`pzdr.tfm`) with `hyperref`.

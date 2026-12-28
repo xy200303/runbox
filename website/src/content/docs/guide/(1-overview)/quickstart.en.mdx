@@ -249,9 +249,9 @@ Runbox ships three official sandbox image tiers. Switch your host default anytim
 
 | Image tier | Pinned tag | Included toolchain & best fit |
 | --- | --- | --- |
-| `minimal` | `v0.6.0-minimal` | Python 3, Node.js, core CLI utilities, and PDF text extraction for fast lightweight tasks |
-| `toolbox` | `v0.6.0-toolbox` | Adds Git, GCC/Make, native build tools, and test runners for compiling and linting |
-| `full` | `v0.6.0` | Adds Chinese XeLaTeX, LibreOffice, and scientific Python (Pandas, Matplotlib) for reports and charts |
+| `minimal` | `v0.6.13-minimal` | Python 3, Node.js, core CLI utilities, and PDF text extraction for fast lightweight tasks |
+| `toolbox` | `v0.6.13-toolbox` | Adds Git, GCC/Make, native build tools, and test runners for compiling and linting |
+| `full` | `v0.6.13` | Adds Chinese XeLaTeX, LibreOffice, FFmpeg, and scientific Python (Pandas, Matplotlib) for reports and charts |
 
 Each host's container pool also offers three isolation tiers, selectable per space policy or per SDK call with zero code rewrite:
 
@@ -263,7 +263,7 @@ Each host's container pool also offers three isolation tiers, selectable per spa
 
 ### Install software in a workspace
 
-All three tiers built from the current source include pip, uv, npm, pnpm, Pixi and mise. For a published image, check `features` in `GET /v1/capabilities` or run `command -v uv` in the sandbox. Online installs require a network policy that allows access to the package registry.
+Starting with v0.6.13, all three image tiers include pip, uv, npm, pnpm, Pixi and mise. For a published image, check `features` in `GET /v1/capabilities` or run `command -v uv` in the sandbox. Online installs require a network policy that allows access to the package registry.
 
 Run the first command as the workspace user. In a new request with the same Group, Namespace and Identity, run the second command.
 
@@ -274,7 +274,7 @@ ruff --version
 
 The second request prints the Ruff version. Runbox stores the tools in the workspace and sets `PATH` on every invocation. Global installs with `npm install -g`, `pnpm add -g`, `pixi global install` and `mise use -g` also belong to that workspace. Deleting or expiring the workspace removes those tools. Install trusted packages because their scripts can read and write the user's files.
 
-Source builds of `full` also include LibreOffice, FFmpeg and ffprobe for every workspace. Use `libreoffice --headless --convert-to pdf report.docx` to convert a document or `ffprobe -v error -show_streams video.mp4` to inspect a video.
+The `full` image also includes LibreOffice, FFmpeg and ffprobe for every workspace. Use `libreoffice --headless --convert-to pdf report.docx` to convert a document or `ffprobe -v error -show_streams video.mp4` to inspect a video.
 
 ## 1.1.5 Reading Roadmap
 

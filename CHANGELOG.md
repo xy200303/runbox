@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.13 — 2026-12-29
+
+- Install tools as the workspace user with pip, uv, npm, pnpm, Pixi and mise in every image. Installed commands stay on PATH across requests and container restarts when the workspace is retained.
+- Use pip in Python virtual environments without forcing user-site installation. The configured Python package index also applies to uv.
+- Compose video with FFmpeg and inspect media with ffprobe in the full image alongside LibreOffice. Discover the new tools through `GET /v1/capabilities`.
+- Upgrade the runtime images to use these tools. See the [workspace installation and media examples](https://github.com/xy200303/runbox/blob/v0.6.13/docs/toolchain.md).
+
 ## 0.6.12 — 2026-12-28
 
 - Manage shared group files and read-only workspace mounts in Admin or through the Go, Python and Node.js SDKs. Publish whole folders or share individual subfolders alongside private user files. Workers verify changed files before activating them.

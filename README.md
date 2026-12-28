@@ -166,13 +166,13 @@ Open `/admin/` to review execution history, investigate failures and check node 
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.12-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.12-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.12` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.13-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.13-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.13` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
-Current source builds include pip, uv, npm, pnpm, Pixi and mise. Run `uv tool install ruff` in a network-enabled workspace, then run `ruff --version` in a later request with the same identity. The full build also provides LibreOffice, FFmpeg and ffprobe. [Workspace installation examples](docs/toolchain.md#install-tools-without-root)
+All three images include pip, uv, npm, pnpm, Pixi and mise. Run `uv tool install ruff` in a network-enabled workspace, then run `ruff --version` in a later request with the same identity. The full image also provides LibreOffice, FFmpeg and ffprobe. [Workspace installation examples](docs/toolchain.md#install-tools-without-root)
 
 Starting with `v0.6.8`, the full image supports Chinese LuaLaTeX documents, pseudocode, scientific units and additional publication fonts. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
 
