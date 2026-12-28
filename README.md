@@ -128,7 +128,7 @@ rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 
 ### Shared folders for agents
 
-In Admin, open **Groups & Tokens → Groups → Shared files**. Mount `builtin` at `skills` in `children` mode to share read-only skills such as `skills/report` alongside writable user skills. Manage the same rules through `AdminClient`. See the [setup guide and SDK examples](docs/shared-directories.md). Upgrade the server, Workers, runtime image and SDK to v0.6.11 or later before enabling mounts.
+In Admin, open **Groups & Tokens → Groups → Shared files**. Mount `builtin` at `skills` in `children` mode to share read-only skills such as `skills/report` alongside writable user skills. Manage the same rules through `AdminClient`. See the [setup guide and SDK examples](docs/shared-directories.md). Upgrade the server, Workers, runtime image and SDK to v0.6.12 or later before enabling mounts.
 
 ## Connect an agent & SDKs
 
@@ -166,9 +166,9 @@ Open `/admin/` to review execution history, investigate failures and check node 
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.11-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.11-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.11` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.12-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.12-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.12` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 

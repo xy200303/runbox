@@ -80,7 +80,7 @@ This keeps auxiliary files in `.tmp/latex` and publishes just the PDF in
 
 ### Extended typesetting in the full image
 
-Use `xy200303/runbox:v0.6.11` to pin the full image with these packages and fonts.
+Use `xy200303/runbox:v0.6.12` to pin the full image with these packages and fonts.
 
 - Compile Chinese `ctexart` documents with LuaLaTeX via `luatexja`. XeLaTeX
   can use the supplied Zapf Dingbats metrics (`pzdr.tfm`) with `hyperref`.
