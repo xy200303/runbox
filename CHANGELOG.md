@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.11 — 2026-12-28
 
 - Manage shared group files and read-only workspace mounts in Admin or through the Go, Python and Node.js SDKs. Publish whole folders or share individual subfolders alongside private user files. Workers verify changed files before activating them.
+- Upload, edit and extract shared ZIP archives in Admin. A group-wide administrator can publish assets without exposing a host path or granting write access to users.
+- Preserve private files on path conflicts. Show which folders are read-only and allow users to copy their contents to private locations.
+- Upgrade the controller, Workers, runtime images and SDKs together before enabling mounts. See the [shared folder guide](https://github.com/xy200303/runbox/blob/v0.6.11/docs/shared-directories.md).
 
 ## 0.6.10 — 2026-12-28
 

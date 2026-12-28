@@ -128,7 +128,7 @@ rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 
 ### 给整个分组共享内置技能
 
-进入 **Admin → 分组与令牌 → 业务分组 → 共享目录**。把 `builtin` 挂到 `skills`，选择“只挂载一级子目录”。用户能读取共享的 `skills/report`，也能在旁边创建自己的技能。平台可以通过 `AdminClient` 自动配置。参见[配置步骤与三套 SDK 示例](docs/shared-directories.md)。此功能需要从当前源码构建，已发布的 v0.6.10 安装包尚未包含。
+进入 **Admin → 分组与令牌 → 业务分组 → 共享目录**。把 `builtin` 挂到 `skills`，选择“只挂载一级子目录”。用户能读取共享的 `skills/report`，也能在旁边创建自己的技能。平台可以通过 `AdminClient` 自动配置。参见[配置步骤与三套 SDK 示例](docs/shared-directories.md)。启用挂载前，请将服务端、Worker、运行镜像和 SDK 一起升级到 v0.6.11 或更高版本。
 
 ## 接入 Agent 与 SDK
 
@@ -166,9 +166,9 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.10-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.10-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.10` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.11-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.11-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.11` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
