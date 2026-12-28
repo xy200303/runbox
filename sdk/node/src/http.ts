@@ -3,7 +3,7 @@ import { origin, Routes } from './routes.js'
 import type { IsolationTier, Route } from './routes.js'
 import type { ClientOptions, Identity, UploadedFile } from './types.js'
 
-export const VERSION = '0.6.9'
+export const VERSION = '0.6.10'
 const NAMESPACE = /^[A-Za-z0-9._-]{1,128}$/
 const IDENTIFIER = /^[\x21-\x7E]{1,256}$/
 

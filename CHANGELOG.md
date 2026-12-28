@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.10 — 2026-12-28
+
+- Close live Admin event streams when the daemon begins shutting down so an open dashboard no longer delays upgrades. Active commands and transfers retain their normal shutdown window.
+- Give the Windows service at least 45 seconds to stop. Longer configured shutdown timeouts receive an additional 15 seconds for cleanup. When an elevated upgrade fails, the original terminal now shows the underlying error.
+- Avoid displaying a guessed port when the Windows service configuration is protected. Use `runbox status --url` with your service address to check readiness.
+- **Upgrading from an older Windows version:** Close open Admin tabs before running `runbox upgrade`. The previous CLI and daemon handle this first upgrade. If you see only `exit status 1`, follow the [Windows troubleshooting steps](https://runbox.xyun.dev/en/guide/cli-config).
+
 ## 0.6.9 — 2026-12-28
 
 - Check execution history, failure details, live resource usage and container readiness in Admin. Each node keeps its most recent 8,192 execution records in memory.

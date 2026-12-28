@@ -57,7 +57,9 @@ sudo runbox mode server --port 8099 --admin-port 127.0.0.1:8100 --restart
 
 系统级 `runboxd.env` 仅允许 SYSTEM 和管理员访问。普通终端调用 Admin 接口时，可通过密钥管理工具注入 `RUNBOX_TOKEN`。如果单独配置了管理地址，还需指定 `RUNBOX_ADMIN_URL`。要用 `runbox token` 读取本机配置中的主 Token，请打开管理员终端。Admin 接口调用本身不会触发 UAC。
 
-如果升级后原终端只显示 `exit status 1`，先运行 `runbox version` 和 `runbox status --url http://127.0.0.1:8099`。请将 `8099` 换成实际业务端口，普通终端可能读不到系统配置。若 CLI 和服务都已是目标版本且服务显示 `ready`，无需重装。
+从 `v0.6.10` 起，服务停止时会主动关闭 Admin 实时连接，Windows 默认最多等待 45 秒。若 `RUNBOX_SHUTDOWN_TIMEOUT` 超过 30 秒，等待时间为该配置值加 15 秒。管理员窗口中的升级错误会回传到原终端。
+
+从旧版首次升级时，仍由旧版 CLI 和服务完成升级。建议先关闭所有 Admin 页面，再运行 `runbox upgrade`。如果升级后原终端只显示 `exit status 1`，先运行 `runbox version` 和 `runbox status --url http://127.0.0.1:8099`。请将 `8099` 换成实际业务端口，普通终端可能读不到系统配置。若 CLI 和服务都已是目标版本且服务显示 `ready`，无需重装。
 
 如果升级尚未完成且日志出现 `graceful shutdown timed out`，先关闭 Admin 页面，用 `Get-Service RunboxDaemon` 查看状态。等服务退出 `StopPending` 后，在管理员 PowerShell 中重试 `runbox upgrade`，这样可以直接看到错误详情。若已安装目标版本但服务处于 `Stopped`，运行 `runbox start` 并再次检查状态。
 
