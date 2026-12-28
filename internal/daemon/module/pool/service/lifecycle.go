@@ -48,6 +48,7 @@ func (m *Manager) overridesForSpace(sp SpacePoolSpec) containerOverrides {
 	defImage := m.opts.PoolConfig.Image
 	m.stateMu.RUnlock()
 	return containerOverrides{
+		group:    sp.Group,
 		image:    ResolveSandboxImage(sp.Image, defImage),
 		cpus:     sp.CPUs,
 		memoryMB: sp.MemoryMB,
@@ -94,6 +95,18 @@ func (m *Manager) spawnInstance(
 		pids = m.opts.PoolConfig.ContainerPIDs
 	}
 
+	var sharedBind string
+	if m.opts.Assets != nil && (!oneShot || subject != "" || ov.group != "") {
+		group := ov.group
+		if group == "" {
+			group = "default"
+		}
+		var err error
+		sharedBind, err = m.opts.Assets.BindRoot(group)
+		if err != nil {
+			return nil, err
+		}
+	}
 	var sockDir, sockPath string
 	if !useDockerDial {
 		sockDir = filepath.Join(m.opts.PoolConfig.SocketRoot, cid)
@@ -114,6 +127,7 @@ func (m *Manager) spawnInstance(
 		OneShot:       oneShot,
 		UseDockerDial: useDockerDial,
 		WorkspaceBind: workspaceDir,
+		SharedBind:    sharedBind,
 		SocketDirBind: sockDir,
 		Runtime:       runtime,
 		NetworkNone:   netNone,

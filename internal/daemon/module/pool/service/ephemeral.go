@@ -93,7 +93,7 @@ func (m *Manager) acquireEphemeral(ctx context.Context, req DispatchRequest) (*i
 	var inst *instance
 	var err error
 	if req.Stateless {
-		if isDefaultSpec {
+		if isDefaultSpec && !req.Space.HasMounts {
 			inst = m.popWarm()
 		}
 		if inst == nil {

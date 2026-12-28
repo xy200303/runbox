@@ -7,7 +7,7 @@ import (
 	"os"
 )
 
-func spawn(_ context.Context, dir string, uid int, group string, in, out *os.File) (func() error, error) {
+func spawn(_ context.Context, dir string, uid int, group string, _ uint32, in, out *os.File) (func() error, error) {
 	if group != "" {
 		return nil, os.ErrPermission
 	}

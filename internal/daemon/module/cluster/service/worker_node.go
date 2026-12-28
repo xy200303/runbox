@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	assetscontract "github.com/xy200303/runbox/internal/daemon/module/assets/contract"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/dto"
@@ -301,6 +302,9 @@ func (l *LocalNode) handleProbe(ctx context.Context, epoch string, p dto.Probe) 
 
 // Worker joins a remote cluster Server and renews leases via outbound heartbeats.
 type Worker struct {
+	assets     assetscontract.Replica
+	assetSync  atomic.Bool
+	assetLog   *slog.Logger
 	local      LocalMember
 	client     http.Client
 	host       transfercontract.WorkspaceHost
@@ -500,6 +504,7 @@ func (w *Worker) sync(ctx, lifecycle context.Context, received []dto.Acknowledge
 		}
 		ack = append(ack, dto.Acknowledgement{Subject: a.Subject, Delivery: a.Delivery, Group: group})
 	}
+	w.refreshAssets(lifecycle, pol.Assets)
 	w.current.Store(next)
 	for _, probe := range pol.Probes {
 		p := probe

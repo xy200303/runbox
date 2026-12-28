@@ -16,10 +16,11 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-
 	"github.com/xy200303/runbox/admin"
 	"github.com/xy200303/runbox/internal/daemon/infrastructure/cache"
 	"github.com/xy200303/runbox/internal/daemon/middleware"
+	assetscontroller "github.com/xy200303/runbox/internal/daemon/module/assets/controller"
+	assetsservice "github.com/xy200303/runbox/internal/daemon/module/assets/service"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	authcontroller "github.com/xy200303/runbox/internal/daemon/module/auth/controller"
 	authservice "github.com/xy200303/runbox/internal/daemon/module/auth/service"
@@ -43,6 +44,7 @@ import (
 
 // Dependencies groups all domain services bound to the HTTP router.
 type Dependencies struct {
+	Assets     *assetsservice.Service
 	Config     config.Config
 	Cache      cache.Cache
 	Tokens     *authservice.Service
@@ -59,6 +61,7 @@ type Dependencies struct {
 
 // Server exposes the assembled HTTP handler and optional separate AdminHandler.
 type Server struct {
+	assets      *assetsservice.Service
 	mu          sync.RWMutex
 	cfg         config.Config
 	cache       cache.Cache
@@ -109,6 +112,7 @@ func New(deps Dependencies) *Server {
 	}
 
 	feats := execcontroller.DetectFeatures()
+	feats["group_mounts"] = deps.Assets != nil
 	feats["transfers"] = !cfg.AllowAnonymous
 	feats["presigned_urls"] = !cfg.AllowAnonymous
 	feats["identity_cgroup_v2"] = false
@@ -124,6 +128,7 @@ func New(deps Dependencies) *Server {
 	}
 
 	s := &Server{
+		assets:     deps.Assets,
 		cfg:        cfg,
 		cache:      deps.Cache,
 		tokens:     deps.Tokens,
@@ -520,6 +525,13 @@ func (s *Server) mountAdminRoutes(engine *gin.Engine, cs controllerSet, includeR
 	}
 	cs.transferCtrl.RegisterAdminStreams(api)
 	cs.authCtrl.RegisterAdminRoutes(api)
+	if s.assets != nil {
+		ah := assetscontroller.Handler{Assets: s.assets, Groups: s.tokens, Log: s.log}
+		if s.controller != nil {
+			ah.Notify = s.controller.NotifyWorkers
+		}
+		ah.Register(api, cs.access)
+	}
 	cs.clusterCtrl.RegisterAdminRoutes(api)
 	cs.policyCtrl.RegisterAdminRoutes(api)
 }

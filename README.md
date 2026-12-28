@@ -126,6 +126,10 @@ res = agent_box.exec("python3 run_task.py", secrets={"OPENAI_API_KEY": "sk-live-
 rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 ```
 
+### Shared folders for agents
+
+In Admin, open **Groups & Tokens → Groups → Shared files**. Mount `builtin` at `skills` in `children` mode to share read-only skills such as `skills/report` alongside writable user skills. Manage the same rules through `AdminClient`. See the [setup guide and SDK examples](docs/shared-directories.md). This addition requires a build from source and is absent from the original v0.6.10 packages.
+
 ## Connect an agent & SDKs
 
 | SDK | Install | Stream in / out |

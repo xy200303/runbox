@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/daemon/infrastructure/cache"
+	assetscontract "github.com/xy200303/runbox/internal/daemon/module/assets/contract"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/dto"
@@ -41,6 +42,7 @@ type liveNode struct {
 }
 
 type Controller struct {
+	assets       assetscontract.Source
 	store        Store
 	tokens       authcontract.Authenticator
 	cache        cache.Cache
@@ -481,6 +483,9 @@ func (c *Controller) Heartbeat(ctx context.Context, id, raw string, h dto.Heartb
 	out.PublicKey = signing.key.Public().(ed25519.PublicKey)
 	if time.Now().Before(signing.until) {
 		out.PriorKey, out.PriorUntil = signing.prior, signing.until
+	}
+	if c.assets != nil {
+		out.Assets = c.assets.Revisions()
 	}
 	out.Limits = c.policy.Admission().Snapshot().Limits
 	if c.tokens != nil {

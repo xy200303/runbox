@@ -40,6 +40,7 @@ type TokenStore interface {
 }
 
 type Service struct {
+	beginGroupDelete func(string) (func(), error)
 	// snapshot holds the immutable lock-free authorization table for O(1) data-plane lookups.
 	snapshot  atomic.Pointer[authSnapshot]
 	mutations sync.Mutex
@@ -491,6 +492,13 @@ func (s *Service) DeleteGroup(ctx context.Context, actor contract.Token, request
 	if !s.EnforceCap(actor.ID, contract.DomainSystem, contract.CapSystemGroupsManage) {
 		return sandbox.Forbidden("superadmin required to delete groups")
 	}
+	if s.beginGroupDelete != nil {
+		release, err := s.beginGroupDelete(strings.TrimSpace(name))
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	if err := s.store.DeleteGroup(ctx, actor.ID, requestID, name); err != nil {
 		return err
 	}
@@ -665,4 +673,8 @@ func (s *Service) change(
 	}
 	s.publishSnapshotLocked()
 	return next, nil
+}
+
+func (s *Service) SetGroupDeletionCheck(begin func(string) (func(), error)) {
+	s.beginGroupDelete = begin
 }

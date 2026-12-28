@@ -142,6 +142,7 @@ type ContainerSpec struct {
 	OneShot       bool
 	UseDockerDial bool
 	WorkspaceBind string
+	SharedBind    string
 	SocketDirBind string
 	Runtime       string
 	NetworkNone   bool
@@ -622,6 +623,14 @@ func (d *DockerClient) CreateAndStart(ctx context.Context, spec ContainerSpec) (
 	}
 
 	binds := []string{spec.WorkspaceBind + ":/workspace:rw"}
+	if runtime.GOOS == "windows" {
+		// Windows creates the directory before Docker can assign its Linux owner.
+		env = append(env, "RUNBOX_DESKTOP_BIND=1")
+	}
+	if spec.SharedBind != "" {
+		binds = append(binds, spec.SharedBind+":/runbox/shared:ro")
+		env = append(env, "RUNBOX_SHARED_MOUNT=1")
+	}
 	tmpfs := map[string]string{
 		"/tmp": "rw,exec,nosuid,size=512m",
 	}

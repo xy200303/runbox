@@ -11,6 +11,7 @@ type Action = (entry: Entry) => void
 interface Props {
   rows: Entry[]
   writable: boolean
+  canSelect: boolean
   busy: boolean
   selected: string[]
   select: (paths: string[]) => void
@@ -23,6 +24,7 @@ interface Props {
 export function FileTable({
   rows: items,
   writable,
+  canSelect,
   busy,
   selected,
   select,
@@ -70,7 +72,7 @@ export function FileTable({
     <table className="w-full border-collapse text-left text-[0.8125rem]">
       <thead className="bg-muted/70 text-muted-foreground [&_th]:h-10 [&_th]:font-medium">
         <tr>
-          {writable && (
+          {canSelect && (
             <th className="w-11 text-center">
               <Checkbox
                 aria-label={t('全选本页', 'Select page')}
@@ -99,7 +101,7 @@ export function FileTable({
               data-selected={checked}
               className="border-0 border-t border-solid border-border/65 transition-colors hover:bg-muted/40 data-[selected=true]:bg-accent/70"
             >
-              {writable && (
+              {canSelect && (
                 <td className="text-center">
                   <Checkbox
                     aria-label={t('选择 ', 'Select ') + entry.name}
@@ -124,6 +126,13 @@ export function FileTable({
                 >
                   <FileIcon entry={entry} />
                   <bdi>{entry.name}</bdi>
+                  {entry.mounted && (
+                    <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                      {entry.readonly
+                        ? t('共享只读', 'Read only')
+                        : t('含共享目录', 'Contains mounts')}
+                    </span>
+                  )}
                 </Button>
               </td>
               <td className="hidden text-muted-foreground tabular-nums sm:table-cell">
@@ -150,7 +159,7 @@ export function FileTable({
                         entry.name
                       )
                         ? t('打开', 'Open')
-                        : writable
+                        : writable && !entry.readonly
                           ? t('编辑', 'Edit')
                           : t('查看', 'View')}
                     </Button>
@@ -167,7 +176,7 @@ export function FileTable({
                         <Download className="size-3.5" />
                       </Button>
                     )}
-                    {writable && (
+                    {writable && !entry.mounted && (
                       <>
                         <Button
                           variant="ghost"

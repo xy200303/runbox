@@ -75,7 +75,7 @@ export class HttpClient {
   protected readonly routes?: Routes
   protected readonly baseUrl: string
   protected readonly token: string
-  protected readonly group?: string
+  protected readonly defaultGroup?: string
   protected readonly identity?: Identity
   protected readonly isolation?: IsolationTier
   protected readonly stateless: boolean
@@ -105,7 +105,7 @@ export class HttpClient {
     this.token = options.token ?? ''
     if (options.group !== undefined) {
       if (!validScopeName(options.group)) throw new Error('invalid group')
-      this.group = options.group
+      this.defaultGroup = options.group
     }
     if (options.identity !== undefined) {
       this.identity = { identity: options.identity, namespace: options.namespace, group: options.group }
@@ -132,7 +132,7 @@ export class HttpClient {
       Accept: 'application/json',
       'User-Agent': `runbox-node/${VERSION}`,
     })
-    for (const [key, value] of Object.entries(identityHeaders(identity ?? this.identity, this.group))) {
+    for (const [key, value] of Object.entries(identityHeaders(identity ?? this.identity, this.defaultGroup))) {
       headers.set(key, value)
     }
     if (this.token) headers.set('Authorization', `Bearer ${this.token}`)
@@ -147,7 +147,7 @@ export class HttpClient {
   }
 
   protected routeKey(identity: Identity): string {
-    const base = canonicalKey(identity.group === undefined && this.group !== undefined ? { ...identity, group: this.group } : identity)
+    const base = canonicalKey(identity.group === undefined && this.defaultGroup !== undefined ? { ...identity, group: this.defaultGroup } : identity)
     return this.isolation ? `${base}:${this.isolation}` : base
   }
 

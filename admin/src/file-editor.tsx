@@ -6,13 +6,13 @@ import { Dialog, DialogTitle, DialogContent, DialogDescription } from './compone
 import { Button } from './components/ui/button'
 import { Confirm, short, bytes, useUI } from './ui'
 import { ApiError, request } from './api'
-import type { Identity } from './types'
+import type { FileLocation } from './workspace-files'
 
 const CodeEditor = lazy(() => import('./code-editor'))
 const editorLimit = 1024 * 1024
 
 interface Props {
-  workspace: Identity
+  workspace: FileLocation
   file: Entry
   offsets: Offsets
   setOffset: (path: string, n: number) => void
@@ -174,7 +174,7 @@ export function FileEditor({
               <bdi className="truncate">{file.name}</bdi>
             </DialogTitle>
             <DialogDescription className="mt-1 truncate text-xs">
-              {short(w.identity_hash)} · <bdi>{file.path}</bdi>
+              {w.shared ? w.group : short(w.identity_hash)} · <bdi>{file.path}</bdi>
             </DialogDescription>
           </div>
           <Button variant="outline" size="sm" disabled={busy} onClick={() => leave('close')}>

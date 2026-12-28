@@ -21,6 +21,7 @@ var (
 // Spec describes a single process. UID zero keeps the current credentials
 // on platforms where per-identity execution is unavailable.
 type Spec struct {
+	SharedGID      uint32
 	UID            int
 	Dir            string
 	Command        string
@@ -57,6 +58,7 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	scrubber := NewSecretScrubber(spec.Secrets)
 	var stdout, stderr *cappedBuffer
 	cmd := commandFor(spec.UID, spec.UID > 0, spec.Dir, spec.Command, spec.mirrorEnv())
+	applySharedGID(cmd, spec.SharedGID)
 	if spec.Tool != "" {
 		tool := exec.Command(spec.Tool, spec.Args...)
 		tool.Dir, tool.Env, tool.SysProcAttr = cmd.Dir, cmd.Env, cmd.SysProcAttr

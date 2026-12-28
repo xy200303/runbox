@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
@@ -27,6 +28,9 @@ func (f BatchFile) Open() (io.ReadCloser, error) { return OpenRegular(f.root, f.
 // the regular files they contain. Directories are walked without following
 // symlinks.
 func BatchFiles(ctx context.Context, workspace string, paths []string, maxFiles int, maxBytes int64) ([]BatchFile, error) {
+	return BatchViewFiles(ctx, workspace, paths, maxFiles, maxBytes, View{})
+}
+func BatchViewFiles(ctx context.Context, workspace string, paths []string, maxFiles int, maxBytes int64, view View) ([]BatchFile, error) {
 	if len(paths) == 0 {
 		return nil, sandbox.BadRequest("at least one path is required")
 	}
@@ -36,11 +40,6 @@ func BatchFiles(ctx context.Context, workspace string, paths []string, maxFiles 
 	seen := make(map[string]bool)
 	files := make([]BatchFile, 0)
 	var total int64
-	root, err := os.OpenRoot(workspace)
-	if err != nil {
-		return nil, sandbox.NotFound("workspace not found")
-	}
-	defer root.Close()
 	add := func(relative string, info fs.FileInfo) error {
 		if seen[relative] {
 			return nil
@@ -55,19 +54,50 @@ func BatchFiles(ctx context.Context, workspace string, paths []string, maxFiles 
 		total += info.Size()
 		files = append(files, BatchFile{
 			Path:    relative,
-			root:    workspace,
+			root:    view.Base(workspace, relative),
 			Size:    info.Size(),
 			ModTime: info.ModTime(),
 		})
 		return nil
 	}
 
-	for _, raw := range paths {
+	// A selected merge directory includes its mounted children, even
+	// before a shell materializes the workspace links. Open each root once.
+	roots := map[string]*os.Root{}
+	defer func() {
+		for _, r := range roots {
+			r.Close()
+		}
+	}()
+	names := append([]string(nil), paths...)
+	for _, t := range view.Targets {
+		for _, dir := range paths {
+			if strings.HasPrefix(t, dir+"/") {
+				names = append(names, t)
+				break
+			}
+		}
+	}
+	for _, raw := range names {
 		relative, err := sandbox.NormalizeRel(raw)
 		if err != nil {
 			return nil, err
 		}
-		full, err := resolvedPath(workspace, relative)
+		base := view.Base(workspace, relative)
+		root := roots[base]
+		if root == nil {
+			root, err = os.OpenRoot(base)
+			if err != nil {
+				return nil, sandbox.NotFound("workspace not found")
+			}
+			roots[base] = root
+		}
+		if view.Protected(relative) && !view.Contains(relative) {
+			if _, err := root.Lstat(relative); os.IsNotExist(err) {
+				continue
+			}
+		}
+		full, err := resolvedPath(base, relative)
 		if err != nil {
 			return nil, err
 		}

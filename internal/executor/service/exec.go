@@ -46,6 +46,14 @@ func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command stri
 	if err != nil {
 		return nil, err
 	}
+	view, err := s.files.View(use.dir)
+	if err == nil {
+		err = view.Project(use.dir, use.uid)
+	}
+	if err != nil {
+		use.release()
+		return nil, err
+	}
 	if timeout <= 0 {
 		if sp, ok := s.resolveSpace(ctx, c.Group(), c.Namespace()); ok && sp.DefaultTimeoutSeconds > 0 {
 			timeout = time.Duration(sp.DefaultTimeoutSeconds) * time.Second
@@ -67,6 +75,7 @@ func (s *Service) reserve(ctx context.Context, id sandbox.Identity, command stri
 		wait:   use.wait,
 		spec: proc.Spec{
 			UID:         use.uid,
+			SharedGID:   view.GID,
 			Dir:         use.dir,
 			Command:     command,
 			Timeout:     timeout,

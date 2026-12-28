@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 
 	"github.com/gin-gonic/gin"
-
 	"github.com/xy200303/runbox/internal/daemon/middleware"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/dto"
@@ -56,6 +55,7 @@ func (h *Handler) RegisterPublicRoutes(engine *gin.Engine) {
 	if h.ctrl != nil {
 		engine.POST("/v1/routes/resolve", h.access.RequireAuth(""), h.resolveRoute)
 		engine.POST("/cluster/v1/nodes/join", h.joinNode)
+		engine.GET("/cluster/v1/nodes/:id/shared", h.nodeShared)
 		engine.POST("/cluster/v1/nodes/:id/heartbeat", h.nodeHeartbeat)
 		engine.POST("/cluster/v1/nodes/:id/observations/:probe", h.nodeObservation)
 		engine.PUT("/cluster/v1/workspaces/import", h.handleWorkspaceImport)
@@ -275,4 +275,23 @@ func (h *Handler) resolveRoute(c *gin.Context) {
 		h.routesResolved.Add(1)
 	}
 	httpx.WriteJSON(c, http.StatusOK, route)
+}
+
+func (h *Handler) nodeShared(c *gin.Context) {
+	raw, err := middleware.Bearer(c)
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	manifest, body, err := h.ctrl.Shared(c.Request.Context(), c.Param("id"), raw, c.GetHeader("X-Runbox-Epoch"), c.Query("group"), c.Query("revision"), c.Query("file"))
+	if err != nil {
+		httpx.Fail(c, h.log, err)
+		return
+	}
+	if body == nil {
+		httpx.WriteJSON(c, http.StatusOK, manifest)
+		return
+	}
+	defer body.Close()
+	c.DataFromReader(http.StatusOK, -1, "application/octet-stream", body, nil)
 }

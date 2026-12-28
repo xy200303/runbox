@@ -273,6 +273,82 @@ curl -fsS -X DELETE "$url/tokens/bi" "${auth[@]}"
 
 ---
 
+### 在同一个 skills 目录使用内置技能和个人技能
+
+这项功能需要包含本次改动的服务端、Worker、运行镜像和 SDK。已发布的 v0.6.10 安装包不包含这些改动。
+
+假设平台维护 `builtin/report/SKILL.md`。管理员希望每个用户能读到 `skills/report/SKILL.md`，用户也能安装自己的 `skills/notes`。
+
+1. 打开 **Admin → 分组与令牌 → 业务分组 → 共享目录**。在下方创建 `builtin/report`，进入目录并上传 `SKILL.md`。也可以上传 ZIP，选中后解压到新文件夹。
+2. 选择 **添加挂载**，共享目录填 `builtin`，工作区内路径填 `skills`，选择 **只挂载一级子目录** 并保存。两个路径都相对于各自的根目录。
+3. 用工作区的普通 `Client` 读取 `skills/report/SKILL.md`，或在终端执行 `cat skills/report/SKILL.md`。共享目录中的脚本可以用 `python3 skills/report/scripts/main.py` 运行，输出应写入私有目录。
+4. 要更新技能，在共享目录中编辑源文件。停用或移除规则会停止共享，源文件保留。新挂载入口在下一次命令启动时建立。已启动的进程或打开的文件句柄可能继续使用旧内容。
+
+| 模式 | 工作区里能看到什么 | 用户能写在哪里 |
+| --- | --- | --- |
+| `directory` | 整个源目录，包括顶层文件 | 目标目录外 |
+| `children` | 源目录下的一级子目录及其内容，忽略顶层文件 | 同级未挂载的目录和文件 |
+
+**授权范围**。只有超级管理员和拥有整个目标分组权限的 `group_admin` 能管理共享目录。限定了命名空间的令牌、观察员和业务令牌不能发布。共享内容对本组所有命名空间可见，避免放入凭据或私有数据。接口只接受 Runbox 托管的相对路径。启用前检查同名路径，冲突会返回 `409 mount_conflict`，原文件保留。可以先停用规则，再移动私有文件或换一个目标。
+
+**存储和同步**。源文件由控制端管理。发布时为启用的规则生成只读副本，每个节点按分组共享，不会在每个工作区复制内容。Worker 通过心跳获取版本摘要，校验变化的文件后切换目录。同步期间可能返回 `503 shared_sync_pending`，等下一次心跳重试。只有发布流量经过控制端，日常工作区访问仍走所属 Worker。Linux 容器把已发布的内容以只读方式挂载到 `/runbox/shared`，工作区通过受保护的链接访问。原生执行需要支持 Linux UID 隔离。在 Windows 上使用 Docker Desktop 的 Linux 容器。
+
+以下代码使用后端保存的管理令牌。`AdminClient` 连接 Admin 地址，普通工作区 `Client` 连接业务地址。
+
+```python
+from runbox import AdminClient
+import os
+
+with AdminClient(os.environ["RUNBOX_ADMIN_URL"], os.environ["RUNBOX_ADMIN_TOKEN"]) as admin:
+    group = admin.group("uni-agent")
+    group.shared.ensure_dir("builtin/report")
+    group.shared.write_text("builtin/report/SKILL.md", "# Report")
+    group.ensure_mount("builtin", "skills", "children")
+    print(group.list_mounts())
+```
+
+```go
+func publish(ctx context.Context, admin *runbox.AdminClient) error {
+    group := admin.Group("uni-agent")
+    shared := group.Shared()
+    if err := shared.EnsureDir(ctx, "builtin/report"); err != nil {
+        return err
+    }
+    if err := shared.WriteText(ctx, "builtin/report/SKILL.md", "# Report"); err != nil {
+        return err
+    }
+    return group.EnsureMount(ctx, runbox.Mount{
+        Source: "builtin", Target: "skills", Mode: runbox.MountChildren,
+    })
+}
+```
+
+```ts
+import { AdminClient } from 'runbox-sdk'
+
+const admin = new AdminClient({
+  baseUrl: process.env.RUNBOX_ADMIN_URL!,
+  token: process.env.RUNBOX_ADMIN_TOKEN!,
+})
+const group = admin.group('uni-agent')
+await group.shared.ensureDir('builtin/report')
+await group.shared.writeText('builtin/report/SKILL.md', '# Report')
+await group.ensureMount({ source: 'builtin', target: 'skills', mode: 'children' })
+```
+
+以下路径都接在 `/admin/v1/groups/{name}` 后面，使用 `Authorization: Bearer <管理令牌>`。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/shared?path=builtin&offset=0` | 按页列举，下一页用返回的 `next` |
+| POST | `/shared` | `action` 支持 `ensure_dir`、`mkdir`、`create`、`rename`、`move`、`copy`、`delete` 和 `extract`。检查 `results` 中每项的 `error` |
+| PUT / GET | `/shared/file?path=pack.zip` | 流式上传或下载。上传加 `create_only=true` 可拒绝覆盖 |
+| GET / PUT | `/shared/text?path=readme.md` | 查看、保存已有 UTF-8 文本，编辑器上限 1 MiB |
+| GET / PUT | `/mounts` | 列出规则或按目标路径创建、更新。`readonly` 只允许为真，`disabled` 表示暂停 |
+| DELETE | `/mounts?target=skills` | 移除规则，保留文件 |
+
+解压示例为 `{"action":"extract","paths":["pack.zip"],"destination":"builtin/report"}`。目标必须尚未存在。压缩包不能包含软链接、设备文件或越界路径。上传与解压受资源网关约束。工作区列表中 `readonly` 表示内容只读，`mounted` 还会标记包含挂载点的父目录。
+
 ## 5.2.3 全局准入与清理预览接口
 
 全局准入网关负责控制单节点的总并发上限、排队容量、磁盘剩余空间保护阈值以及闲置工作区的自动清理周期。通过 API 修改的覆盖项会持久化保存在数据库中，无需重启进程立即生效（集群模式下自动下发给全部从节点）。

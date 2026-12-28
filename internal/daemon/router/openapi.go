@@ -9,7 +9,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/jsonschema-go/jsonschema"
-
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	authdto "github.com/xy200303/runbox/internal/daemon/module/auth/dto"
 	authservice "github.com/xy200303/runbox/internal/daemon/module/auth/service"
@@ -59,6 +58,15 @@ func managementEndpoints(cluster, adminUI bool) []adminEndpoint {
 		{"get", "/tasks", "listTasks", authcontract.Monitor, "", "Tasks"},
 		{"post", "/tasks/{id}/stop", "stopTask", authcontract.StopTasks, "", "Task"},
 		{"get", "/groups", "listGroups", authcontract.GroupsRead, "", "Groups"},
+		{"get", "/groups/{name}/mounts", "listMounts", authcontract.GroupsRead, "", "MountList"},
+		{"put", "/groups/{name}/mounts", "ensureMount", authcontract.GroupsRead, "Mount", ""},
+		{"delete", "/groups/{name}/mounts", "deleteMount", authcontract.GroupsRead, "", ""},
+		{"get", "/groups/{name}/shared", "listShared", authcontract.GroupsRead, "", "DirectoryPage"},
+		{"post", "/groups/{name}/shared", "manageShared", authcontract.GroupsRead, "FileOperation", "FileResults"},
+		{"get", "/groups/{name}/shared/file", "downloadShared", authcontract.GroupsRead, "", "Binary"},
+		{"put", "/groups/{name}/shared/file", "uploadShared", authcontract.GroupsRead, "Binary", ""},
+		{"get", "/groups/{name}/shared/text", "readSharedText", authcontract.GroupsRead, "", "WorkspaceText"},
+		{"put", "/groups/{name}/shared/text", "writeSharedText", authcontract.GroupsRead, "WorkspaceText", ""},
 		{"get", "/groups/{name}", "getGroup", authcontract.GroupsRead, "", "GroupInfo"},
 		{"post", "/groups", "createGroup", authcontract.GroupsWrite, "GroupSpec", "GroupInfo"},
 		{"patch", "/groups/{name}", "updateGroup", authcontract.GroupsWrite, "GroupPatch", "GroupInfo"},
@@ -115,6 +123,8 @@ func adminSchemas(cluster, adminUI bool) (gin.H, error) {
 		"Settings":       sandbox.Settings{},
 		"GroupSpec":      sandbox.GroupSpec{},
 		"GroupPatch":     sandbox.GroupPatch{},
+		"Mount":          sandbox.Mount{},
+		"MountList":      sandbox.MountList{},
 		"GroupInfo":      sandbox.GroupInfo{},
 		"Groups": struct {
 			Groups []sandbox.GroupInfo `json:"groups"`
@@ -241,6 +251,9 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 		schemes["CSRF"] = gin.H{"type": "apiKey", "in": "header", "name": "X-CSRF-Token"}
 	}
 	media := func(model string) gin.H {
+		if model == "Binary" {
+			return gin.H{"application/octet-stream": gin.H{"schema": gin.H{"type": "string", "format": "binary"}}}
+		}
 		return gin.H{"application/json": gin.H{"schema": gin.H{"$ref": "#/components/schemas/" + model}}}
 	}
 	paths := map[string]gin.H{}
@@ -312,6 +325,22 @@ func adminOpenAPI(version string, cluster, adminUI bool) ([]byte, error) {
 				"schema":          gin.H{"type": "string"},
 				"description":     "Omit for all permitted namespaces. Empty selects unscoped identities.",
 			})
+		}
+		if strings.HasPrefix(ep.path, "/groups/{name}/") {
+			op["description"] = "Requires superadmin or group_admin for this entire group, without a namespace restriction."
+			switch ep.operation {
+			case "deleteMount":
+				params = append(params, gin.H{"name": "target", "in": "query", "required": true, "schema": gin.H{"type": "string"}})
+			case "manageShared":
+				op["description"] = op["description"].(string) + " File actions also support ensure_dir and extract (ZIP to a new destination)."
+			case "listShared":
+				params = append(params, gin.H{"name": "path", "in": "query", "schema": gin.H{"type": "string"}}, gin.H{"name": "offset", "in": "query", "schema": gin.H{"type": "integer", "minimum": 0}})
+			case "readSharedText", "writeSharedText", "downloadShared", "uploadShared":
+				params = append(params, gin.H{"name": "path", "in": "query", "required": true, "schema": gin.H{"type": "string"}})
+				if ep.operation == "uploadShared" {
+					params = append(params, gin.H{"name": "create_only", "in": "query", "schema": gin.H{"type": "boolean"}})
+				}
+			}
 		}
 		if ep.path == "/insights" {
 			params = append(params, gin.H{"name": "window", "in": "query", "schema": gin.H{"type": "string", "enum": []string{"today", "1h", "24h"}}}, gin.H{"name": "utc_offset", "in": "query", "schema": gin.H{"type": "integer", "minimum": -720, "maximum": 840}})

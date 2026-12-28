@@ -20,12 +20,14 @@ import {
 import { toast } from 'sonner'
 import { Button } from './components/ui/button'
 import { Input } from './components/ui/input'
+import { MountPanel } from './access/mount-panel'
 import { FileEditor } from './file-editor'
 import { FileTable } from './file-table'
 import { refresh, ApiError } from './api'
 import { useAuth, short, bytes, useUI, Confirm, Pending } from './ui'
-import type { Identity } from './types'
+import type { FileLocation } from './workspace-files'
 import {
+  fileURL,
   childPath,
   parentPath,
   download,
@@ -39,10 +41,16 @@ import {
 } from './workspace-files'
 
 type Clipboard = { action: 'move' | 'copy'; paths: string[] }
-type Create = 'create' | 'mkdir' | 'rename'
-export function DirectoryPage({ workspace: w, close }: { workspace: Identity; close: () => void }) {
+type Create = 'create' | 'mkdir' | 'rename' | 'extract'
+export function DirectoryPage({
+  workspace: w,
+  close,
+}: {
+  workspace: FileLocation
+  close: () => void
+}) {
   const { t } = useUI()
-  const writable = useAuth().can('files.write')
+  const canWrite = useAuth().can('files.write') || w.shared
   const [path, setPath] = useState('')
   const [offsets, setOffsets] = useState<Offsets>(new Map())
   const [file, setFile] = useState<Entry | null>(null)
@@ -57,7 +65,9 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
   const uploadInput = useRef<HTMLInputElement>(null)
   const offset = offsets.get(path) ?? 0
   const listing = useFolder(w, path, offset)
+  const writable = !!canWrite && !listing.data?.readonly
   const all = listing.data?.entries ?? []
+  const protectedSelection = all.some((e) => e.mounted && selected.includes(e.path))
   const rows = all.filter((item) => item.name.toLowerCase().includes(filter.toLowerCase()))
   const folders = rows.filter((e) => e.is_dir).length
   const files = rows.filter((e) => !e.is_dir && !e.is_link).length
@@ -66,10 +76,11 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
   const actionTitle = {
     create: t('新建文件', 'New file'),
     mkdir: t('新建文件夹', 'New folder'),
+    extract: t('解压到新文件夹', 'Extract to a new folder'),
     rename: t('重命名', 'Rename'),
   }
   const validName = name.trim() !== '' && !['.', '..'].includes(name) && !/[\\/]/.test(name)
-  const cacheKey = 'identities/' + w.identity_hash + '/files'
+  const cacheKey = fileURL(w, 'files').split('?')[0]
   function setOffset(folder: string, n: number) {
     setOffsets((prev) => new Map(prev).set(folder, n))
   }
@@ -138,12 +149,17 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
       if (done) setOffset(path, 0)
     } catch (e) {
       toast.error(
-        e instanceof ApiError && e.status === 400
+        e instanceof ApiError && e.status === 409
           ? t(
-              '请检查名称和目标目录。不能把目录放入自身。',
-              'Check names and destination. A folder cannot contain itself.'
+              '目录已被挂载或目标已存在，请检查挂载规则和文件名。',
+              'Check existing mounts and file names.'
             )
-          : t('未能确认操作结果，请刷新目录核对。', 'Operation not confirmed. Refresh to check.')
+          : e instanceof ApiError && e.status === 400
+            ? t(
+                '请检查名称和目标目录。不能把目录放入自身。',
+                'Check names and destination. A folder cannot contain itself.'
+              )
+            : t('未能确认操作结果，请刷新目录核对。', 'Operation not confirmed. Refresh to check.')
       )
     } finally {
       setBusy(false)
@@ -205,7 +221,7 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="m-0 flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
-            {t('文件管理', 'File manager')}
+            {w.shared ? t('共享目录', 'Shared files') : t('文件管理', 'File manager')}
             {!writable && (
               <span className="rounded-lg bg-muted px-2 py-1 text-xs text-muted-foreground">
                 {t('只读', 'Read only')}
@@ -216,26 +232,48 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
             <span>
               {t('分组', 'Group')} {w.group || 'default'}
             </span>
-            ·
-            <span>
-              {t('命名空间', 'Namespace')} {w.namespace || t('默认', 'Default')}
-            </span>
-            ·
-            <span>
-              {t('工作区', 'Workspace')} <code>{short(w.identity_hash)}</code>
-            </span>
-            {w.node_id && (
+            {w.shared ? (
               <span>
-                · {t('节点', 'Worker')} {short(w.node_id)}
+                {' '}
+                ·{' '}
+                {t(
+                  '仅挂载的内容对分组内所有工作区可见',
+                  'Only mounted content is visible in all group workspaces'
+                )}
               </span>
+            ) : (
+              <>
+                ·
+                <span>
+                  {t('命名空间', 'Namespace')} {w.namespace || t('默认', 'Default')}
+                </span>
+                ·
+                <span>
+                  {t('工作区', 'Workspace')} <code>{short(w.identity_hash)}</code>
+                </span>
+                {w.node_id && (
+                  <span>
+                    · {t('节点', 'Worker')} {short(w.node_id)}
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>
         <Button variant="outline" disabled={busy} onClick={close}>
           <ArrowLeft />
-          {t('返回工作区', 'Back to workspaces')}
+          {w.shared ? t('返回分组', 'Back to groups') : t('返回工作区', 'Back to workspaces')}
         </Button>
       </header>
+      {w.shared && <MountPanel group={w.group} folder={path} />}
+      {listing.data?.readonly && (
+        <p className="m-0 text-sm text-muted-foreground">
+          {t(
+            '此目录由分组共享。如需修改，请将文件复制到自己的目录。',
+            'This group folder is read-only. Copy files to a private folder to edit them.'
+          )}
+        </p>
+      )}
 
       <div
         className="min-w-0 rounded-2xl border border-solid border-border/85 bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.03)] md:p-5"
@@ -302,6 +340,14 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
             />
           </div>
         </div>
+        {!writable && canWrite && selected.length > 0 && (
+          <div className="mb-4 flex items-center gap-2">
+            <Button variant="outline" disabled={busy} onClick={() => stage('copy', selected)}>
+              <Copy />
+              {t('复制所选文件', 'Copy selection')}
+            </Button>
+          </div>
+        )}
         {writable && (
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <input
@@ -332,18 +378,34 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
                 <span className="px-2 text-[0.8125rem] font-medium text-primary">
                   {t('已选 ' + selected.length + ' 项', selected.length + ' selected')}
                 </span>
+                {w.shared && selected.length === 1 && /\.zip$/i.test(selected[0]) && (
+                  <Button
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      edit('extract')
+                      setName(selected[0].split('/').pop()!.slice(0, -4))
+                    }}
+                  >
+                    {t('解压 ZIP', 'Extract ZIP')}
+                  </Button>
+                )}
                 <Button variant="outline" disabled={busy} onClick={() => stage('copy', selected)}>
                   <Copy />
                   {t('复制', 'Copy')}
                 </Button>
-                <Button variant="outline" disabled={busy} onClick={() => stage('move', selected)}>
+                <Button
+                  variant="outline"
+                  disabled={busy || protectedSelection}
+                  onClick={() => stage('move', selected)}
+                >
                   <Scissors />
                   {t('移动', 'Move')}
                 </Button>
                 <Button
                   variant="outline"
                   className="text-destructive hover:bg-destructive/5"
-                  disabled={busy}
+                  disabled={busy || protectedSelection}
                   onClick={() => setDeleting(true)}
                 >
                   <Trash2 />
@@ -371,7 +433,7 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
             </span>
             <Button
               size="sm"
-              disabled={busy || !canPaste}
+              disabled={busy || !canPaste || !writable}
               onClick={() => void submit({ ...clipboard, destination: path })}
             >
               {t('粘贴到此处', 'Paste here')}
@@ -388,9 +450,11 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
               event.preventDefault()
               if (!validName || busy) return
               void submit(
-                editing === 'rename'
-                  ? { action: 'rename', paths: selected, destination: name }
-                  : { action: editing, paths: [childPath(path, name)] }
+                editing === 'extract'
+                  ? { action: editing, paths: selected, destination: childPath(path, name) }
+                  : editing === 'rename'
+                    ? { action: 'rename', paths: selected, destination: name }
+                    : { action: editing, paths: [childPath(path, name)] }
               )
             }}
           >
@@ -462,6 +526,7 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
               <FileTable
                 rows={rows}
                 writable={writable}
+                canSelect={!!canWrite}
                 busy={busy}
                 selected={selected}
                 select={(paths) => {
@@ -555,7 +620,7 @@ export function DirectoryPage({ workspace: w, close }: { workspace: Identity; cl
           file={file}
           offsets={offsets}
           setOffset={setOffset}
-          writable={writable}
+          writable={!!canWrite && !file.readonly}
           select={(next) => {
             open(parentPath(next.path))
             setFile(next)

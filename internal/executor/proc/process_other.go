@@ -69,3 +69,5 @@ func killProcessTree(pid int) error {
 	}
 	return nil
 }
+
+func applySharedGID(_ *exec.Cmd, _ uint32) {}

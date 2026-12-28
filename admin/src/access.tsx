@@ -20,6 +20,7 @@ import {
   bytes,
   short,
 } from './ui'
+import { DirectoryPage } from './directory'
 import { GroupDialog } from './access/group-dialog'
 import { TokenGrantDialog } from './access/token-dialog'
 import { RotateTokenDialog } from './access/rotate-dialog'
@@ -76,6 +77,12 @@ function AccessPanel({ hash }: { hash: string }) {
   const { session, can, isSuperadmin } = useAuth()
   const { group: selectedGroup, groups: cachedGroups } = useGroupScope()
 
+  const [library, setLibrary] = useState('')
+  const manageAssets =
+    isSuperadmin ||
+    (session.token_role === 'group_admin' &&
+      (!session.namespaces?.length || session.namespaces.includes('*')))
+  useEffect(() => setLibrary(''), [hash])
   const canGroups = can('groups.read')
   const canTokens = can('tokens.read')
   const canAudit = can('audit.read')
@@ -215,10 +222,15 @@ function AccessPanel({ hash }: { hash: string }) {
       {
         header: t('操作', 'Actions'),
         id: 'actions',
-        size: 180,
+        size: 258,
         enableHiding: false,
         cell: ({ row: { original: g } }) => (
           <div className="flex flex-wrap items-center gap-3">
+            {manageAssets && (
+              <Button variant="link" size="link" onClick={() => setLibrary(g.name)}>
+                {t('共享目录', 'Shared files')}
+              </Button>
+            )}
             {can('tokens.write') && (
               <Button variant="link" size="link" onClick={() => setCreatingTokenForGroup(g.name)}>
                 {t('签发令牌', 'Issue token')}
@@ -244,7 +256,7 @@ function AccessPanel({ hash }: { hash: string }) {
         ),
       },
     ],
-    [can, t]
+    [can, manageAssets, t]
   )
 
   const tokenColumns = useMemo<ColumnDef<Token>[]>(
@@ -406,6 +418,14 @@ function AccessPanel({ hash }: { hash: string }) {
     </div>
   )
 
+  if (library && manageAssets && canGroups && tab === 'groups')
+    return (
+      <DirectoryPage
+        key={library}
+        workspace={{ shared: true, group: library }}
+        close={() => setLibrary('')}
+      />
+    )
   if (hash === '#audit' && canAudit)
     return (
       <>

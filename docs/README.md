@@ -2,6 +2,7 @@
 
 ## Integrate an agent
 
+- [Group shared directories and read-only workspace mounts](shared-directories.md)
 - [HTTP API](api.md) and [agent protocols and SDKs](agent-api.md)
 - [Agent 文件读写与命令执行](agent-file-operations.zh-CN.md)
 - [Linux tools and image variants](toolchain.md)

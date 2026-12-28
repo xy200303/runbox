@@ -120,3 +120,9 @@ func missingCapabilities() []string {
 	}
 	return parseMissingCapabilities(string(data))
 }
+
+func applySharedGID(cmd *exec.Cmd, gid uint32) {
+	if gid != 0 && cmd.SysProcAttr != nil && cmd.SysProcAttr.Credential != nil {
+		cmd.SysProcAttr.Credential.Groups = []uint32{gid}
+	}
+}

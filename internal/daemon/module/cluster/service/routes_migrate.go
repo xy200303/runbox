@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
-
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/cluster/dto"
@@ -212,6 +211,15 @@ func (c *Controller) ResolveWithOptions(ctx context.Context, parent authcontract
 	required := opts.RequiredFeatures
 	if len(required) > 64 {
 		return route, sandbox.BadRequest("too many feature requirements")
+	}
+	if c.assets != nil {
+		group := id.Group
+		if group == "" {
+			group = authcontract.DefaultGroup
+		}
+		if c.assets.HasMounts(group) && !slices.Contains(required, "group_mounts") {
+			required = append(slices.Clone(required), "group_mounts")
+		}
 	}
 	if opts.Isolation != "" && !sandbox.ValidIsolation(opts.Isolation) {
 		return route, sandbox.BadRequest("isolation must be shared, dedicated or ephemeral")

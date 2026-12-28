@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/daemon/infrastructure/cache"
+	assetscontract "github.com/xy200303/runbox/internal/daemon/module/assets/contract"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"github.com/xy200303/runbox/internal/executor/proc"
@@ -45,6 +46,7 @@ type workspaceRoot struct {
 }
 
 type Options struct {
+	Assets      assetscontract.Views
 	Runner      config.Runner
 	VolumeID    string
 	PingState   func(context.Context) error
@@ -56,6 +58,7 @@ type Options struct {
 }
 
 type Service struct {
+	assets         assetscontract.Views
 	opts           config.Runner
 	volumeID       string
 	pingState      func(context.Context) error
@@ -90,6 +93,7 @@ func Open(opts Options) (*Service, error) {
 	}
 	fp := fileops.NewPool()
 	s := &Service{
+		assets:         opts.Assets,
 		opts:           opts.Runner,
 		volumeID:       opts.VolumeID,
 		pingState:      opts.PingState,
@@ -103,6 +107,19 @@ func Open(opts Options) (*Service, error) {
 		workspacesRoot: filepath.Join(root, "workspaces"),
 		stateRoot:      filepath.Join(root, "state"),
 		transferKey:    []byte(rand.Text() + rand.Text()),
+	}
+	if opts.Assets != nil && opts.Identities != nil {
+		fp.ResolveView = func(dir string) (workspace.View, error) {
+			key := filepath.Base(dir)
+			if !sandbox.ValidKey(key) {
+				return workspace.View{}, sandbox.Forbidden("invalid workspace")
+			}
+			v, err := opts.Assets.View(opts.Identities.LookupGroup(key))
+			if err == nil && len(v.Targets) > 0 {
+				err = v.CheckConflicts(dir)
+			}
+			return v, err
+		}
 	}
 	execSvc, err := execservice.Open(opts.Runner, execservice.Options{
 		TenantMode:  execservice.TenantMulti,
@@ -344,6 +361,13 @@ func (s *Service) locateWorkspace(ctx context.Context, c caller.Caller, create b
 	if s.moving(key) {
 		return "", 0, nil, migrationBusy()
 	}
+	if !create && s.assets != nil {
+		v, err := s.assets.View(c.Group())
+		if err != nil {
+			return "", 0, nil, err
+		}
+		create = len(v.Targets) > 0
+	}
 	if !create {
 		if _, ok := s.roots.Load(key); !ok {
 			return "", 0, nil, sandbox.NotFound("workspace not found")
@@ -380,6 +404,13 @@ func (s *Service) PrepareHostIdentity(ctx context.Context, id sandbox.Identity, 
 		return contract.HostIdentity{}, migrationBusy()
 	}
 	budget := s.admission.EffectiveBudget(key, c.Namespace())
+	if !create && s.assets != nil {
+		v, err := s.assets.View(c.Group())
+		if err != nil {
+			return contract.HostIdentity{}, err
+		}
+		create = len(v.Targets) > 0
+	}
 	if !create {
 		if _, ok := s.roots.Load(key); !ok {
 			return contract.HostIdentity{}, sandbox.NotFound("workspace not found")

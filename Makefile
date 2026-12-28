@@ -43,6 +43,7 @@ test-integration:
 		$(TEST_IMAGE) -- python3 - < tests/integration/test_runbox.py
 
 test-storage:
+	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_shared.py
 	TEST_IMAGE=$(TEST_IMAGE) python tests/integration/test_storage.py
 
 SOAK_SECONDS ?= 45

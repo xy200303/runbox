@@ -66,13 +66,17 @@ func ValidateOperation(op sandbox.FileOperation) error {
 // Each selected item has its own outcome. A failure never rolls back a
 // different user's write, and a destination is never overwritten.
 func Manage(dir string, op sandbox.FileOperation, limit int64) ([]sandbox.FileOutcome, error) {
+	return manage(dir, op, limit, View{})
+}
+
+func manage(dir string, op sandbox.FileOperation, limit int64, view View) ([]sandbox.FileOutcome, error) {
 	if err := ValidateOperation(op); err != nil {
 		return nil, err
 	}
 	result := make([]sandbox.FileOutcome, 0, len(op.Paths))
 	for _, rel := range op.Paths {
 		outcome := sandbox.FileOutcome{Path: rel}
-		err := manageOne(dir, rel, op, &limit)
+		err := manageOne(dir, rel, op, &limit, view)
 		var apiErr *sandbox.Error
 		switch {
 		case err == nil:
@@ -92,11 +96,11 @@ func Manage(dir string, op sandbox.FileOperation, limit int64) ([]sandbox.FileOu
 	return result, nil
 }
 
-func manageOne(dir, rel string, op sandbox.FileOperation, left *int64) error {
+func manageOne(dir, rel string, op sandbox.FileOperation, left *int64, view View) error {
 	if op.Action == "delete" {
 		return Remove(dir, rel)
 	}
-	parent, name, err := fileParent(dir, rel, false)
+	parent, name, err := fileParent(view.Base(dir, rel), rel, false)
 	if err != nil {
 		return err
 	}
@@ -192,7 +196,7 @@ func copyEntry(src *os.Root, name string, dst *os.Root, to string, left *int64, 
 		if file.Size() > *left {
 			return sandbox.TooLarge("copy exceeds workspace upload limit")
 		}
-		return copyToNew(dst, to, f, file.Mode(), left)
+		return copyToNew(dst, to, f, file.Mode()|0600, left)
 	}
 	if !info.IsDir() || depth >= 128 {
 		return sandbox.BadRequest("unsupported directory entry")

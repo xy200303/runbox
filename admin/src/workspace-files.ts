@@ -1,7 +1,10 @@
-import { useAdmin, request } from './api'
+import { useAdmin, request, ApiError } from './api'
 import type { Identity } from './types'
 
+export type FileLocation = (Identity & { shared?: false }) | { shared: true; group: string }
 export interface Entry {
+  readonly?: boolean
+  mounted?: boolean
   name: string
   path: string
   is_dir: boolean
@@ -11,7 +14,7 @@ export interface Entry {
 }
 
 export type Operation = {
-  action: 'mkdir' | 'create' | 'rename' | 'move' | 'copy' | 'delete'
+  action: 'mkdir' | 'create' | 'rename' | 'move' | 'copy' | 'delete' | 'extract'
   paths: string[]
   destination?: string
 }
@@ -22,10 +25,21 @@ export const parentPath = (path: string) => path.split('/').slice(0, -1).join('/
 export const childPath = (path: string, name: string) => (path ? path + '/' + name : name)
 
 export function fileURL(
-  w: Identity,
+  w: FileLocation,
   resource: 'files' | 'transfers' | 'text',
   params: Record<string, string> = {}
 ) {
+  if (w.shared) {
+    const suffix = resource === 'files' ? '' : resource === 'text' ? '/text' : '/file'
+    return (
+      'groups/' +
+      encodeURIComponent(w.group) +
+      '/shared' +
+      suffix +
+      '?' +
+      new URLSearchParams(params)
+    )
+  }
   return (
     'identities/' +
     w.identity_hash +
@@ -40,8 +54,8 @@ export function fileURL(
   )
 }
 
-export function useFolder(w: Identity, path: string, offset: number) {
-  return useAdmin<{ entries: Entry[]; next?: number }>(
+export function useFolder(w: FileLocation, path: string, offset: number) {
+  return useAdmin<{ entries: Entry[]; next?: number; readonly?: boolean }>(
     fileURL(w, 'files', { path, offset: String(offset) })
   )
 }
@@ -54,11 +68,12 @@ export function sortedEntries(rows: Entry[] = []) {
   )
 }
 
-export async function operate(w: Identity, op: Operation) {
+export async function operate(w: FileLocation, op: Operation) {
   return (await request<{ results: Outcome[] }>(fileURL(w, 'files'), 'POST', op)).results
 }
 
-async function presign(w: Identity, method: 'GET' | 'PUT', path: string) {
+async function presign(w: FileLocation, method: 'GET' | 'PUT', path: string) {
+  if (w.shared) return '/admin/v1/' + fileURL(w, 'transfers', { path })
   const { url } = await request<{ url: string }>(fileURL(w, 'transfers'), 'POST', { method, path })
   if (url.startsWith('/admin/v1/path?')) return url
   const worker = new URL(url)
@@ -74,7 +89,7 @@ async function presign(w: Identity, method: 'GET' | 'PUT', path: string) {
   return worker.href
 }
 
-export async function download(w: Identity, row: Entry) {
+export async function download(w: FileLocation, row: Entry) {
   const link = document.createElement('a')
   link.href = await presign(w, 'GET', row.path)
   link.download = row.name
@@ -83,8 +98,16 @@ export async function download(w: Identity, row: Entry) {
   link.click()
 }
 
-export async function upload(w: Identity, path: string, file: File): Promise<Outcome> {
+export async function upload(w: FileLocation, path: string, file: File): Promise<Outcome> {
   const rel = childPath(path, file.name)
+  if (w.shared) {
+    try {
+      await request(fileURL(w, 'transfers', { path: rel, create_only: 'true' }), 'PUT', file)
+      return { path: rel }
+    } catch (e) {
+      return { path: rel, error: e instanceof ApiError && e.status === 409 ? 'exists' : 'failed' }
+    }
+  }
   const url = await presign(w, 'PUT', rel)
   const response = await fetch(url, {
     method: 'PUT',

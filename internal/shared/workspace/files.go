@@ -154,6 +154,9 @@ func List(workspace, relPath string) ([]sandbox.ListEntry, error) {
 		if err != nil {
 			continue
 		}
+		if ManagedMetadata(entry.Name(), entryInfo) {
+			continue
+		}
 		rel := entry.Name()
 		if cleanPath != "." {
 			rel = path.Join(cleanPath, entry.Name())

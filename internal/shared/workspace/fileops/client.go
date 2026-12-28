@@ -59,7 +59,7 @@ func launch(key owner) (*process, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	wait, err := spawn(ctx, key.dir, key.uid, key.group, in, out)
+	wait, err := spawn(ctx, key.dir, key.uid, key.group, key.gid, in, out)
 	if err != nil {
 		cancel()
 		in.Close()
@@ -75,7 +75,17 @@ func (p *Pool) Start(ctx context.Context, dir string, uid int, req Request, body
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	proc, err := p.take(owner{dir: dir, uid: uid, group: req.Group})
+	if req.Op != Initialize && req.Op != Outputs && p.ResolveView != nil {
+		v, err := p.View(dir)
+		if err != nil {
+			return nil, err
+		}
+		req.View = v
+		if err = req.checkMount(); err != nil {
+			return nil, err
+		}
+	}
+	proc, err := p.take(owner{dir: dir, uid: uid, group: req.Group, gid: req.View.GID})
 	if err != nil {
 		return nil, err
 	}

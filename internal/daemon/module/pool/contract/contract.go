@@ -13,6 +13,8 @@ import (
 
 // SpacePoolSpec carries optional per-group container pool overrides derived from GroupSpec.
 type SpacePoolSpec struct {
+	Group       string
+	HasMounts   bool
 	PoolKey     string
 	SpaceRoot   string
 	Image       string

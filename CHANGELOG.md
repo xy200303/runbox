@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Manage shared group files and read-only workspace mounts in Admin or through the Go, Python and Node.js SDKs. Publish whole folders or share individual subfolders alongside private user files. Workers verify changed files before activating them.
+
 ## 0.6.10 — 2026-12-28
 
 - Close live Admin event streams when the daemon begins shutting down so an open dashboard no longer delays upgrades. Active commands and transfers retain their normal shutdown window.

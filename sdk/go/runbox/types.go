@@ -291,11 +291,14 @@ type WorkspaceTransfer struct {
 
 // DirectoryPage contains one level of names and metadata in filesystem order.
 type DirectoryPage struct {
-	Entries []ListEntry `json:"entries"`
-	Next    int         `json:"next,omitempty"`
+	ReadOnly bool        `json:"readonly,omitempty"`
+	Entries  []ListEntry `json:"entries"`
+	Next     int         `json:"next,omitempty"`
 }
 
 type ListEntry struct {
+	Mounted  bool   `json:"mounted,omitempty"`
+	ReadOnly bool   `json:"readonly,omitempty"`
 	IsLink   bool   `json:"is_link,omitempty"`
 	Name     string `json:"name"`
 	Path     string `json:"path"`

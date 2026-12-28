@@ -15,6 +15,7 @@ import (
 // RunTerminal creates a fresh session with a controlling tty.
 func RunTerminal(ctx context.Context, spec Spec, cols, rows uint16, input <-chan TerminalInput, ready func() error, output io.Writer) (int, error) {
 	cmd := commandFor(spec.UID, spec.UID > 0, spec.Dir, spec.Command, append(spec.mirrorEnv(), "TERM=xterm-256color"))
+	applySharedGID(cmd, spec.SharedGID)
 	cmd.SysProcAttr.Setpgid = false
 	master, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
 	if err != nil {

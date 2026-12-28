@@ -7,13 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
-	"github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/xy200303/runbox/internal/daemon/module/transfer/contract"
 	"github.com/xy200303/runbox/internal/executor/proc"
 	"github.com/xy200303/runbox/internal/shared/caller"
 	"github.com/xy200303/runbox/internal/shared/workspace"
@@ -154,6 +153,9 @@ func (s *Service) ExportWorkspaceTar(ctx context.Context, x contract.Migration, 
 		if err != nil {
 			return err
 		}
+		if workspace.ManagedMetadata(rel, info) || workspace.RegisteredLink(dir, rel, info) {
+			return nil
+		}
 		// A successful move retires the source. Never silently omit an
 		// entry the receiving workspace cannot restore.
 		if !info.IsDir() && !info.Mode().IsRegular() {
@@ -291,6 +293,9 @@ func extractWorkspace(ctx context.Context, in io.Reader, dir string, diskUID int
 		norm, normErr := sandbox.NormalizeRel(clean)
 		if normErr != nil {
 			return total, normErr
+		}
+		if workspace.Reserved(norm) {
+			return total, sandbox.BadRequest("invalid workspace metadata")
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:

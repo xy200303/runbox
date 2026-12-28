@@ -14,6 +14,8 @@ import (
 
 	"github.com/xy200303/runbox/internal/daemon/infrastructure/cache"
 	"github.com/xy200303/runbox/internal/daemon/infrastructure/database"
+	assetsmodel "github.com/xy200303/runbox/internal/daemon/module/assets/model"
+	assetsservice "github.com/xy200303/runbox/internal/daemon/module/assets/service"
 	authcontract "github.com/xy200303/runbox/internal/daemon/module/auth/contract"
 	authmodel "github.com/xy200303/runbox/internal/daemon/module/auth/model"
 	authservice "github.com/xy200303/runbox/internal/daemon/module/auth/service"
@@ -99,7 +101,22 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	cfg.ReadOnlyToken = ""
 
+	var assetStore assetsservice.Store
+	if cfg.Role != config.Worker {
+		assetStore, err = assetsmodel.New(dbStore.DB())
+		if err != nil {
+			return fmt.Errorf("initialize asset store: %w", err)
+		}
+	}
+	assets, err := assetsservice.Open(ctx, cfg.Root, assetStore, policySvc.Admission(), cfg.Runner.MaxUploadBytes)
+	if err != nil {
+		return fmt.Errorf("initialize shared directories: %w", err)
+	}
+	if tokens != nil {
+		tokens.SetGroupDeletionCheck(assets.BeginDelete)
+	}
 	hostSvc, err := transferservice.Open(transferservice.Options{
+		Assets:     assets,
 		Runner:     cfg.Runner,
 		VolumeID:   dbStore.VolumeID(),
 		PingState:  dbStore.Ping,
@@ -133,10 +150,14 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 	cfg.Token = ""
 
+	if ctrl != nil {
+		ctrl.SetAssets(assets)
+	}
 	var poolMgr *poolservice.Manager
 	var poolContract poolcontract.Manager
 	if cfg.Pool.Enabled {
 		poolMgr, err = poolservice.Open(poolservice.Options{
+			Assets:        assets,
 			PoolConfig:    cfg.Pool,
 			WorkspacesDir: hostSvc.WorkspacesDir(),
 			Logger:        logger,
@@ -149,6 +170,7 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	}
 
 	app := router.New(router.Dependencies{
+		Assets:     assets,
 		Config:     cfg,
 		Cache:      ephemeral,
 		Tokens:     tokens,
@@ -194,6 +216,7 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		worker.SetAssets(assets, logger)
 		app.BindWorker(worker)
 	}
 	cfg.JoinToken = ""

@@ -129,6 +129,9 @@ func Open(opts config.Runner, mode Options, logger *slog.Logger) (*Service, erro
 		fp = fileops.NewPool()
 		ownsFiles = true
 	}
+	if mode.Locator == nil && os.Getenv("RUNBOX_SHARED_MOUNT") == "1" {
+		fp.ResolveView = workspace.ContainerView
+	}
 	s := &Service{
 		opts:           opts,
 		log:            logger,
@@ -250,6 +253,9 @@ func (s *Service) adoptExistingStateless(c caller.Caller) error {
 		return err
 	}
 	dir := s.workspaceDir(c.Key())
+	if err := workspace.InitDesktopBind(dir, uid); err != nil {
+		return err
+	}
 	if err := workspace.VerifyRoot(dir, uid); err != nil {
 		return err
 	}
@@ -272,6 +278,9 @@ func (s *Service) prepareStateless(c caller.Caller) (string, int, error) {
 		return "", 0, err
 	}
 	dir := s.workspaceDir(c.Key())
+	if err := workspace.InitDesktopBind(dir, uid); err != nil {
+		return "", 0, err
+	}
 	var fresh bool
 	if s.tenantMode == TenantSingle {
 		fresh, err = workspace.EnsureSingleRoot(dir, uid)

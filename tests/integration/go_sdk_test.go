@@ -25,6 +25,29 @@ func TestLiveSDK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	group := admin.Group("default")
+	shared := group.Shared()
+	if err := shared.EnsureDir(ctx, "library/go"); err != nil {
+		t.Fatal(err)
+	}
+	if err := shared.WriteText(ctx, "library/go/SKILL.md", "Go"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := shared.ReadText(ctx, "library/go/SKILL.md"); err != nil || got != "Go" {
+		t.Fatal(got, err)
+	}
+	if err := group.EnsureMount(ctx, sandbox.Mount{Source: "library", Target: "skills", Mode: sandbox.MountChildren}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := group.ListMounts(ctx); err != nil || len(rules) != 1 || !rules[0].ReadOnly {
+		t.Fatal(rules, err)
+	}
+	if err := group.DeleteMount(ctx, "skills"); err != nil {
+		t.Fatal(err)
+	}
+	if err := shared.Remove(ctx, "library"); err != nil {
+		t.Fatal(err)
+	}
 	if spec, err := admin.OpenAPI(ctx); err != nil || !strings.Contains(string(spec), "openapi") {
 		t.Fatal("openapi", err)
 	}

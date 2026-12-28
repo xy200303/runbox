@@ -369,6 +369,31 @@ try {
     console.log('standalone namespace, task stop, settings and rollback passed')
   }
   await nav('分组与令牌')
+  await page.getByRole('button', { name: '共享目录', exact: true }).first().click()
+  await heading('共享目录')
+  await click('新建文件夹')
+  await page.locator('#entry-name').fill('builtin')
+  await click('确定', page.getByRole('region', { name: '文件管理', exact: true }))
+  await click('builtin')
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'SKILL.md',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Shared skill'),
+  })
+  await click('SKILL.md')
+  await page.locator('.monaco-editor .view-lines').first().waitFor()
+  await click('返回目录', dlg)
+  await click('挂载当前目录')
+  await page.getByLabel('工作区内路径').fill('skills')
+  await click('保存挂载')
+  await page.getByText('./skills', { exact: true }).waitFor()
+  await screen('shared-files')
+  await click('停用')
+  await click('启用')
+  await click('移除')
+  await click('移除挂载', dlg)
+  await page.getByText('./skills', { exact: true }).waitFor({ state: 'detached' })
+  await click('返回分组')
   await click('新建业务分组')
   await dlg.locator('#group-name').fill('bi-test')
   await click('创建分组并签发令牌', dlg)

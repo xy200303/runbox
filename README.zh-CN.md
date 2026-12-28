@@ -126,6 +126,10 @@ res = agent_box.exec("python3 run_task.py", secrets={"OPENAI_API_KEY": "sk-live-
 rotated = admin.rotate_token(issued["id"], grace_seconds=3600)
 ```
 
+### 给整个分组共享内置技能
+
+进入 **Admin → 分组与令牌 → 业务分组 → 共享目录**。把 `builtin` 挂到 `skills`，选择“只挂载一级子目录”。用户能读取共享的 `skills/report`，也能在旁边创建自己的技能。平台可以通过 `AdminClient` 自动配置。参见[配置步骤与三套 SDK 示例](docs/shared-directories.md)。此功能需要从当前源码构建，已发布的 v0.6.10 安装包尚未包含。
+
 ## 接入 Agent 与 SDK
 
 | 语言 | 安装 | 流式上传 / 下载 |

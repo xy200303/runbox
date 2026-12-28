@@ -22,11 +22,15 @@ export async function request<T>(
   const session = cache.getQueryData<Session>(['session'])
   if (login) headers.set('Authorization', 'Bearer ' + login)
   else if (method !== 'GET' && session) headers.set('X-CSRF-Token', session.csrf_token)
-  if (payload !== undefined) headers.set('Content-Type', 'application/json')
+  if (payload !== undefined)
+    headers.set(
+      'Content-Type',
+      payload instanceof Blob ? 'application/octet-stream' : 'application/json'
+    )
   const response = await fetch('/admin/v1/' + path, {
     method,
     headers,
-    body: JSON.stringify(payload),
+    body: payload instanceof Blob ? payload : JSON.stringify(payload),
     signal,
     redirect: 'error',
     cache: 'no-store',

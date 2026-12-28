@@ -168,6 +168,9 @@ class AdminClient:
             payload["identity_hash"] = identity_hash
         return self._http._json("POST", _node_path(source_node_id) + "/migrate", payload)
 
+    def group(self, name: str) -> GroupAdmin:
+        return GroupAdmin(self._http, _group_path(name))
+
     def list_groups(self) -> List[Dict[str, Any]]:
         return self._http._json("GET", "/admin/v1/groups")["groups"]
 
@@ -506,3 +509,78 @@ class AdminClient:
         if not re.fullmatch(r"(?:node_[a-zA-Z0-9_-]{1,123}\.[0-9a-f]{64}\.)?[0-9a-f]{32}", task_id):
             raise ValueError("invalid task id")
         return self._http._json("POST", "/admin/v1/tasks/" + task_id + "/stop")
+
+
+class GroupAdmin:
+    """Manage a group's files and read-only workspace mounts on the controller."""
+
+    def __init__(self, client: Client, base: str) -> None:
+        self._http = client
+        self._base = base
+        self.shared = SharedDirectory(client, base + "/shared")
+
+    def list_mounts(self) -> List[Dict[str, Any]]:
+        return self._http._json("GET", self._base + "/mounts")["mounts"]
+
+    def ensure_mount(
+        self, source: str, target: str, mode: str = "directory", *, disabled: bool = False,
+    ) -> None:
+        self._http._json("PUT", self._base + "/mounts", {
+            "source": source, "target": target, "mode": mode, "readonly": True, "disabled": disabled,
+        })
+
+    def delete_mount(self, target: str) -> None:
+        self._http._json("DELETE", self._base + "/mounts?" + urllib.parse.urlencode({"target": target}))
+
+
+class SharedDirectory:
+    def __init__(self, client: Client, base: str) -> None:
+        self._http = client
+        self._base = base
+
+    def list(self, path: str = "", offset: int = 0) -> Dict[str, Any]:
+        query = urllib.parse.urlencode({"path": path, "offset": offset})
+        return self._http._json("GET", self._base + "?" + query)
+
+    def manage(self, action: str, paths: Sequence[str], destination: str = "") -> List[Dict[str, Any]]:
+        return self._http._json("POST", self._base, {
+            "action": action, "paths": list(paths), "destination": destination,
+        })["results"]
+
+    def _single(self, action: str, path: str, destination: str = "") -> None:
+        result, = self.manage(action, [path], destination)
+        if result.get("error"):
+            raise RunboxError(409, result["error"], "shared file operation failed")
+
+    def ensure_dir(self, path: str) -> None:
+        self._single("ensure_dir", path)
+
+    def mkdir(self, path: str) -> None:
+        self._single("mkdir", path)
+
+    def extract(self, archive: str, destination: str) -> None:
+        self._single("extract", archive, destination)
+
+    def remove(self, path: str) -> None:
+        self._single("delete", path)
+
+    def _file(self, path: str) -> str:
+        return self._base + "/file?" + urllib.parse.urlencode({"path": path})
+
+    def upload(self, path: str, source: Union[bytes, BinaryIO, Iterable[bytes]]) -> None:
+        headers = self._http._headers(None, {"Content-Type": "application/octet-stream"})
+        self._http._request("PUT", self._file(path), headers=headers, body=source)
+
+    def download(self, path: str, chunk_size: int = 65536) -> Iterator[bytes]:
+        response = self._http._request("GET", self._file(path), headers=self._http._headers(None), stream=True)
+        try:
+            yield from response.stream(chunk_size)
+        finally:
+            response.close()
+            response.release_conn()
+
+    def write_text(self, path: str, content: str) -> None:
+        self.upload(path, content.encode("utf-8"))
+
+    def read_text(self, path: str) -> str:
+        return b"".join(self.download(path)).decode("utf-8")

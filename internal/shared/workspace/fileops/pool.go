@@ -6,12 +6,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/xy200303/runbox/internal/shared/workspace"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 // A worker never changes its working directory or credentials. Both fields
 // matter because a UID can be recycled and development hosts share a UID.
 type owner struct {
+	gid   uint32
 	group string
 	dir   string
 	uid   int
@@ -38,9 +40,10 @@ type idleProcess struct {
 }
 
 type Pool struct {
-	mu     sync.Mutex
-	idle   map[*idleProcess]struct{}
-	closed bool
+	ResolveView func(string) (workspace.View, error)
+	mu          sync.Mutex
+	idle        map[*idleProcess]struct{}
+	closed      bool
 }
 
 // Idle cache size only affects reuse. Active requests are admitted exclusively

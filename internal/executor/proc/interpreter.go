@@ -161,6 +161,7 @@ func StartInterpreter(spec Spec, language string) (*Interpreter, error) {
 		return nil, err
 	}
 	template := commandFor(spec.UID, spec.UID > 0, spec.Dir, "", spec.mirrorEnv())
+	applySharedGID(template, spec.SharedGID)
 	cmd := exec.Command(path, args...)
 	cmd.Dir, cmd.Env, cmd.SysProcAttr = template.Dir, template.Env, template.SysProcAttr
 	source, in, err := os.Pipe()

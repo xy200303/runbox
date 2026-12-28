@@ -98,6 +98,17 @@ def verify_python(base, token):
 
 def verify_admin(base, env):
     with AdminClient(env["RUNBOX_ADMIN_URL"], env["RUNBOX_ADMIN_TOKEN"]) as admin:
+        group = admin.group("default")
+        group.shared.ensure_dir("python/中文")
+        group.shared.write_text("python/中文/SKILL.md", "工具")
+        assert group.shared.read_text("python/中文/SKILL.md") == "工具"
+        assert group.shared.list("python")["entries"][0]["name"] == "中文"
+        group.ensure_mount("python", "skills", "children")
+        assert group.list_mounts()[0]["readonly"]
+        with Client(base, env["RUNBOX_ADMIN_TOKEN"], "python") as user:
+            assert user.read_text("skills/中文/SKILL.md")["content"] == "工具"
+        group.delete_mount("skills")
+        group.shared.remove("python")
         spec = admin.openapi()
         assert spec["openapi"] == "3.1.0"
         transfer = spec["paths"]["/identities/{hash}/transfers"]["post"]

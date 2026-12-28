@@ -21,7 +21,7 @@ func VerifyRoot(dir string, uid int) error {
 	if !info.IsDir() {
 		return fmt.Errorf("invalid workspace directory")
 	}
-	if uid > 0 && statUID(info) != uid {
+	if uid > 0 && statUID(info) != uid && !guarded(info, uid) {
 		return ErrOwner
 	}
 	return nil
@@ -63,7 +63,7 @@ func EnsureSingleRoot(dir string, uid int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if uid > 0 && statUID(info) != uid {
+	if uid > 0 && statUID(info) != uid && !guarded(info, uid) {
 		if len(entries) != 0 {
 			return false, ErrOwner
 		}

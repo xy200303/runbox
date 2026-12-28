@@ -21,3 +21,7 @@ With an HTTPS Server origin and a token, `Client` discovers `features.routes` au
 - `sdk/python` and `sdk/node` are published independently to PyPI and npm from `.github/workflows/release.yml`.
 
 See [initialization examples in all three languages](https://runbox.xyun.dev/en/guide/clients), [Spaces & tokens](https://runbox.xyun.dev/en/guide/tokens), and [Browser presigned uploads](https://runbox.xyun.dev/en/guide/transfers).
+
+## Group shared folders
+
+Use `AdminClient.Group(name).Shared()` in Go, `admin.group(name).shared` in Python and Node.js, and the group's `EnsureMount`, `ensure_mount` or `ensureMount` to publish. The regular `Client` reads mounted paths in its workspace. [See three examples, permissions and sync behavior](../docs/shared-directories.md).

@@ -25,6 +25,8 @@ func serveOne(dir string, in io.Reader, out io.Writer) bool {
 	}
 	var result Result
 	var err error
+	origin := dir
+	dir = req.View.Base(dir, req.Path)
 	switch req.Op {
 	case Initialize:
 		err = workspace.InitDirs(dir)
@@ -43,11 +45,11 @@ func serveOne(dir string, in io.Reader, out io.Writer) bool {
 		if req.Operation == nil {
 			return false
 		}
-		result.Outcomes, err = workspace.Manage(dir, *req.Operation, req.Limit)
+		result.Outcomes, err = req.View.Manage(origin, *req.Operation, req.Limit)
 	case EditorText:
 		result.Content, err = workspace.EditorText(dir, req.Path, req.Content, req.Limit)
 	case Browse:
-		result.Directory, err = workspace.Browse(dir, req.Path, req.Offset)
+		result.Directory, err = req.View.Browse(dir, req.Path, req.Offset)
 	case List:
 		result.Entries, err = workspace.List(dir, req.Path)
 	case Remove:
@@ -91,7 +93,7 @@ func serveOne(dir string, in io.Reader, out io.Writer) bool {
 		}
 	case Archive:
 		var files []workspace.BatchFile
-		files, err = workspace.BatchFiles(context.Background(), dir, req.Paths, req.MaxFiles, req.Limit)
+		files, err = workspace.BatchViewFiles(context.Background(), origin, req.Paths, req.MaxFiles, req.Limit, req.View)
 		if err == nil {
 			for _, f := range files {
 				r, e := f.Open()
@@ -121,7 +123,7 @@ func serveOne(dir string, in io.Reader, out io.Writer) bool {
 	default:
 		err = sandbox.BadRequest("unknown workspace operation")
 	}
-	if err != nil {
+	if err = req.decorate(&result, err); err != nil {
 		result = failure(err)
 	}
 	return send(out, result) == nil && err == nil

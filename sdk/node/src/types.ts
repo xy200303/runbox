@@ -126,6 +126,8 @@ export interface ExecResult {
 }
 
 export interface ListEntry {
+  readonly?: boolean
+  mounted?: boolean
   is_link?: boolean
   name: string
   path: string

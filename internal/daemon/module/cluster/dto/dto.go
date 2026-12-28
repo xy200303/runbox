@@ -108,6 +108,7 @@ type Report struct {
 }
 
 type Policy struct {
+	Assets     map[string]string `json:"assets,omitempty"`
 	PriorKey   []byte            `json:"prior_key,omitempty"`
 	PriorUntil time.Time         `json:"prior_until,omitzero"`
 	Probes     []Probe           `json:"probes,omitempty"`

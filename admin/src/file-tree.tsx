@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { useUI } from './ui'
-import type { Identity } from './types'
+import type { FileLocation } from './workspace-files'
 import { sortedEntries, useFolder, type Entry, type Offsets } from './workspace-files'
 
 export function FileIcon({ entry, open = false }: { entry: Entry; open?: boolean }) {
@@ -32,7 +32,7 @@ export function FileIcon({ entry, open = false }: { entry: Entry; open?: boolean
 }
 
 interface Props {
-  workspace: Identity
+  workspace: FileLocation
   selected: string
   select: (entry: Entry) => void
   offsets: Offsets

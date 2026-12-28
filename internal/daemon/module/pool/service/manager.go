@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	assetscontract "github.com/xy200303/runbox/internal/daemon/module/assets/contract"
 	"github.com/xy200303/runbox/internal/daemon/module/pool/contract"
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/config"
@@ -25,6 +26,7 @@ type SpacePoolSpec = contract.SpacePoolSpec
 type DispatchRequest = contract.DispatchRequest
 
 type containerOverrides struct {
+	group    string
 	image    string
 	cpus     float64
 	memoryMB int64
@@ -63,6 +65,7 @@ type dedicatedSlot struct {
 
 // Options configures the host container pool manager.
 type Options struct {
+	Assets          assetscontract.Pool
 	PoolConfig      config.Pool
 	WorkspacesDir   string
 	EphemeralDir    string
@@ -266,6 +269,18 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request, req Dispatch
 	var release func()
 	var err error
 
+	if m.opts.Assets != nil {
+		view, e := m.opts.Assets.View(req.Group)
+		if e != nil {
+			writePoolError(w, e)
+			return
+		}
+		req.Space.HasMounts = len(view.Targets) > 0
+		req.Space.Group = req.Group
+		if req.Group != "" && req.Group != "default" {
+			req.Space.PoolKey = "space:" + req.Group
+		}
+	}
 	tier := req.Isolation
 	if !sandbox.ValidIsolation(tier) {
 		tier = sandbox.IsolationShared

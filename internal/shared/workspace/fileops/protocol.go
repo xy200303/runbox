@@ -29,6 +29,7 @@ const (
 )
 
 type Request struct {
+	View       workspace.View
 	CreateOnly bool   `json:",omitempty"`
 	Group      string `json:"-"`
 	Op, Path   string

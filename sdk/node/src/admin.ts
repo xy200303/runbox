@@ -385,6 +385,10 @@ export class AdminClient extends HttpClient {
     return this.json('POST', nodePath(sourceNodeId) + '/migrate', migration)
   }
 
+  group(name: string): GroupAdmin {
+    return new GroupAdmin({ ...this.options, token: this.token }, name)
+  }
+
   async listGroups(): Promise<GroupInfo[]> {
     return (await this.json<{ groups: GroupInfo[] }>('GET', '/admin/v1/groups')).groups
   }
@@ -550,4 +554,88 @@ export class AdminClient extends HttpClient {
   async listAudit(options?: { group?: string }): Promise<AuditEvent[]> {
     return (await this.json<{ events: AuditEvent[] }>('GET', '/admin/v1/audit' + monitorQuery({ group: options?.group }))).events
   }
+}
+
+export interface Mount {
+  source: string
+  target: string
+  mode: 'directory' | 'children'
+  readonly: true
+  disabled?: boolean
+}
+
+export class GroupAdmin extends HttpClient {
+  private readonly base: string
+  readonly shared: SharedDirectory
+
+  constructor(options: AdminClientOptions, name: string) {
+    super(options)
+    this.base = groupPath(name)
+    this.shared = new SharedDirectory(options, name)
+  }
+
+  async listMounts(): Promise<Mount[]> {
+    return (await this.json<{ mounts: Mount[] }>('GET', this.base + '/mounts')).mounts
+  }
+
+  ensureMount(rule: Pick<Mount, 'source' | 'target'> & Partial<Mount>): Promise<void> {
+    return this.json('PUT', this.base + '/mounts', { mode: 'directory', ...rule, readonly: true })
+  }
+
+  deleteMount(target: string): Promise<void> {
+    return this.json('DELETE', this.base + '/mounts?target=' + encodeURIComponent(target))
+  }
+}
+
+export interface SharedOperation extends Omit<FileOperation, 'action'> {
+  action: FileOperation['action'] | 'ensure_dir' | 'extract'
+}
+
+export class SharedDirectory extends HttpClient {
+  private readonly base: string
+
+  constructor(options: AdminClientOptions, name: string) {
+    super(options)
+    this.base = groupPath(name) + '/shared'
+  }
+
+  list(path = '', offset = 0): Promise<{ entries: ListEntry[]; next?: number }> {
+    return this.json('GET', this.base + '?' + new URLSearchParams({ path, offset: String(offset) }))
+  }
+
+  async manage(op: SharedOperation): Promise<{ path: string; error?: string }[]> {
+    return (await this.json<{ results: { path: string; error?: string }[] }>('POST', this.base, op)).results
+  }
+
+  private async single(action: SharedOperation['action'], path: string, destination?: string): Promise<void> {
+    const [result] = await this.manage({ action, paths: [path], destination })
+    if (!result || result.error) throw new RunboxError(409, result?.error ?? 'invalid_result', 'shared file operation failed')
+  }
+
+  ensureDir(path: string) { return this.single('ensure_dir', path) }
+  mkdir(path: string) { return this.single('mkdir', path) }
+  extract(archive: string, destination: string) { return this.single('extract', archive, destination) }
+  remove(path: string) { return this.single('delete', path) }
+
+  private file(path: string) { return this.base + '/file?path=' + encodeURIComponent(path) }
+
+  async upload(path: string, source: ByteStream | Uint8Array | Blob): Promise<void> {
+    const body = source instanceof Uint8Array || source instanceof Blob
+      ? source : Readable.toWeb(Readable.from(chunksOf({ path, stream: source })))
+    const response = await this.request(this.file(path), {
+      method: 'PUT', headers: this.headers(undefined, { 'Content-Type': 'application/octet-stream' }),
+      body, duplex: 'half', redirect: 'error',
+    } as StreamInit)
+    return this.parse<void>(response)
+  }
+
+  async download(path: string): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.request(this.file(path), { headers: this.headers(), redirect: 'error' })
+    if (!res.ok) throw await toError(res)
+    if (!res.body) throw new Error('missing response body')
+    return res.body
+  }
+
+  writeText(path: string, content: string) { return this.upload(path, new TextEncoder().encode(content)) }
+  async readText(path: string) { return new Response(await this.download(path)).text() }
 }
