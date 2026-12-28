@@ -172,6 +172,8 @@ Open `/admin/` to review execution history, investigate failures and check node 
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
+Current source builds include pip, uv, npm, pnpm, Pixi and mise. Run `uv tool install ruff` in a network-enabled workspace, then run `ruff --version` in a later request with the same identity. The full build also provides LibreOffice, FFmpeg and ffprobe. [Workspace installation examples](docs/toolchain.md#install-tools-without-root)
+
 Starting with `v0.6.8`, the full image supports Chinese LuaLaTeX documents, pseudocode, scientific units and additional publication fonts. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
 
 ## Operate & scale out

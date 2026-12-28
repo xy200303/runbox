@@ -261,6 +261,21 @@ Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save
 | `dedicated` | 每个 `identity` 独占一个容器，空闲超时自动休眠回收，下次执行自动唤醒 | 需要持久后台进程或单用户内存隔离的交互式开发环境 |
 | `ephemeral` | 单次执行独占断网容器（`--network=none`），支持预热池与 gVisor `runsc`，用完即毁 | 在线评测（OJ）、运行外部用户提交的不可信代码 |
 
+### 在工作区安装软件
+
+从当前源码构建的三种镜像都提供 pip、uv、npm、pnpm、Pixi 和 mise。使用已经发布的镜像时，可先通过 `GET /v1/capabilities` 检查 `features`，或在沙箱内运行 `command -v uv`。需要在线安装时，分组的网络策略必须允许访问软件源。
+
+例如，使用普通工作区身份执行第一行，再用相同分组、命名空间和身份发起第二次请求执行第二行。
+
+```sh
+uv tool install ruff
+ruff --version
+```
+
+第二次请求会显示 Ruff 版本号。安装目录保存在工作区中，Runbox 会在每次执行时设置 `PATH`，无需执行 `source`。`npm install -g`、`pnpm add -g`、`pixi global install` 和 `mise use -g` 的全局安装范围也仅限该工作区。工作区删除或过期后，安装的软件会一起清除。安装脚本能读写当前用户的文件，请选择可信的软件包。
+
+从源码构建的 `full` 镜像还为所有工作区预装了 LibreOffice、FFmpeg 和 ffprobe。可直接运行 `libreoffice --headless --convert-to pdf report.docx` 转换文档，或用 `ffprobe -v error -show_streams video.mp4` 查看视频参数。
+
 ## 1.1.5 后续章节导读
 
 - [Runbox 的工作原理](/guide/architecture)：2 分钟看懂业务空间、用户身份、单端口双通道与多机集群选路。

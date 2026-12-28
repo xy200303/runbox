@@ -122,10 +122,15 @@ per deployment without rebuilding:
 docker run ... -e RUNBOX_PIP_INDEX=https://pypi.org/simple                -e RUNBOX_NPM_REGISTRY=https://registry.npmjs.org
 ```
 
-The runner injects those two values into every command as `PIP_INDEX_URL` and
-`NPM_CONFIG_REGISTRY`; environment variables take precedence over the config
-files. To change the image default instead, rebuild with
+The runner sets `PIP_INDEX_URL` for pip, `UV_DEFAULT_INDEX` for uv and
+`NPM_CONFIG_REGISTRY` for npm and pnpm. Without an override, uv uses
+its own default index. To change the pip and npm image defaults, rebuild with
 `--build-arg PIP_MIRROR=... / NPM_MIRROR=...`.
+
+The image build also downloads pinned Linux archives from GitHub Releases
+(uv, Pixi and mise) and the npm registry (pnpm). Their SHA-256 digests are
+checked in [the installer](../deploy/docker/install/package-managers.sh).
+The runtime mirror settings do not redirect these downloads.
 
 ### Restricted networks
 

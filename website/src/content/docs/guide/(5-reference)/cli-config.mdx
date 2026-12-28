@@ -248,8 +248,8 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_MIN_FREE_INODES` | `0` | `50000` | 仅限 Linux：磁盘最小剩余 Inode 保护阈值。 |
 | `RUNBOX_UID_MIN` | `20000` | `20000` | Linux 多租户工作区动态分配的起始 UID（与 `RUNBOX_UID_MAX` 跨度不超过 `100000`）。 |
 | `RUNBOX_UID_MAX` | `62000` | `62000` | Linux 多租户工作区动态分配的结束 UID。 |
-| `RUNBOX_PIP_INDEX` | 空 | `https://pypi.tuna.tsinghua.edu.cn/simple` | 注入沙箱命令环境的自定义 Python PyPI 镜像源地址（需为 `http(s)` URL）。 |
-| `RUNBOX_NPM_REGISTRY` | 空 | `https://registry.npmmirror.com` | 注入沙箱命令环境的自定义 Node.js npm 镜像源地址（需为 `http(s)` URL）。 |
+| `RUNBOX_PIP_INDEX` | 空 | `https://pypi.tuna.tsinghua.edu.cn/simple` | 注入沙箱命令环境的自定义 pip 和 uv 软件源地址（需为 `http(s)` URL）。 |
+| `RUNBOX_NPM_REGISTRY` | 空 | `https://registry.npmmirror.com` | 注入沙箱命令环境的自定义 npm 和 pnpm 软件源地址（需为 `http(s)` URL）。 |
 | `RUNBOX_ALLOW_MISSING_CAPS` | `false` | `false` | 裸进程模式下当宿主机缺少可选内核隔离能力时是否允许继续启动。 |
 | `RUNBOX_SHUTDOWN_TIMEOUT` | `30s` | `30s` | 收到停止信号后等待在途 HTTP 请求平滑收尾的最长宽限时间。 |
 

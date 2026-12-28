@@ -261,6 +261,21 @@ Each host's container pool also offers three isolation tiers, selectable per spa
 | `dedicated` | One private container per `identity`, reaped when idle and woken automatically on traffic | Interactive dev environments needing per-user process/memory isolation |
 | `ephemeral` | One-shot `--network=none` container (with warm standby pool and optional gVisor `runsc`), destroyed immediately after use | Online judges and untrusted user-submitted code |
 
+### Install software in a workspace
+
+All three tiers built from the current source include pip, uv, npm, pnpm, Pixi and mise. For a published image, check `features` in `GET /v1/capabilities` or run `command -v uv` in the sandbox. Online installs require a network policy that allows access to the package registry.
+
+Run the first command as the workspace user. In a new request with the same Group, Namespace and Identity, run the second command.
+
+```sh
+uv tool install ruff
+ruff --version
+```
+
+The second request prints the Ruff version. Runbox stores the tools in the workspace and sets `PATH` on every invocation. Global installs with `npm install -g`, `pnpm add -g`, `pixi global install` and `mise use -g` also belong to that workspace. Deleting or expiring the workspace removes those tools. Install trusted packages because their scripts can read and write the user's files.
+
+Source builds of `full` also include LibreOffice, FFmpeg and ffprobe for every workspace. Use `libreoffice --headless --convert-to pdf report.docx` to convert a document or `ffprobe -v error -show_streams video.mp4` to inspect a video.
+
 ## 1.1.5 Reading Roadmap
 
 - [How Runbox works](/en/guide/architecture): understand spaces, identities, the unified `:8099` dual channel, and multi-host cluster routing in 2 minutes.

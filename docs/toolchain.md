@@ -4,11 +4,13 @@ Build the full image with `docker build -f deploy/docker/Dockerfile.full -t runb
 Run shell commands through `POST /v1/exec` in the caller's workspace. The
 examples use the tools' own flags, output and exit codes.
 
+The table describes builds from this checkout. For a published image, check its capabilities before selecting a tool.
+
 | Target | Installed tools |
 |---|---|
-| `minimal` | GNU coreutils, sed, awk, grep, Git, ripgrep, fd, bat, ctags, diff, patch, jq, SQLite, Python 3 with requests and PyYAML, Node, npm, Poppler |
+| `minimal` | GNU coreutils, sed, awk, grep, Git, ripgrep, fd, bat, ctags, diff, patch, jq, SQLite, Python 3 with requests and PyYAML, Node, pip, uv, uvx, npm, pnpm, Pixi, mise, Poppler |
 | `toolbox` | Everything in minimal plus native build tools, Git LFS, ShellCheck, shfmt, pytest, Black, Pyflakes, TypeScript and Prettier |
-| `full` | Everything in toolbox plus LibreOffice, Pandoc, Chinese fonts, TeX Live, document libraries, NumPy, pandas, SciPy, SymPy and Matplotlib |
+| `full` | Everything in toolbox plus LibreOffice, FFmpeg, ffprobe, Pandoc, Chinese fonts, TeX Live, document libraries, NumPy, pandas, SciPy, SymPy and Matplotlib |
 
 ## Discover tools
 
@@ -20,6 +22,52 @@ to check the PATH available to the current command. The image provides
 for tool in rg fd bat grep sed awk diff patch; do command -v "$tool"; done
 rg --help
 ```
+
+## Install tools without root
+
+Run these commands in a sandbox that can reach the relevant package registries.
+Choose the manager for the tool you need. The examples are independent.
+
+| Command in the sandbox | Use in a later command | Where the command is found |
+| --- | --- | --- |
+| `python -m pip install httpie` | `http --version` | `~/.local/bin` |
+| `uv tool install ruff` | `ruff --version` | `~/.local/bin` |
+| `npm install -g prettier` | `prettier --version` | `~/.npm-global/bin` |
+| `pnpm add -g typescript` | `tsc --version` | `~/.local/share/pnpm` |
+| `pixi global install just` | `just --version` | `~/.pixi/bin` |
+| `mise use -g node@22` | `node --version` | `~/.local/share/mise/shims` |
+
+Runbox sets `HOME` to the workspace and includes these directories on `PATH`
+for every command, job and terminal. A global install here belongs to this
+workspace. Reuse the same Group, Namespace and Identity and retain the
+workspace storage. No shell activation is required for the commands above.
+Deleting or expiring a workspace removes its tools. Reinstall native binaries
+if you move to an incompatible architecture or runtime.
+
+For a project-specific Python dependency, use `python -m venv .venv` and
+`.venv/bin/python -m pip install requests`. Start that project's scripts with
+`.venv/bin/python`. Local Node dependencies stay in the project.
+
+Installation scripts run with the workspace UID and can read or modify the
+user's files. Install trusted packages and keep secrets out of install commands.
+Network policy, execution limits and disk accounting still apply. An offline
+workspace needs local packages and all their dependencies. Changes to system
+directories belong in an administrator-built image.
+
+## Convert a document and compose video
+
+The full image provides LibreOffice, FFmpeg and ffprobe to every workspace.
+For example, run the following in a workspace containing `report.docx`,
+`left.mp4` and `right.mp4`. The input videos must have the same height.
+
+```sh
+mkdir -p out
+libreoffice --headless --convert-to pdf --outdir out report.docx
+ffmpeg -nostdin -i left.mp4 -i right.mp4 -filter_complex hstack=inputs=2:shortest=1 out/pair.mp4
+ffprobe -v error -show_entries stream=width,height out/pair.mp4
+```
+
+The PDF and side-by-side video are saved under `out/` for collection.
 
 ## Search, read and edit
 

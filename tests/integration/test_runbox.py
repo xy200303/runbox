@@ -10,6 +10,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from textwrap import dedent
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -470,16 +471,130 @@ class RunboxIntegration(unittest.TestCase):
         self.assertEqual(result["exit_code"], 0, result)
         self.assertEqual(result["stdout"], "one\n2\tthree\n")
 
+    @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT"), "requires a Runbox image")
+    def test_workspace_package_managers(self):
+        tools = self.request("/v1/capabilities")["features"]
+        for name in ("pip", "npm", "pnpm", "pixi", "uv", "uvx", "mise"):
+            self.assertTrue(tools.get(name), name)
+
+        # Make real packages locally so the image tests can run with --network none.
+        install = self.request("/v1/exec", dedent(r"""
+            set -eu
+            test "$(id -u)" -ne 0
+            test ! -w /usr/local/bin
+
+            python3 - <<'PY'
+            from zipfile import ZipFile
+            for tool in ("pip", "uv"):
+                name = "check_" + tool
+                meta = name + "-1.dist-info/"
+                with ZipFile(name + "-1-py3-none-any.whl", "w") as wheel:
+                    wheel.writestr(name + ".py", f'def main(): print("{tool}")\n')
+                    wheel.writestr(meta + "METADATA", f"Metadata-Version: 2.1\nName: {name}\nVersion: 1\n")
+                    wheel.writestr(meta + "WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+                    wheel.writestr(meta + "entry_points.txt", f"[console_scripts]\nrb-{tool} = {name}:main\n")
+                    wheel.writestr(meta + "RECORD", "".join(f"{p},,\n" for p in [*wheel.namelist(), meta + "RECORD"]))
+            PY
+            python3 -m pip install --no-index ./check_pip-*.whl
+            uv tool install --offline --no-index ./check_uv-*.whl
+            python3 -m venv .venv
+            .venv/bin/pip install --no-index ./check_pip-*.whl
+            .venv/bin/rb-pip
+
+            for tool in npm pnpm; do
+                mkdir -p package
+                printf '{"name":"rb-%s","version":"1.0.0","bin":"app.js"}\n' "$tool" > package/package.json
+                printf '#!/usr/bin/env node\nconsole.log("%s")\n' "$tool" > package/app.js
+                chmod +x package/app.js
+                tar czf "$tool.tgz" package
+            done
+            npm install --global --offline ./npm.tgz
+            pnpm add --global --offline "$PWD/pnpm.tgz"
+
+            mkdir -p local-node/bin
+            printf '#!/bin/sh\necho mise\n' > local-node/bin/rb-mise
+            chmod +x local-node/bin/rb-mise
+            export MISE_OFFLINE=1
+            mise link node@22.0.0 "$HOME/local-node"
+            mise use --global node@22.0.0
+
+            python3 - <<'PY'
+            import hashlib, json, platform, tarfile
+            from pathlib import Path
+            target = "linux-aarch64" if platform.machine() == "aarch64" else "linux-64"
+            folder = Path("channel", target)
+            folder.mkdir(parents=True)
+            Path("channel/noarch").mkdir()
+            Path("channel/noarch/repodata.json").write_text('{"packages":{}}')
+            meta = dict(name="rb-pixi", version="1.0.0", build="0", build_number=0, subdir=target, depends=[])
+            Path("bin").mkdir()
+            Path("bin/rb-pixi").write_text("#!/bin/sh\necho pixi\n")
+            Path("bin/rb-pixi").chmod(0o755)
+            Path("info").mkdir()
+            Path("info/index.json").write_text(json.dumps(meta))
+            Path("info/files").write_text("bin/rb-pixi\n")
+            pkg = folder / "rb-pixi-1.0.0-0.tar.bz2"
+            with tarfile.open(pkg, "w:bz2") as archive:
+                archive.add("bin/rb-pixi")
+                archive.add("info")
+            meta.update(sha256=hashlib.sha256(pkg.read_bytes()).hexdigest(), size=pkg.stat().st_size)
+            (folder / "repodata.json").write_text(json.dumps({"packages": {pkg.name: meta}}))
+            PY
+            pixi global install --channel "file://$PWD/channel" rb-pixi
+        """))
+        self.assertEqual(install["exit_code"], 0, install)
+        self.stop()
+        self.start()
+        # New daemon, no shell profile, no activation and no network.
+        commands = "rb-pip rb-uv rb-npm rb-pnpm rb-mise rb-pixi"
+        use = self.request("/v1/exec", f"""
+            set -eu
+            for cmd in {commands}; do
+                case "$(command -v "$cmd")" in "$HOME"/*) ;; *) exit 1 ;; esac
+                "$cmd"
+            done
+        """)
+        self.assertEqual(use["exit_code"], 0, use)
+        self.assertEqual(use["stdout"].splitlines(), ["pip", "uv", "npm", "pnpm", "mise", "pixi"])
+        other = self.request("/v1/exec", f"""
+            for cmd in {commands}; do
+                if command -v "$cmd"; then exit 1; fi
+            done
+        """, caller="bob")
+        self.assertEqual(other["exit_code"], 0, other)
+
+    @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT") == "full", "requires full image")
+    def test_office_and_video(self):
+        tools = self.request("/v1/capabilities")["features"]
+        for name in ("libreoffice", "ffmpeg", "ffprobe"):
+            self.assertTrue(tools.get(name), name)
+        result = self.request("/v1/exec", r"""
+            set -eu
+            test "$(id -u)" -ne 0
+            printf 'Runbox office smoke test\n' > example.txt
+            libreoffice --headless --convert-to pdf --outdir out example.txt
+            pdftotext out/example.pdf - | grep -F 'Runbox office smoke test'
+            ffmpeg -nostdin -v error -f lavfi -i 'color=c=red:s=96x64:r=5:d=1' \
+                -f lavfi -i 'color=c=blue:s=96x64:r=5:d=1' \
+                -filter_complex '[0:v][1:v]hstack=inputs=2[v]' -map '[v]' \
+                -c:v libx264 -threads 1 -pix_fmt yuv420p out/composite.mp4
+            ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,nb_frames \
+                -of csv=p=0 out/composite.mp4
+        """)
+        self.assertEqual(result["exit_code"], 0, result)
+        self.assertIn("h264,192,64,5", result["stdout"].splitlines())
+        self.assertEqual({f["path"] for f in result["files"]}, {"out/example.pdf", "out/composite.mp4"})
+
     def test_image_inventory(self):
         variant = os.environ.get("RUNBOX_TEST_VARIANT")
         if not variant:
             self.skipTest("set TEST_VARIANT when testing a release image")
         self.assertIn(variant, ("minimal", "toolbox", "full"))
-        required = "git rg fd bat grep sed awk diff patch ctags jq sqlite3 python3 node npm pdfinfo pdftotext"
+        required = "git rg fd bat grep sed awk diff patch ctags jq sqlite3 python3 pip uv uvx pixi mise node npm pnpm pdfinfo pdftotext"
         if variant in ("toolbox", "full"):
             required += " gcc g++ make git-lfs shellcheck shfmt pytest black pyflakes3 tsc prettier"
         if variant == "full":
-            required += " libreoffice pandoc latexmk xelatex lualatex pdflatex kpsewhich fc-list fc-match pdffonts"
+            required += " libreoffice ffmpeg ffprobe pandoc latexmk xelatex lualatex pdflatex kpsewhich fc-list fc-match pdffonts"
         result = self.request("/v1/exec", f"""
             set -e
             for name in {required}; do

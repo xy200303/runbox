@@ -172,6 +172,8 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
+从当前源码构建的三种镜像都可用 pip、uv、npm、pnpm、Pixi 和 mise。比如在允许联网的工作区执行 `uv tool install ruff`，下次进入同一工作区就能直接运行 `ruff --version`。full 还为所有用户预装了 LibreOffice、FFmpeg 和 ffprobe。[查看安装示例](docs/toolchain.md#install-tools-without-root)
+
 从 `v0.6.8` 起，full 镜像支持用 LuaLaTeX 编译中文论文，并内置伪代码宏包、科学计量单位和多种专业字体。[字体清单与排版示例](https://runbox.xyun.dev/guide/latex)
 
 ## 运维与集群扩容

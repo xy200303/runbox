@@ -35,6 +35,9 @@ ARG APT_MIRROR
 ARG PIP_MIRROR
 ARG NPM_MIRROR
 RUN --mount=type=bind,source=deploy/docker/install/minimal.sh,target=/install.sh sh /install.sh
+RUN --mount=type=bind,source=deploy/docker/install/package-managers.sh,target=/install.sh \
+    --mount=type=cache,target=/var/cache/runbox-tools,sharing=locked \
+    cd /var/cache/runbox-tools && sh /install.sh
 
 FROM minimal AS toolbox
 ARG NPM_REGISTRY=https://registry.npmjs.org

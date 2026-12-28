@@ -248,8 +248,8 @@ sudo runbox relocate --from node_worker_01 --to node_worker_02 --namespace bi
 | `RUNBOX_MIN_FREE_INODES` | `0` | `50000` | Linux only: minimum free disk inodes required to allocate new workspaces. |
 | `RUNBOX_UID_MIN` | `20000` | `20000` | Start of Linux per-identity sandbox UID range (`UID_MAX - UID_MIN` up to `100000`). |
 | `RUNBOX_UID_MAX` | `62000` | `62000` | End of Linux per-identity sandbox UID range. |
-| `RUNBOX_PIP_INDEX` | Empty | `https://pypi.org/simple` | Optional custom Python PyPI index URL (`http(s)`) injected into command environments. |
-| `RUNBOX_NPM_REGISTRY` | Empty | `https://registry.npmjs.org` | Optional custom Node.js npm registry URL (`http(s)`) injected into command environments. |
+| `RUNBOX_PIP_INDEX` | Empty | `https://pypi.org/simple` | Optional custom index URL for pip and uv (`http(s)`) injected into command environments. |
+| `RUNBOX_NPM_REGISTRY` | Empty | `https://registry.npmjs.org` | Optional custom registry URL for npm and pnpm (`http(s)`) injected into command environments. |
 | `RUNBOX_ALLOW_MISSING_CAPS` | `false` | `false` | Allow bare-process startup when optional Linux kernel isolation capabilities are missing. |
 | `RUNBOX_SHUTDOWN_TIMEOUT` | `30s` | `30s` | Graceful drain timeout for in-flight HTTP requests on daemon shutdown. |
 
