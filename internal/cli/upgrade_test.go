@@ -85,6 +85,17 @@ func TestUpgradeElevation(t *testing.T) {
 	}
 }
 
+func TestUpgradeDoesNotGuessUnreadableSettings(t *testing.T) {
+	p := &testUpgradePlatform{Adapter: platform.Current(), envFile: t.TempDir()}
+	var out bytes.Buffer
+	if err := runUpgrade(p, []string{"--version", version}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if p.args != nil || strings.Contains(out.String(), ":8099") || !strings.Contains(out.String(), version) {
+		t.Fatalf("unexpected elevation or guessed service details: %v %s", p.args, &out)
+	}
+}
+
 func TestWindowsUpgradeRequiresChecksum(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()

@@ -346,6 +346,7 @@ func (h *Handler) getOverview(c *gin.Context) {
 
 func (h *Handler) StreamSSE(c *gin.Context, event string, sample func() (any, error)) {
 	ctx := c.Request.Context()
+	draining := httpx.DrainSignal(ctx)
 	c.Header("Content-Type", "text/event-stream")
 	c.Header("X-Accel-Buffering", "no")
 	t := time.NewTicker(3 * time.Second)
@@ -382,6 +383,8 @@ func (h *Handler) StreamSSE(c *gin.Context, event string, sample func() (any, er
 		_ = ctrl.SetWriteDeadline(time.Time{})
 		select {
 		case <-ctx.Done():
+			return
+		case <-draining:
 			return
 		case <-t.C:
 		}

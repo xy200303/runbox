@@ -12,6 +12,32 @@ func env(values map[string]string) func(string) string {
 	return func(key string) string { return values[key] }
 }
 
+func TestReadServiceSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "系统配置.env")
+	t.Setenv("RUNBOX_SHUTDOWN_TIMEOUT", "")
+	t.Setenv("RUNBOX_ADDR", ":38099")
+	if _, err := ReadEnvFile(path); !os.IsNotExist(err) {
+		t.Fatalf("missing settings file: %v", err)
+	}
+	data := "\uFEFFexport RUNBOX_SHUTDOWN_TIMEOUT=\"75s\"\r\n# comment\r\nRUNBOX_ADDR=':8099'\r\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := ReadEnvFile(path)
+	if err != nil || settings["RUNBOX_SHUTDOWN_TIMEOUT"] != "75s" || settings["RUNBOX_ADDR"] != ":8099" {
+		t.Fatalf("read settings: %v, %v", settings, err)
+	}
+	if os.Getenv("RUNBOX_SHUTDOWN_TIMEOUT") != "" || os.Getenv("RUNBOX_ADDR") != ":38099" {
+		t.Fatal("reading settings changed the calling process")
+	}
+	if err := LoadEnvFileIntoProcess(path); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("RUNBOX_SHUTDOWN_TIMEOUT") != "75s" || os.Getenv("RUNBOX_ADDR") != ":38099" {
+		t.Fatal("daemon must load unset settings and preserve existing overrides")
+	}
+}
+
 func TestDefaults(t *testing.T) {
 	cfg, err := FromEnv(env(map[string]string{"RUNBOX_TOKEN": "secret"}))
 	if err != nil {

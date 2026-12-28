@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/cli/platform"
+	"github.com/xy200303/runbox/internal/shared/config"
 	"github.com/xy200303/runbox/internal/shared/docker"
 )
 
@@ -256,7 +257,7 @@ func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io
 	}
 
 	ui := newUIStyles(stdout)
-	existing := readEnvFile(*envFile)
+	existing, configErr := config.ReadEnvFile(*envFile)
 	lang := firstNonEmpty(existing["RUNBOX_LANG"], "zh")
 	tr := func(zh, en string) string {
 		if strings.HasPrefix(strings.ToLower(lang), "en") {
@@ -332,14 +333,16 @@ func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io
 		setupArgs = append(setupArgs, "--no-restart")
 	}
 	if cmp >= 0 && !*force {
+		rows := [][2]string{
+			{tr("当前版本", "Version"), ui.ok.Render("v" + strings.TrimPrefix(version, "v"))},
+		}
+		if configErr == nil {
+			rows = append(rows, [2]string{tr("部署模式", "Role"), role}, [2]string{tr("监听地址", "Listen"), addr})
+		}
+		rows = append(rows, [2]string{tr("配置文件", "Config"), *envFile})
 		fmt.Fprintln(stdout, ui.renderCard(
 			tr("Runbox 已是最新版本", "Runbox is Already Up to Date"),
-			[][2]string{
-				{tr("当前版本", "Version"), ui.ok.Render("v" + strings.TrimPrefix(version, "v"))},
-				{tr("部署模式", "Role"), role},
-				{tr("监听地址", "Listen"), addr},
-				{tr("配置文件", "Config"), *envFile},
-			},
+			rows,
 			ui.muted.Render(tr(
 				"提示: 运行 'runbox setup' 修改配置，或加 '--force' 重新安装当前版本。",
 				"Tip: run 'runbox setup' to reconfigure, or pass '--force' to reinstall.",

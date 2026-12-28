@@ -10,12 +10,15 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
@@ -108,6 +111,18 @@ func elevationCommand(exe string, args []string) (*exec.Cmd, error) {
 
 const tokenPipeFlag = "--uac-token-pipe="
 const tokenPipePrefix = `\\.\pipe\runbox-uac-`
+const resultPipeFlag = "--uac-result-pipe="
+const resultPipePrefix = `\\.\pipe\runbox-upgrade-result-`
+
+func listenLocalPipe(name string) (net.Listener, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	return winio.ListenPipe(name, &winio.PipeConfig{
+		SecurityDescriptor: "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user.User.Sid.String() + ")",
+	})
+}
 
 // The UAC dialog and the new process command line must not expose a Join or
 // Admin token. Use a single local connection, restricted to the caller and
@@ -121,14 +136,8 @@ func forwardToken(args []string) (net.Listener, error) {
 		if !ok || token == "" {
 			continue
 		}
-		user, err := windows.GetCurrentProcessToken().GetTokenUser()
-		if err != nil {
-			return nil, err
-		}
 		id := rand.Text()
-		listener, err := winio.ListenPipe(tokenPipePrefix+id, &winio.PipeConfig{
-			SecurityDescriptor: "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + user.User.Sid.String() + ")",
-		})
+		listener, err := listenLocalPipe(tokenPipePrefix + id)
 		if err != nil {
 			return nil, err
 		}
@@ -188,6 +197,96 @@ func receiveToken(id string) (string, error) {
 	return token, nil
 }
 
+// RunElevatedChild keeps interactive output in the elevated console. Only
+// upgrade errors are sent back, never the wizard's output or token arguments.
+func (a *Adapter) RunElevatedChild(args []string, run func([]string) error) error {
+	args, err := a.ElevatedArgs(args)
+	if err != nil {
+		return err
+	}
+	return runWithUpgradeReport(args, run)
+}
+
+func runWithUpgradeReport(args []string, run func([]string) error) error {
+	if len(args) == 0 || !strings.HasPrefix(args[0], resultPipeFlag) {
+		return run(args)
+	}
+	id := strings.TrimPrefix(args[0], resultPipeFlag)
+	if id == "" || strings.ContainsAny(id, "/\\:") || len(args) < 2 || args[1] != "upgrade" {
+		return errors.New("invalid upgrade result pipe")
+	}
+	err := run(args[1:])
+	if err == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	conn, dialErr := winio.DialPipeContext(ctx, resultPipePrefix+id)
+	if dialErr == nil {
+		defer conn.Close()
+		_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+		// An unavailable parent must not replace the original error.
+		_ = json.NewEncoder(conn).Encode(upgradeDiagnostic(err))
+	}
+	return err
+}
+
+var diagnosticURL = regexp.MustCompile(`(?i)https?://\S+`)
+
+func upgradeDiagnostic(err error) string {
+	message := err.Error()
+	var request *url.Error
+	if errors.As(err, &request) {
+		// Redirect targets may carry signatures. Retain the underlying cause only.
+		if request.Timeout() {
+			return "upgrade HTTP request timed out"
+		}
+		message = "upgrade HTTP request failed: " + request.Err.Error()
+	}
+	return diagnosticURL.ReplaceAllString(message, "[URL]")
+}
+
+// The elevated process has a separate console, so CombinedOutput only
+// captures errors raised by PowerShell itself. Open the listener before UAC.
+func withUpgradeReport(args []string, launch func([]string) error) error {
+	if len(args) == 0 || args[0] != "upgrade" {
+		return launch(args)
+	}
+	id := rand.Text()
+	listener, err := listenLocalPipe(resultPipePrefix + id)
+	if err != nil {
+		return fmt.Errorf("create upgrade result pipe: %w", err)
+	}
+	result := make(chan string, 1)
+	go func() {
+		defer close(result)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var message string
+		if json.NewDecoder(io.LimitReader(conn, 8192)).Decode(&message) == nil {
+			message = strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) {
+					return ' '
+				}
+				return r
+			}, message)
+			result <- strings.Join(strings.Fields(message), " ")
+		}
+	}()
+	err = launch(append([]string{resultPipeFlag + id}, args...))
+	listener.Close()
+	if err != nil && !errors.Is(err, context.Canceled) {
+		if message := <-result; message != "" {
+			return fmt.Errorf("%s: %w", message, err)
+		}
+	}
+	return err
+}
+
 func (a *Adapter) RunElevated(args []string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -204,11 +303,13 @@ func (a *Adapter) RunElevated(args []string) error {
 	if pipe != nil {
 		defer pipe.Close()
 	}
-	cmd, err := elevationCommand(exe, args)
-	if err != nil {
-		return err
-	}
-	return waitForElevation(cmd)
+	return withUpgradeReport(args, func(child []string) error {
+		cmd, err := elevationCommand(exe, child)
+		if err != nil {
+			return err
+		}
+		return waitForElevation(cmd)
+	})
 }
 
 func waitForElevation(cmd *exec.Cmd) error {

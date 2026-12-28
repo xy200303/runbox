@@ -28,6 +28,7 @@ import (
 	"github.com/xy200303/runbox/internal/daemon/router"
 	"github.com/xy200303/runbox/internal/shared/admission"
 	"github.com/xy200303/runbox/internal/shared/config"
+	"github.com/xy200303/runbox/internal/shared/httpx"
 )
 
 // Run wires all daemon domain modules, listeners, and background loops until ctx is canceled.
@@ -304,7 +305,7 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 
 // Serve keeps request contexts alive while in-flight handlers drain during graceful shutdown.
 func Serve(ctx context.Context, srv *http.Server, listener net.Listener, cfg config.Config, log *slog.Logger) error {
-	requests, cancelRequests := context.WithCancel(context.Background())
+	requests, cancelRequests := context.WithCancel(httpx.WithDrainSignal(context.Background(), ctx.Done()))
 	defer cancelRequests()
 	srv.BaseContext = func(net.Listener) context.Context { return requests }
 

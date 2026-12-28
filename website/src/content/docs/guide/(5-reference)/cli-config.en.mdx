@@ -57,6 +57,10 @@ Use a regular PowerShell window. For a system installation, approve the Windows 
 
 A system installation keeps `runboxd.env` readable by SYSTEM and Administrators. In a regular terminal, supply `RUNBOX_TOKEN` through your secret manager for Admin operations. Set `RUNBOX_ADMIN_URL` if you use a separate management address. To read the local master token with `runbox token`, open an administrator terminal. Admin API calls do not trigger UAC.
 
+If the terminal shows only `exit status 1` after an upgrade, run `runbox version` and `runbox status --url http://127.0.0.1:8099`. Replace `8099` with the actual service port. A regular terminal may be unable to read the system configuration. If the CLI and daemon both show the target version and the service is `ready`, no reinstall is needed.
+
+If the upgrade is incomplete and the log shows `graceful shutdown timed out`, close any open Admin pages and check `Get-Service RunboxDaemon`. Once the service leaves `StopPending`, retry `runbox upgrade` in an administrator PowerShell window to see any errors directly. If the target version is already installed and the service is `Stopped`, run `runbox start` and check the status again.
+
 An installation created with `install.ps1 -UserScope` keeps its own configuration and logs under `%LOCALAPPDATA%\Runbox`. It manages a separate background process without UAC. A failed system service operation never launches this process.
 
 ### Service Lifecycle & Diagnostics

@@ -24,6 +24,7 @@ import (
 	"golang.org/x/sys/windows/svc/mgr"
 
 	"github.com/xy200303/runbox/internal/cli/platform/shared"
+	"github.com/xy200303/runbox/internal/shared/config"
 )
 
 const ServiceName = "RunboxDaemon"
@@ -145,7 +146,7 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 			return oErr
 		}
 		defer s.Close()
-		if err := stopWindowsServiceAndWait(s, 15*time.Second); err != nil {
+		if err := stopWindowsServiceAndWait(s, serviceStopTimeout(envFile)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Windows service %s stopped.\n", ServiceName)
@@ -193,7 +194,7 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 		}
 
 		if action == "restart" {
-			if err := stopWindowsServiceAndWait(s, 15*time.Second); err != nil {
+			if err := stopWindowsServiceAndWait(s, serviceStopTimeout(envFile)); err != nil {
 				return err
 			}
 		}
@@ -216,6 +217,20 @@ func (a *Adapter) ServiceControl(action, envFile string, stdout io.Writer) error
 	}
 }
 
+// Allow HTTP requests to drain before budgeting for container teardown and
+// the final SCM transition. A pending configuration change may have reduced
+// the timeout since the current daemon started.
+func serviceStopTimeout(envFile string) time.Duration {
+	drain := config.Defaults().ShutdownTimeout
+	settings, _ := config.ReadEnvFile(envFile)
+	for _, raw := range []string{settings["RUNBOX_SHUTDOWN_TIMEOUT"], os.Getenv("RUNBOX_SHUTDOWN_TIMEOUT")} {
+		if d, err := config.ParseDuration(raw); err == nil && d > drain {
+			drain = d
+		}
+	}
+	return drain + 15*time.Second
+}
+
 func stopWindowsServiceAndWait(s *mgr.Service, timeout time.Duration) error {
 	st, err := s.Query()
 	if err != nil {
@@ -225,7 +240,7 @@ func stopWindowsServiceAndWait(s *mgr.Service, timeout time.Duration) error {
 		return nil
 	}
 	if st.State != svc.StopPending {
-		if _, err := s.Control(svc.Stop); err != nil {
+		if _, err := s.Control(svc.Stop); err != nil && !errors.Is(err, windows.ERROR_SERVICE_NOT_ACTIVE) {
 			return fmt.Errorf("stop service %s: %w", ServiceName, err)
 		}
 	}
@@ -237,7 +252,7 @@ func stopWindowsServiceAndWait(s *mgr.Service, timeout time.Duration) error {
 			return err
 		}
 	}
-	return fmt.Errorf("timed out waiting for Windows service %s to stop", ServiceName)
+	return fmt.Errorf("timed out after %s waiting for Windows service %s to stop", timeout, ServiceName)
 }
 
 // userModeProcessControl allows non-Administrator Windows terminals to manage a

@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -43,17 +42,19 @@ func runCLI(args []string, stdout, stderr io.Writer) error {
 func runCLIWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "--uac-child" {
 		p, ok := platform.Current().(interface {
-			ElevatedArgs([]string) ([]string, error)
+			RunElevatedChild([]string, func([]string) error) error
 		})
 		if !ok {
 			return errors.New("UAC is only available on Windows")
 		}
-		var err error
-		args, err = p.ElevatedArgs(args[1:])
-		if err != nil {
-			return err
-		}
+		return p.RunElevatedChild(args[1:], func(child []string) error {
+			return dispatchCLI(child, stdin, stdout, stderr)
+		})
 	}
+	return dispatchCLI(args, stdin, stdout, stderr)
+}
+
+func dispatchCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return nil
@@ -134,45 +135,18 @@ Business Spaces, Tokens & Images:
 }
 
 func readEnvFile(path string) map[string]string {
-	values, _ := loadEnvFile(path)
+	values, _ := config.ReadEnvFile(path)
 	return values
 }
 
 // An explicit credential allows Admin commands to run without reading the
 // service configuration. A protected file should not look like an empty token.
 func readAdminEnvFile(path, token string) (map[string]string, error) {
-	values, err := loadEnvFile(path)
+	values, err := config.ReadEnvFile(path)
 	if err != nil && !os.IsNotExist(err) && firstNonEmpty(token, os.Getenv("RUNBOX_TOKEN")) == "" {
 		return nil, fmt.Errorf("cannot read %s: %w. Use an authorized terminal or provide RUNBOX_TOKEN", path, err)
 	}
 	return values, nil
-}
-
-func loadEnvFile(path string) (map[string]string, error) {
-	out := map[string]string{}
-	f, err := os.Open(path)
-	if err != nil {
-		return out, err
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\uFEFF"))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		line = strings.TrimPrefix(line, "export ")
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		k = strings.TrimSpace(k)
-		v = strings.Trim(strings.TrimSpace(v), `"'`)
-		if k != "" {
-			out[k] = v
-		}
-	}
-	return out, sc.Err()
 }
 
 func updateEnvFile(path string, updates map[string]string) error {

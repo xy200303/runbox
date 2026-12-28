@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/xy200303/runbox/internal/cli/platform"
+	"github.com/xy200303/runbox/internal/shared/config"
 	"github.com/xy200303/runbox/internal/shared/docker"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
@@ -28,7 +29,7 @@ func cmdStatus(args []string, stdout io.Writer) error {
 	if err := parseInterspersed(fs, args); err != nil {
 		return err
 	}
-	fileEnv := readEnvFile(*envFile)
+	fileEnv, configErr := config.ReadEnvFile(*envFile)
 	dataURL, adminURL, masterTok := resolveAdminConnection(fileEnv, *urlFlag, *adminURLFlag, *tokenFlag)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -38,6 +39,9 @@ func cmdStatus(args []string, stdout io.Writer) error {
 	var health sandbox.Health
 	resp, err := httpClient.Get(dataURL + "/health")
 	if err != nil {
+		if os.IsPermission(configErr) && firstNonEmpty(*urlFlag, os.Getenv("RUNBOX_URL")) == "" {
+			return fmt.Errorf("cannot read the protected service configuration %s or reach the default address. Pass --url with the configured service address: %w", *envFile, err)
+		}
 		return fmt.Errorf("cannot reach runboxd at %s: %w", dataURL, err)
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&health)

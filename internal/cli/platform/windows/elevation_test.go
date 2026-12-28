@@ -5,6 +5,8 @@ package windows
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -98,5 +100,61 @@ function Test-UpgradePrompt {
 				t.Fatalf("got %v, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestUpgradeReport(t *testing.T) {
+	exit := errors.New("exit status 1")
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"success", nil, ""},
+		{"timeout", errors.New("stop daemon before upgrade: timed out waiting for RunboxDaemon"), "timed out waiting for RunboxDaemon"},
+		{"unicode", errors.New("安装失败：拒绝访问"), "拒绝访问"},
+		{"plain URL", errors.New("failed to fetch https://example.com/?signature=secret\n\x1b[2J"), "failed to fetch [URL]"},
+		{"signed redirect", fmt.Errorf("download: %w", &url.Error{Op: "Get", URL: "https://example.com/file?signature=secret", Err: errors.New("connection refused")}), "connection refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"upgrade", "--version=v0.6.9", "--env-file=C:\\my dir\\配置.env"}
+			err := withUpgradeReport(args, func(child []string) error {
+				got := runWithUpgradeReport(child, func(actual []string) error {
+					if !slices.Equal(actual, args) {
+						t.Fatal("child arguments changed")
+					}
+					return tc.cause
+				})
+				if got != tc.cause {
+					t.Fatal("original elevated error lost")
+				}
+				if got != nil {
+					return exit
+				}
+				return nil
+			})
+			if tc.cause == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, exit) || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret") || strings.ContainsAny(err.Error(), "\x1b\r\n") {
+				t.Fatalf("invalid parent diagnostic: %v", err)
+			}
+		})
+	}
+	for _, failure := range []error{context.Canceled, exit} {
+		if err := withUpgradeReport([]string{"upgrade"}, func([]string) error { return failure }); err != failure {
+			t.Fatalf("launch failure lost: %v", err)
+		}
+	}
+}
+
+func TestUpgradeReportRejectsInvalidPipe(t *testing.T) {
+	for _, args := range [][]string{{resultPipeFlag, "upgrade"}, {resultPipeFlag + "x/y", "upgrade"}, {resultPipeFlag + "id", "token"}} {
+		if err := runWithUpgradeReport(args, func([]string) error { t.Fatal("unexpected execution"); return nil }); err == nil {
+			t.Fatal("invalid pipe accepted")
+		}
 	}
 }

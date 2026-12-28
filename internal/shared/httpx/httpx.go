@@ -2,6 +2,7 @@
 package httpx
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,20 @@ import (
 	"github.com/xy200303/runbox/internal/shared/workspace/fileops"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
+
+type drainingKey struct{}
+
+// WithDrainSignal lets long-lived subscriptions end before HTTP shutdown
+// waits for finite requests. It does not cancel ordinary request contexts.
+func WithDrainSignal(ctx context.Context, done <-chan struct{}) context.Context {
+	return context.WithValue(ctx, drainingKey{}, done)
+}
+
+// DrainSignal returns nil for servers without a shutdown signal.
+func DrainSignal(ctx context.Context) <-chan struct{} {
+	done, _ := ctx.Value(drainingKey{}).(<-chan struct{})
+	return done
+}
 
 func WriteJSON(c *gin.Context, status int, body any) {
 	c.JSON(status, body)

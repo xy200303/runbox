@@ -13,17 +13,35 @@ func LoadEnvFileIntoProcess(path string) error {
 	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	f, err := os.Open(filepath.Clean(path))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	err := scanEnvFile(filepath.Clean(path), func(key, value string) {
+		if os.Getenv(key) == "" && value != "" {
+			_ = os.Setenv(key, value)
 		}
+	})
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
+// ReadEnvFile reads CLI settings without changing the caller environment.
+func ReadEnvFile(path string) (map[string]string, error) {
+	out := map[string]string{}
+	err := scanEnvFile(path, func(key, value string) {
+		out[key] = value
+	})
+	return out, err
+}
+
+func scanEnvFile(path string, visit func(string, string)) error {
+	f, err := os.Open(path)
+	if err != nil {
 		return err
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+		line := strings.TrimSpace(strings.TrimPrefix(sc.Text(), "\uFEFF"))
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -34,8 +52,8 @@ func LoadEnvFileIntoProcess(path string) error {
 		}
 		k = strings.TrimSpace(k)
 		v = strings.Trim(strings.TrimSpace(v), `"'`)
-		if k != "" && os.Getenv(k) == "" && v != "" {
-			_ = os.Setenv(k, v)
+		if k != "" {
+			visit(k, v)
 		}
 	}
 	return sc.Err()
