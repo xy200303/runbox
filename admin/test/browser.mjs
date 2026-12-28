@@ -374,14 +374,48 @@ try {
   await click('新建文件夹')
   await page.locator('#entry-name').fill('builtin')
   await click('确定', page.getByRole('region', { name: '文件管理', exact: true }))
+  // Hold the first listing until navigation completes, as on a slow Worker.
+  let allowListing
+  const ready = new Promise((resolve) => {
+    allowListing = resolve
+  })
+  const listingURL = '**/shared?path=builtin&offset=0'
+  const firstListing = page.waitForRequest(listingURL)
+  await page.route(
+    listingURL,
+    async (route) => {
+      await ready
+      await route.continue()
+    },
+    { times: 1 }
+  )
   await click('builtin')
-  await page.locator('input[type=file]').setInputFiles({
+  await firstListing
+  const input = page.locator('input[type=file]')
+  try {
+    assert.equal(await input.count(), 0)
+  } finally {
+    allowListing()
+  }
+  const uploaded = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname.endsWith('/shared/file')
+  )
+  await input.setInputFiles({
     name: 'SKILL.md',
     mimeType: 'text/plain',
     buffer: Buffer.from('Shared skill'),
   })
+  const upload = await uploaded
+  assert.equal(upload.status(), 204)
+  assert.equal(new URL(upload.url()).searchParams.get('path'), 'builtin/SKILL.md')
   await click('SKILL.md')
-  await page.locator('.monaco-editor .view-lines').first().waitFor()
+  const sharedLines = page.locator('.monaco-editor .view-lines').first()
+  await sharedLines.waitFor()
+  await page.waitForFunction(() =>
+    /Shared\s+skill/.test(document.querySelector('.monaco-editor .view-lines')?.textContent ?? '')
+  )
   await click('返回目录', dlg)
   await click('挂载当前目录')
   await page.getByLabel('工作区内路径').fill('skills')

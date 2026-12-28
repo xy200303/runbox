@@ -65,7 +65,9 @@ export function DirectoryPage({
   const uploadInput = useRef<HTMLInputElement>(null)
   const offset = offsets.get(path) ?? 0
   const listing = useFolder(w, path, offset)
-  const writable = !!canWrite && !listing.data?.readonly
+  // A pending folder can still be read-only. Wait for its first listing so
+  // that a late, empty response cannot hide a newly uploaded file.
+  const writable = !!canWrite && !!listing.data && !listing.error && !listing.data.readonly
   const all = listing.data?.entries ?? []
   const protectedSelection = all.some((e) => e.mounted && selected.includes(e.path))
   const rows = all.filter((item) => item.name.toLowerCase().includes(filter.toLowerCase()))
@@ -222,7 +224,7 @@ export function DirectoryPage({
         <div>
           <h1 className="m-0 flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
             {w.shared ? t('共享目录', 'Shared files') : t('文件管理', 'File manager')}
-            {!writable && (
+            {(!canWrite || listing.data?.readonly) && (
               <span className="rounded-lg bg-muted px-2 py-1 text-xs text-muted-foreground">
                 {t('只读', 'Read only')}
               </span>
