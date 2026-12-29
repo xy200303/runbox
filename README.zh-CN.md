@@ -61,7 +61,7 @@ irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile in
 irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 ```
 
-**可选的 WSL2 模式**。在仓库根目录运行 `.\deploy\install.ps1 -WSL2`，安装程序会在专用 Ubuntu 发行版里部署独立的 Docker Engine 和 Runbox。Windows 客户端访问 `http://127.0.0.1:38099`。不传该参数时，仍走原来的 Windows 安装流程。[安装与管理说明](docs/deployment.md#optional-windows-installation-in-wsl2)
+**可选的 WSL2 模式**。只执行上面的 `irm` 下载脚本，然后运行 `.\install.ps1 -WSL2`，安装程序会在专用 Ubuntu 发行版里部署独立的 Docker Engine 和 Runbox。Windows 客户端访问 `http://127.0.0.1:38099`。不传该参数时，仍走原来的 Windows 安装流程。[安装与管理说明](docs/deployment.md#optional-windows-installation-in-wsl2)
 
 安装完成后，服务启停、业务空间密钥、镜像切换与集群扩容均通过 `runbox` 命令或 `http://127.0.0.1:8099/admin/` 网页管理台完成：
 
@@ -168,9 +168,9 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.14-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.14-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.14` | [Typst、中文 LaTeX 和矢量图处理](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.15-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.15-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.15` | [Typst、中文 LaTeX 和矢量图处理](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 

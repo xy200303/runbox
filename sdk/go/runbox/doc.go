@@ -21,7 +21,7 @@ import (
 
 const (
 	// SDKVersion is the Go SDK module version.
-	SDKVersion = "0.6.14"
+	SDKVersion = "0.6.15"
 
 	// Version is an alias for SDKVersion sent in the User-Agent header.
 	Version = SDKVersion

@@ -61,7 +61,7 @@ irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -O
 irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 ```
 
-**Optional WSL2 mode**. From the repository, run `.\deploy\install.ps1 -WSL2` to install Ubuntu, Docker Engine and Runbox in a dedicated distribution. Windows clients use `http://127.0.0.1:38099`. The installer without this switch keeps the native Windows path. [WSL2 setup and management](docs/deployment.md#optional-windows-installation-in-wsl2)
+**Optional WSL2 mode**. Download the installer above, then run `.\install.ps1 -WSL2` to install Ubuntu, Docker Engine and Runbox in a dedicated distribution. Windows clients use `http://127.0.0.1:38099`. The installer without this switch keeps the native Windows path. [WSL2 setup and management](docs/deployment.md#optional-windows-installation-in-wsl2)
 
 Manage services, space tokens, container images, and cluster nodes with the `runbox` CLI or `http://127.0.0.1:8099/admin/`:
 
@@ -168,9 +168,9 @@ Open `/admin/` to review execution history, investigate failures and check node 
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.14-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.14-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.14` | [Typst, Chinese LaTeX and vector graphics](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.15-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.15-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.15` | [Typst, Chinese LaTeX and vector graphics](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 

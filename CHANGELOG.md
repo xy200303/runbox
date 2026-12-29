@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.15 — 2026-12-30
+
+- Install Runbox in a dedicated Ubuntu 24.04 distribution on Windows with `.\install.ps1 -WSL2`. The installer sets up Docker Engine and the Linux Runbox service. Windows clients can use `http://127.0.0.1:38099` without Docker Desktop.
+- Use `-Port` to select a free port and `-Image` to choose the sandbox image. The installer verifies package checksums, checks readiness from Windows and starts the distribution when the installing user signs in.
+- The default Windows installation stays native. Existing Windows services, tokens and workspaces remain separate. Rerun the installer with `-WSL2` to update the WSL installation. See the [installation guide](https://runbox.xyun.dev/en/guide/quickstart).
+
 ## 0.6.14 — 2026-12-29
 
 - Compile PDF, SVG and PNG files offline and query document metadata with Typst 0.15.1 in the full image. Use the [typesetting guide](https://runbox.xyun.dev/en/guide/latex) for Chinese and English fonts and workspace-local font examples.

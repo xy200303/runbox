@@ -26,11 +26,12 @@ Windows account. The default installer still uses the Windows service and Docker
 Choose one of these paths for a new install. The WSL2 path can also coexist with an existing
 Windows installation on a different port. It leaves the original service, tokens and data in place.
 
-Run the following from a checkout with the updated installer. The example uses the full
+Run the following in PowerShell for a WSL2 installation. The example uses the full
 image. Add `-Image minimal` for a smaller sandbox, or `-Mirror cn` for the China mirrors.
 
 ```powershell
-.\deploy\install.ps1 -WSL2
+irm https://github.com/xy200303/runbox/releases/download/v0.6.15/install.ps1 -OutFile install.ps1
+.\install.ps1 -WSL2
 Invoke-RestMethod http://127.0.0.1:38099/ready
 wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status
 ```

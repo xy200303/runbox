@@ -49,7 +49,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$DefaultVersion = "v0.6.14"
+$DefaultVersion = "v0.6.15"
 
 # Pure-ASCII Unicode message table so BOM-less `irm -OutFile` and `iex (irm ...)`
 # render identically without mojibake on CP936 (GBK) and CP65001 (UTF-8) consoles.
