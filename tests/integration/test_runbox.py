@@ -595,6 +595,7 @@ class RunboxIntegration(unittest.TestCase):
             required += " gcc g++ make git-lfs shellcheck shfmt pytest black pyflakes3 tsc prettier"
         if variant == "full":
             required += " libreoffice ffmpeg ffprobe pandoc latexmk xelatex lualatex pdflatex kpsewhich fc-list fc-match pdffonts"
+            required += " typst fc-scan inkscape convert identify pdftoppm pdftocairo cairosvg fonttools pyftsubset"
         result = self.request("/v1/exec", f"""
             set -e
             for name in {required}; do
@@ -605,6 +606,102 @@ class RunboxIntegration(unittest.TestCase):
                 exit 1
             }}
         """)
+        self.assertEqual(result["exit_code"], 0, result)
+
+    @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT") == "full", "requires full image")
+    def test_full_typst(self):
+        tools = self.request("/v1/capabilities")["features"]
+        for name in ("typst", "fc-scan", "pdfinfo", "pdftoppm", "pdftocairo", "pymupdf", "pillow"):
+            self.assertTrue(tools.get(name), name)
+
+        result = self.request("/v1/exec", dedent(r"""
+            set -eu
+            test "$(id -u)" != 0
+            typst --version | grep -F 'typst 0.15.1 '
+            test -s /usr/local/share/doc/long-cang/OFL.txt
+            test -s /usr/local/share/doc/typst/NOTICE
+            typst fonts > families
+            fc-list -f '%{family}\n' | tr ',' '\n' > system-fonts
+            for family in 'Noto Sans CJK SC' 'Noto Serif CJK SC' FandolKai 'FandolFang R' 'Long Cang' \
+                          'EB Garamond 12' Inter 'JetBrains Mono'; do
+                grep -Fx "$family" families
+                grep -Fx "$family" system-fonts
+                fc-match -f '%{family}\n' "$family" | tr ',' '\n' | grep -Fx "$family"
+            done
+            mkdir -p out
+            cat > sample.typ <<'TYP'
+            #set page(width: 15cm, height: auto, margin: 1cm)
+            #set text(font: ("EB Garamond 12", "Noto Sans CJK SC"))
+            Runbox 中文混排
+
+            #text(font: "FandolFang R")[仿宋]
+            #text(font: "FandolKai")[楷体]
+            #text(font: "Long Cang")[手写]
+            #metadata("ok") <probe>
+            TYP
+            for ext in pdf svg png; do
+                typst compile sample.typ "out/sample.$ext"
+            done
+            test "$(typst query sample.typ '<probe>' --field value --one)" = '"ok"'
+            pdftotext out/sample.pdf - | grep -F '中文混排'
+            pdffonts out/sample.pdf | grep -F FandolFang
+            python3 - <<'PY'
+            import xml.etree.ElementTree as ET
+            import pymupdf
+            from PIL import Image
+            with pymupdf.open("out/sample.pdf") as doc:
+                assert len(doc) == 1 and "Runbox" in doc[0].get_text()
+                assert any("LongCang" in row[3] for row in doc[0].get_fonts())
+            svg = ET.parse("out/sample.svg").getroot()
+            assert svg.tag == "{http://www.w3.org/2000/svg}svg" and len(svg)
+            with Image.open("out/sample.png") as im:
+                assert im.format == "PNG" and im.width > 100
+                im.verify()
+            PY
+        """))
+        self.assertEqual(result["exit_code"], 0, result)
+
+    @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT") == "full", "requires full image")
+    def test_full_workspace_font_and_graphics(self):
+        tools = self.request("/v1/capabilities")["features"]
+        for name in ("inkscape", "imagemagick", "convert", "identify", "cairosvg", "fonttools", "pyftsubset"):
+            self.assertTrue(tools.get(name), name)
+
+        # Give a local copy a unique family name so system fallback cannot pass the test.
+        result = self.request("/v1/exec", dedent(r"""
+            set -eu
+            mkdir -p fonts out
+            python3 - "$(fc-match -f '%{file}' 'DejaVu Sans')" <<'PY'
+            import sys
+            from fontTools.ttLib import TTFont
+            with TTFont(sys.argv[1]) as font:
+                for record in font["name"].names:
+                    if record.nameID in (1, 4, 6, 16, 21):
+                        record.string = "RunboxFixture".encode(record.getEncoding())
+                font.save("fonts/local.ttf")
+            PY
+            fc-scan -f '%{family[0]}\n' fonts/local.ttf | grep -Fx RunboxFixture
+            typst fonts --font-path fonts | grep -Fx RunboxFixture
+            echo '#set text(font: "RunboxFixture")
+            Local font' > local.typ
+            typst compile --font-path fonts local.typ out/local.pdf
+            pdffonts out/local.pdf | grep -F RunboxFixture
+            typst fonts > defaults
+            if grep -Fx RunboxFixture defaults; then exit 1; fi
+            echo '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="24"><rect width="48" height="24" fill="red"/></svg>' > rect.svg
+            inkscape rect.svg --export-filename=out/vector.png
+            convert out/vector.png -resize 50% out/thumb.png
+            test "$(identify -format '%wx%h' out/thumb.png)" = 24x12
+            python3 - <<'PY'
+            import cairosvg
+            from PIL import Image
+            cairosvg.svg2png(url="rect.svg", write_to="out/cairo.png")
+            for path in ("out/cairo.png", "out/vector.png"):
+                with Image.open(path) as image:
+                    assert image.size == (48, 24)
+                    assert image.convert("RGB").getpixel((12, 12)) == (255, 0, 0)
+            PY
+        """))
         self.assertEqual(result["exit_code"], 0, result)
 
     @unittest.skipUnless(os.environ.get("RUNBOX_TEST_VARIANT") == "full", "requires full image")

@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -268,6 +270,18 @@ func scanFeatures() map[string]bool {
 		"kpsewhich":   {"kpsewhich"},
 		"fc-list":     {"fc-list"},
 		"fc-match":    {"fc-match"},
+		"typst":       {"typst"},
+		"inkscape":    {"inkscape"},
+		"convert":     {"convert"},
+		"identify":    {"identify"},
+		"fc-scan":     {"fc-scan"},
+		"pdfinfo":     {"pdfinfo"},
+		"pdftoppm":    {"pdftoppm"},
+		"pdftocairo":  {"pdftocairo"},
+		"cairosvg":    {"cairosvg"},
+		"fonttools":   {"fonttools"},
+		"pyftsubset":  {"pyftsubset"},
+		"imagemagick": {"magick", "identify"},
 		"pdffonts":    {"pdffonts"},
 	}
 	features := make(map[string]bool, len(candidates)+8)
@@ -285,6 +299,18 @@ func scanFeatures() map[string]bool {
 			if _, err := exec.LookPath(binary); err == nil {
 				features[feature] = true
 				break
+			}
+		}
+	}
+	// Read the full image's build-time import checks. Never import Python
+	// modules from a workspace while discovering executor capabilities.
+	if runtime.GOOS == "linux" {
+		if modules, err := os.ReadFile("/usr/local/lib/runbox/python-documents"); err == nil {
+			for _, name := range strings.Fields(string(modules)) {
+				switch name {
+				case "pymupdf", "pillow", "cairosvg", "fonttools":
+					features[name] = true
+				}
 			}
 		}
 	}

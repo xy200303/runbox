@@ -168,11 +168,13 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 | --- | --- | --- |
 | minimal | `xy200303/runbox:v0.6.13-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
 | toolbox | `xy200303/runbox:v0.6.13-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.13` | [中文 LaTeX 和 PDF 生成](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
+| full | `xy200303/runbox:v0.6.13` | [Typst、中文 LaTeX 和矢量图处理](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 
 三种镜像都可用 pip、uv、npm、pnpm、Pixi 和 mise。比如在允许联网的工作区执行 `uv tool install ruff`，下次进入同一工作区就能直接运行 `ruff --version`。full 还为所有用户预装了 LibreOffice、FFmpeg 和 ffprobe。[查看安装示例](docs/toolchain.md#install-tools-without-root)
+
+在 `full` 镜像的工作区内，运行 `typst compile note.typ note.pdf`，把输出扩展名换成 `.svg` 或 `.png` 即可导出图片。内置的 Typst 0.15.1 支持离线排版和 `typst query`，可用 `typst fonts --font-path ./fonts` 查看工作区字体。图形和文档处理还可使用 Inkscape、ImageMagick、PyMuPDF、Pillow、CairoSVG 和 fontTools。
 
 从 `v0.6.8` 起，full 镜像支持用 LuaLaTeX 编译中文论文，并内置伪代码宏包、科学计量单位和多种专业字体。[字体清单与排版示例](https://runbox.xyun.dev/guide/latex)
 

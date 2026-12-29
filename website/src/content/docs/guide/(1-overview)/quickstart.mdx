@@ -251,7 +251,7 @@ Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save
 | --- | --- | --- |
 | `minimal` | `v0.6.13-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
 | `toolbox` | `v0.6.13-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
-| `full` | `v0.6.13` | 完整预装中文 XeLaTeX、LibreOffice、FFmpeg、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
+| `full` | `v0.6.13` | 内置 Typst、Inkscape、ImageMagick、中文 XeLaTeX、LibreOffice、FFmpeg、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
 
 同时，宿主机容器池支持三种容器隔离形态，无需改动业务代码即可按空间策略或按单次调用切换：
 

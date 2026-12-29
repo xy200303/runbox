@@ -68,7 +68,7 @@ All v0.5.0 variants share the same API and include both `/usr/local/bin/runbox-e
 
 | Target | Contents | Use |
 |---|---|---|
-| `full` (default) | Toolbox plus TeX Live, CJK fonts, Pandoc, LibreOffice and scientific Python | Chinese LaTeX, document conversion and data analysis |
+| `full` (default) | Toolbox plus Typst, TeX Live, CJK fonts, Inkscape, ImageMagick, Pandoc, LibreOffice and scientific Python | Offline publishing, vector graphics, document conversion and data analysis |
 | `minimal` | Debian 12 slim, Git, ripgrep, Python, Node.js and Poppler | Code, text and PDF extraction |
 | `toolbox` | Minimal plus native build tools, Git LFS, pytest, TypeScript and formatters | Compilation and testing |
 

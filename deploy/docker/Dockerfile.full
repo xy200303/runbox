@@ -73,6 +73,17 @@ RUN pip3 install --no-cache-dir --break-system-packages --timeout 120 --retries 
  && npm install -g --silent --fetch-retries=5 xlsx csv-parse dayjs \
  && npm cache clean --force
 
+# Keep the document toolchain out of minimal and toolbox.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends inkscape imagemagick libcairo2 \
+ && rm -rf /var/lib/apt/lists/* \
+ && pip3 install --no-cache-dir --break-system-packages --timeout 120 --retries 5 \
+      --only-binary=PyMuPDF PyMuPDF==1.28.2 CairoSVG fonttools \
+ && python3 -I -c 'import PIL, pymupdf, cairosvg, fontTools; print("pillow pymupdf cairosvg fonttools")' \
+      > /usr/local/lib/runbox/python-documents
+RUN --mount=type=bind,source=deploy/docker/install/documents.sh,target=/install.sh \
+    --mount=type=tmpfs,target=/tmp cd /tmp && sh /install.sh
+
 WORKDIR /workspace
 EXPOSE 8099
 COPY deploy/docker/healthcheck.sh /usr/local/lib/runbox/healthcheck.sh

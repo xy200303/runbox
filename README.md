@@ -168,11 +168,13 @@ Open `/admin/` to review execution history, investigate failures and check node 
 | --- | --- | --- |
 | minimal | `xy200303/runbox:v0.6.13-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
 | toolbox | `xy200303/runbox:v0.6.13-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.13` | [Chinese LaTeX and PDF generation](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
+| full | `xy200303/runbox:v0.6.13` | [Typst, Chinese LaTeX and vector graphics](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 
 All three images include pip, uv, npm, pnpm, Pixi and mise. Run `uv tool install ruff` in a network-enabled workspace, then run `ruff --version` in a later request with the same identity. The full image also provides LibreOffice, FFmpeg and ffprobe. [Workspace installation examples](docs/toolchain.md#install-tools-without-root)
+
+In `full`, run `typst compile note.typ note.pdf`, `typst compile note.typ note.svg` or `typst compile note.typ note.png` with the same workspace commands you already use. Typst 0.15.1 supports offline documents and `typst query`. Use `typst fonts --font-path ./fonts` for local fonts. Inkscape, ImageMagick, PyMuPDF, Pillow, CairoSVG and fontTools are also available.
 
 Starting with `v0.6.8`, the full image supports Chinese LuaLaTeX documents, pseudocode, scientific units and additional publication fonts. [Font selection and examples](https://runbox.xyun.dev/en/guide/latex)
 

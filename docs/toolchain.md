@@ -10,7 +10,7 @@ The table describes v0.6.13. For older or custom images, check their capabilitie
 |---|---|
 | `minimal` | GNU coreutils, sed, awk, grep, Git, ripgrep, fd, bat, ctags, diff, patch, jq, SQLite, Python 3 with requests and PyYAML, Node, pip, uv, uvx, npm, pnpm, Pixi, mise, Poppler |
 | `toolbox` | Everything in minimal plus native build tools, Git LFS, ShellCheck, shfmt, pytest, Black, Pyflakes, TypeScript and Prettier |
-| `full` | Everything in toolbox plus LibreOffice, FFmpeg, ffprobe, Pandoc, Chinese fonts, TeX Live, document libraries, NumPy, pandas, SciPy, SymPy and Matplotlib |
+| `full` | Everything in toolbox plus Typst 0.15.1, Inkscape, ImageMagick, LibreOffice, FFmpeg, ffprobe, Pandoc, Chinese fonts, TeX Live, document libraries, NumPy, pandas, SciPy, SymPy and Matplotlib |
 
 ## Discover tools
 
@@ -106,6 +106,39 @@ prettier --check src
 Run the checks appropriate to the project. The full image includes `xlsx`,
 `csv-parse` and `dayjs` for Node scripts. Local project dependencies take priority.
 
+## Typeset documents and process graphics
+
+Run Typst 0.15.1 through the usual command interface. This example runs offline.
+Supply any additional fonts, images or packages locally before compiling.
+
+```sh
+mkdir -p out
+printf '%s\n' '#set text(font: ("EB Garamond 12", "Noto Sans CJK SC"))' \
+  'Runbox 中文混排' '#metadata("ok") <probe>' > note.typ
+for format in pdf svg png; do typst compile note.typ "out/note.$format"; done
+typst query note.typ '<probe>' --field value --one
+pdffonts out/note.pdf
+inkscape out/note.svg --export-filename=out/preview.png
+convert out/preview.png -thumbnail 320x320 out/thumb.png
+identify out/thumb.png
+python3 -c 'import pymupdf, PIL, cairosvg, fontTools'
+```
+
+Use `fc-list`, `fc-match` and `typst fonts` to discover families. Typst lists
+`FandolKai`, `FandolFang R` and `Long Cang` for regular script, imitation Song
+and handwriting. To use a workspace font, upload a TTF or OTF to `fonts/`,
+check `typst fonts --font-path ./fonts` and use that name in the source.
+Pass `--font-path ./fonts` to `typst compile` and `typst query` for each call.
+See the [typesetting guide](https://runbox.xyun.dev/en/guide/latex) for examples.
+
+The Long Cang license is in `/usr/local/share/doc/long-cang/OFL.txt`.
+Debian font package notices stay in `/usr/share/doc/<package>/copyright`.
+The image retains the upstream Typst LICENSE and NOTICE in `/usr/local/share/doc/typst/`.
+See the [Typst release](https://github.com/typst/typst/releases/tag/v0.15.1),
+[Long Cang font and license](https://github.com/google/fonts/tree/88994e41c56fb2a58df938b5748df30f8b982fa2/ofl/longcang)
+and [PyMuPDF 1.28.2 source distribution](https://pypi.org/project/PyMuPDF/1.28.2/#files)
+for the versions used in `full`. PyMuPDF ships under the GNU AGPL v3 or a commercial license.
+
 ## Compile a Chinese or English PDF
 
 ```sh
@@ -154,4 +187,5 @@ make test-integration TEST_IMAGE=runbox:agent-dev TEST_VARIANT=full
 The integration suite runs offline with a read-only root and temporary
 workspaces. It checks standard commands, identity persistence, archive
 limits and shutdown. On the full image it also imports the preinstalled
-libraries and compiles a Chinese PDF.
+libraries, compiles Chinese documents with TeX and Typst, checks embedded fonts,
+and tests SVG and PNG conversions.

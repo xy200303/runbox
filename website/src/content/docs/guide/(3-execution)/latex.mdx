@@ -1,9 +1,9 @@
 ---
 title: "3.4 文档构建流水线"
-description: 使用 Runbox v0.6.13 full 镜像编译含数学公式与三线表的中文 XeLaTeX 文档，通过 Pandoc 与 LibreOffice 将 Markdown、Word、HTML 批量转换为 PDF，并排查日志与加固不可信构建。
+description: 在 Runbox v0.6.13 full 镜像中用 Typst 和 XeLaTeX 排版中文文档，加载工作区字体，导出 PDF、SVG 和 PNG，转换办公文档。
 ---
 
-生成排版严谨的中文 PDF 报告是 AI Agent 的高频落地场景。自己在业务容器里维护 TeX Live、中文字体、Pandoc 与 LibreOffice 往往会让镜像膨胀数 GB。Runbox 默认的 `full` 镜像（`xy200303/runbox:v0.6.13`）已预装整套中文排版与办公文档转换工具链，开箱即可把源码与文档流式编译成 PDF。
+在工作区中，Typst 可以将同一份文档导出为 PDF、SVG 或 PNG。已有 LaTeX 项目可以继续用 TeX Live 编译，办公文档和 Markdown 可以用 LibreOffice 或 Pandoc 转换。
 
 ## 3.4.1 运行环境与镜像准备
 
@@ -12,7 +12,69 @@ description: 使用 Runbox v0.6.13 full 镜像编译含数学公式与三线表�
 - **中文 TeX 工具链**：`latexmk`、`xelatex`（`texlive-xetex`）、`ctex` 宏包与 Fandol 字体（`texlive-lang-chinese`）、`amsmath` / `booktabs` 等常用宏包（`texlive-latex-extra`），以及 `Noto CJK` 与 `Liberation` 字体。
 - **跨格式办公转换**：`pandoc` 与无头模式 `libreoffice`（Writer / Calc / Impress），配合 `python-docx`、`python-pptx`、`openpyxl`、`pypdf`、`pdfplumber` 等 Python 库。
 
-`v0.6.13-minimal` 与 `v0.6.13-toolbox` 精简镜像不包含 TeX 与 LibreOffice。运行示例前请确认已导出环境变量 `RUNBOX_TOKEN`。
+`v0.6.13-minimal` 和 `v0.6.13-toolbox` 也带有 Poppler。使用 Typst、Inkscape、ImageMagick、TeX 和 LibreOffice 时请选择 `full`。
+
+### 使用 Typst 离线排版
+
+将分组镜像设为 `full`，通过 `GET /v1/capabilities` 查看 `features.typst`。下面的命令在工作区内执行，可直接交给 SDK 或 `POST /v1/exec`。示例只用 Typst 0.15.1 和镜像内的字体，断网也能运行。如果项目引用了额外的包、图片或模板，离线编译前要把这些依赖一起准备好。
+
+```sh
+mkdir -p out
+cat > note.typ <<'TYP'
+#set page(width: 15cm, height: auto, margin: 1cm)
+#set text(font: ("EB Garamond 12", "Noto Sans CJK SC"))
+Runbox 中文混排
+
+#text(font: "FandolFang R")[仿宋]
+#text(font: "Long Cang")[手写]
+#metadata("ok") <probe>
+TYP
+
+typst compile note.typ out/note.pdf
+typst compile note.typ out/note.svg
+typst compile note.typ out/note.png
+typst query note.typ '<probe>' --field value --one
+pdffonts out/note.pdf
+pdftotext out/note.pdf -
+```
+
+执行后，`out/` 下会生成同一份文档的 PDF、SVG 和 PNG。查询命令会输出 `"ok"`。多页文档导出图片时，可用 `'out/page-{p}.svg'` 给每页单独命名。输出位置可换成工作区内任意可写路径，生成后照常下载文件。
+
+### 选择字体和临时加载字体
+
+| 排版用途 | 在 Typst 源码中填写的字体族名 |
+| --- | --- |
+| 中文黑体、宋体 | `Noto Sans CJK SC`、`Noto Serif CJK SC`、`FandolHei`、`FandolSong` |
+| 楷体、仿宋、手写体 | `FandolKai`、`FandolFang R`、`Long Cang` |
+| 英文衬线、无衬线、等宽 | `EB Garamond 12`、`Inter`、`JetBrains Mono` |
+
+Fontconfig 会优先显示 `FandolFang` 和 `EB Garamond`，在 Typst 中请以 `typst fonts` 列出的名称为准。前三条命令用于查看系统字体。要使用自己的字体，先上传 TTF 或 OTF 文件，例如 `fonts/custom.ttf`，再执行后四条命令。编译前，把 `note.typ` 中的 `font:` 改成查到的字体族名。
+
+```sh
+fc-list :lang=zh family | sort -u
+fc-match -f '%{family}\n' 'FandolFang'
+typst fonts
+fc-scan -f '%{family}\n' fonts/custom.ttf
+typst fonts --font-path ./fonts
+typst compile --font-path ./fonts note.typ out/custom.pdf
+pdffonts out/custom.pdf
+```
+
+`--font-path` 仅对本次调用生效。查询依赖该字体的文档时，也给 `typst query` 传入同一路径。字体文件会留在工作区，用完可以删除。用 `pdffonts` 核对 PDF 实际嵌入的字体。手写体 Long Cang 的许可证位于 `/usr/local/share/doc/long-cang/OFL.txt`，Debian 字体包的授权信息保留在 `/usr/share/doc/<包名>/copyright`。
+
+### 矢量图转换与文档检查
+
+继续使用上面生成的文件。用 Inkscape 将 SVG 导出为 PNG，用 ImageMagick 6 生成缩略图，再用 Poppler 把 PDF 首页转为预览图。最后一条命令检查 PyMuPDF、Pillow、CairoSVG 和 fontTools 能否导入。
+
+```sh
+inkscape out/note.svg --export-filename=out/preview.png
+convert out/preview.png -thumbnail 320x320 out/thumb.png
+identify out/thumb.png
+pdftoppm -singlefile -png -scale-to 800 out/note.pdf out/page
+python3 -c 'import pymupdf, PIL, cairosvg, fontTools'
+```
+
+这些命令都以工作区用户身份运行，遵循分组的资源限制和网络策略。源文件、字体和输出路径由调用方自行决定。
 
 ### 论文、技术报告与代码清单
 
