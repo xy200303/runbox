@@ -1,18 +1,18 @@
 ---
 title: "3.4 Document Build Pipelines"
-description: Use Typst and XeLaTeX for Chinese PDFs, choose workspace fonts, export SVG and PNG, and convert office documents in Runbox v0.6.13 full.
+description: Use Typst and XeLaTeX for Chinese PDFs, choose workspace fonts, export SVG and PNG, and convert office documents in Runbox v0.6.14 full.
 ---
 
 Runbox runs the tools in your workspace. Use Typst for PDF, SVG or PNG output, TeX Live for LaTeX projects, and LibreOffice or Pandoc to convert existing documents.
 
 ## 3.4.1 Runtime Image & Toolchain Setup
 
-Start `xy200303/runbox:v0.6.13` following the [Quick Start](/en/guide/quickstart) (the one-line host installer pulls the `full` image by default). Out of the box, `xy200303/runbox:v0.6.13` includes:
+Start `xy200303/runbox:v0.6.14` following the [Quick Start](/en/guide/quickstart) (the one-line host installer pulls the `full` image by default). Out of the box, `xy200303/runbox:v0.6.14` includes:
 
 - **Chinese TeX Toolchain**: `latexmk`, `xelatex` (`texlive-xetex`), `ctex` with Fandol CJK fonts (`texlive-lang-chinese`), `amsmath` and `booktabs` (`texlive-latex-extra`), plus `Noto CJK` and `Liberation` system fonts.
 - **Office & Markup Converters**: `pandoc` and headless `libreoffice` (Writer, Calc, Impress), paired with Python document libraries (`python-docx`, `python-pptx`, `openpyxl`, `pypdf`, `pdfplumber`).
 
-The `v0.6.13-minimal` and `v0.6.13-toolbox` images include Poppler. Choose `full` for Typst, Inkscape, ImageMagick, TeX and LibreOffice.
+The `v0.6.14-minimal` and `v0.6.14-toolbox` images include Poppler. Choose `full` for Typst, Inkscape, ImageMagick, TeX and LibreOffice.
 
 ### Offline typesetting with Typst
 
@@ -78,10 +78,10 @@ Commands run as the workspace user under the group's resource and network policy
 
 ### Papers, technical reports and code listings
 
-The full image includes these packages and fonts starting with `v0.6.8`. Pull the image on the host, then select `xy200303/runbox:v0.6.13` for the group that builds your documents. Run the typesetting commands inside the sandbox.
+The full image includes these packages and fonts starting with `v0.6.8`. Pull the image on the host, then select `xy200303/runbox:v0.6.14` for the group that builds your documents. Run the typesetting commands inside the sandbox.
 
 ```sh
-docker pull xy200303/runbox:v0.6.13
+docker pull xy200303/runbox:v0.6.14
 ```
 
 | Use | Font families |
@@ -402,7 +402,7 @@ sandbox = Client(
 )
 
 # 1. Markdown -> CJK PDF via Pandoc + XeLaTeX + Noto Sans CJK SC
-sandbox.write_text("brief.md", "# Weekly Brief\n\n- Integrated **Runbox v0.6.13**\n- Export latency: `15ms`\n")
+sandbox.write_text("brief.md", "# Weekly Brief\n\n- Integrated **Runbox v0.6.14**\n- Export latency: `15ms`\n")
 md_res = sandbox.exec(
     'mkdir -p out && pandoc brief.md -o out/brief.pdf '
     '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
@@ -441,7 +441,7 @@ const sandbox = new Client({
 // 1. Markdown -> CJK PDF via Pandoc + XeLaTeX
 await sandbox.writeText(
   'brief.md',
-  '# Weekly Brief\n\n- Integrated **Runbox v0.6.13**\n- Export latency: `15ms`\n',
+  '# Weekly Brief\n\n- Integrated **Runbox v0.6.14**\n- Export latency: `15ms`\n',
 )
 const mdRes = await sandbox.exec(
   'mkdir -p out && pandoc brief.md -o out/brief.pdf ' +
@@ -492,7 +492,7 @@ func main() {
 	}
 
 	// 1. Markdown -> CJK PDF via Pandoc + XeLaTeX
-	md := "# Weekly Brief\n\n- Integrated **Runbox v0.6.13**\n- Export latency: `15ms`\n"
+	md := "# Weekly Brief\n\n- Integrated **Runbox v0.6.14**\n- Export latency: `15ms`\n"
 	if err := sandbox.WriteText(ctx, "brief.md", md); err != nil {
 		log.Fatal(err)
 	}
@@ -532,7 +532,7 @@ curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=brief.md" \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: text/plain; charset=utf-8" \
-  --data-binary $'# Weekly Brief\n\n- Integrated **Runbox v0.6.13**\n- Export latency: `15ms`\n'
+  --data-binary $'# Weekly Brief\n\n- Integrated **Runbox v0.6.14**\n- Export latency: `15ms`\n'
 
 curl -fsS http://127.0.0.1:8099/v1/exec \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
@@ -561,7 +561,7 @@ curl -fsS http://127.0.0.1:8099/v1/exec \
 
 When LLM-generated LaTeX fails due to an unclosed brace or undefined macro, give your agent a tight self-healing loop:
 
-1. **Verify the image tag**: If `latexmk` or `libreoffice` returns `command not found`, confirm the space is running `xy200303/runbox:v0.6.13` (`full`) rather than `minimal` or `toolbox`.
+1. **Verify the image tag**: If `latexmk` or `libreoffice` returns `command not found`, confirm the space is running `xy200303/runbox:v0.6.14` (`full`) rather than `minimal` or `toolbox`.
 2. **Pinpoint errors in `.tmp/latex/report.log`**: Because `-file-line-error` is enabled, XeLaTeX emits exact locations like `report.tex:18: Undefined control sequence`. Instead of feeding a multi-thousand-line `.log` file into your prompt context, extract just the error lines with `rg -n -C 3 '^!|report\.tex:[0-9]+:' .tmp/latex/report.log` (or inspect line ranges via `read_text(".tmp/latex/report.log", start_line=1, end_line=120)`), patch the offending line with `edit_text`, and rebuild.
 3. **Run multi-minute builds as Background Jobs**: Large theses or books with TikZ diagrams, BibTeX bibliographies, and three or four XeLaTeX passes can take several minutes. Submit those builds via [Background Jobs](/en/guide/agent#314-background-jobs--incremental-logs) (`start_job` + `job_output` long-polling) so reverse-proxy read timeouts never interrupt compilation. When running concurrent builds under the same identity, assign distinct directories per build (such as `.tmp/latex-job1` and `out/job1/report.pdf`).
 

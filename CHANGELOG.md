@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.14 — 2026-12-29
+
+- Compile PDF, SVG and PNG files offline and query document metadata with Typst 0.15.1 in the full image. Use the [typesetting guide](https://runbox.xyun.dev/en/guide/latex) for Chinese and English fonts and workspace-local font examples.
+- Add Long Cang handwriting and expose the bundled Fandol fonts to Typst and Fontconfig. Include Inkscape, ImageMagick, PyMuPDF and CairoSVG alongside Poppler, Pillow and fontTools. Discover the tools through `GET /v1/capabilities` and use the existing command and file interfaces.
+- Keep the new document packages in `xy200303/runbox:v0.6.14`. The minimal and toolbox images retain their existing toolsets.
+- Improve `runbox upgrade` discovery when GitHub or Gitee rate-limits anonymous API requests. Check the public release redirect first and fall back to the release APIs.
+
 ## 0.6.13 — 2026-12-29
 
 - Install tools as the workspace user with pip, uv, npm, pnpm, Pixi and mise in every image. Installed commands stay on PATH across requests and container restarts when the workspace is retained.
