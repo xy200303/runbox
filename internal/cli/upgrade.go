@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -77,70 +78,102 @@ func upgradeOfficialImageTag(currentImage, targetVer string) (newImage string, s
 	}
 }
 
-func detectMirrorAndLatestVersion(ctx context.Context, mirrorMode, preferLang string) (resolvedMirror string, tag string, err error) {
-	mode := strings.ToLower(strings.TrimSpace(mirrorMode))
-	if mode == "" {
-		mode = "auto"
-	}
-	ghRepo := firstNonEmpty(os.Getenv("RUNBOX_GITHUB_REPO"), defaultGitHubRepo)
-	gtRepo := firstNonEmpty(os.Getenv("RUNBOX_GITEE_REPO"), defaultGiteeRepo)
+var stableReleaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 
-	fetchLatestTag := func(apiURL string) (string, error) {
-		c := &http.Client{Timeout: 4 * time.Second}
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		resp, e := c.Do(req)
-		if e != nil {
-			return "", e
+type releaseSource struct {
+	name, mirror string
+	web, api     string
+}
+
+// The public latest-release redirect is independent of the anonymous API
+// quota. Read only its Location header, never an HTML page or an installer.
+func (src releaseSource) latest(ctx context.Context, client *http.Client) (string, error) {
+	// Bound the whole attempt so a stalled mirror cannot delay fallback twice.
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	tag, webErr := lookupReleaseTag(ctx, client, http.MethodHead, src.web+"/releases/latest")
+	if webErr == nil {
+		return tag, nil
+	}
+	if ctx.Err() != nil {
+		return "", webErr
+	}
+	tag, apiErr := lookupReleaseTag(ctx, client, http.MethodGet, src.api+"/releases/latest")
+	if apiErr != nil {
+		return "", fmt.Errorf("release page: %w, API: %w", webErr, apiErr)
+	}
+	return tag, nil
+}
+
+func lookupReleaseTag(ctx context.Context, client *http.Client, method, endpoint string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	var tag string
+	if method == http.MethodHead {
+		switch resp.StatusCode {
+		case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		default:
+			return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
-		defer resp.Body.Close()
+		target, err := resp.Location()
+		prefix := strings.TrimSuffix(req.URL.Path, "/latest") + "/tag/"
+		if err != nil || target.Scheme != req.URL.Scheme || target.Host != req.URL.Host || target.User != nil ||
+			!strings.HasPrefix(target.Path, prefix) {
+			return "", errors.New("unexpected release redirect")
+		}
+		tag = strings.TrimPrefix(target.Path, prefix)
+	} else {
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("release API HTTP %d", resp.StatusCode)
+			return "", fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
 		var payload struct {
 			TagName string `json:"tag_name"`
 		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&payload); err != nil || strings.TrimSpace(payload.TagName) == "" {
-			return "", errors.New("missing tag_name")
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&payload); err != nil {
+			return "", fmt.Errorf("decode release: %w", err)
 		}
-		return "v" + strings.TrimPrefix(strings.TrimSpace(payload.TagName), "v"), nil
+		tag = strings.TrimSpace(payload.TagName)
 	}
+	if !stableReleaseTag.MatchString(tag) {
+		return "", errors.New("missing or invalid stable release tag")
+	}
+	return "v" + strings.TrimPrefix(tag, "v"), nil
+}
 
-	fetchGitee := func() (string, error) {
-		return fetchLatestTag(fmt.Sprintf("https://gitee.com/api/v5/repos/%s/releases/latest", gtRepo))
+func detectMirrorAndLatestVersion(ctx context.Context, mirrorMode, preferLang string, transport http.RoundTripper) (string, string, error) {
+	ghRepo := firstNonEmpty(os.Getenv("RUNBOX_GITHUB_REPO"), defaultGitHubRepo)
+	gtRepo := firstNonEmpty(os.Getenv("RUNBOX_GITEE_REPO"), defaultGiteeRepo)
+	sources := []releaseSource{
+		{"GitHub", "global", "https://github.com/" + ghRepo, "https://api.github.com/repos/" + ghRepo},
+		{"Gitee", "cn", "https://gitee.com/" + gtRepo, "https://gitee.com/api/v5/repos/" + gtRepo},
 	}
-	fetchGitHub := func() (string, error) {
-		return fetchLatestTag(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", ghRepo))
+	if mirrorMode == "cn" || (mirrorMode != "global" && strings.HasPrefix(strings.ToLower(preferLang), "zh")) {
+		sources[0], sources[1] = sources[1], sources[0]
 	}
-
-	switch mode {
-	case "cn":
-		if v, e := fetchGitee(); e == nil {
-			return "cn", v, nil
-		}
-		if v, e := fetchGitHub(); e == nil {
-			return "cn", v, nil
-		}
-	case "global":
-		if v, e := fetchGitHub(); e == nil {
-			return "global", v, nil
-		}
-		if v, e := fetchGitee(); e == nil {
-			return "cn", v, nil
-		}
-	default:
-		if preferLang == "zh" {
-			if v, e := fetchGitee(); e == nil {
-				return "cn", v, nil
-			}
-		}
-		if v, e := fetchGitHub(); e == nil {
-			return "global", v, nil
-		}
-		if v, e := fetchGitee(); e == nil {
-			return "cn", v, nil
-		}
+	client := &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return "", "", errors.New("could not query latest Runbox release from Gitee or GitHub")
+	var failures []error
+	for _, src := range sources {
+		if err := ctx.Err(); err != nil {
+			return "", "", err
+		}
+		tag, err := src.latest(ctx, client)
+		if err == nil {
+			return src.mirror, tag, nil
+		}
+		failures = append(failures, fmt.Errorf("%s: %w", src.name, err))
+	}
+	return "", "", errors.Join(failures...)
 }
 
 func downloadAssetFromReleaseBase(ctx context.Context, baseReleaseURL, assetName, destPath string, stdout io.Writer) error {
@@ -272,9 +305,12 @@ func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io
 	mirrorMode := strings.ToLower(strings.TrimSpace(*mirrorFlag))
 	targetTag := strings.TrimSpace(*targetFlag)
 	if targetTag == "" {
-		resolvedMirror, latestTag, err := detectMirrorAndLatestVersion(ctx, mirrorMode, lang)
+		resolvedMirror, latestTag, err := detectMirrorAndLatestVersion(ctx, mirrorMode, lang, http.DefaultTransport)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", tr(
+				"无法查询最新版本，可用 runbox upgrade --version vX.Y.Z 指定已发布的版本",
+				"could not query latest Runbox release. Specify a published tag with runbox upgrade --version vX.Y.Z",
+			), err)
 		}
 		if mirrorMode == "auto" || mirrorMode == "" {
 			mirrorMode = resolvedMirror
@@ -299,7 +335,13 @@ func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io
 	addr := firstNonEmpty(existing["RUNBOX_ADDR"], ":8099")
 
 	if *checkOnly {
+		versionLabel := tr("最新版本", "Latest")
 		stateText := ui.ok.Render(tr("已是最新版本", "Up to date"))
+		if strings.TrimSpace(*targetFlag) != "" {
+			// An explicit target skips discovery and may be older than the latest release.
+			versionLabel = tr("目标版本", "Target")
+			stateText = ui.ok.Render(tr("无需升级", "No upgrade needed"))
+		}
 		if cmp < 0 {
 			stateText = ui.warn.Render(tr("发现新版本 "+targetTag, "Update available: "+targetTag))
 		}
@@ -307,7 +349,7 @@ func runUpgrade(plat platform.Adapter, args []string, stdin io.Reader, stdout io
 			tr("Runbox 版本检查", "Runbox Version Check"),
 			[][2]string{
 				{tr("当前版本", "Installed"), "v" + strings.TrimPrefix(version, "v")},
-				{tr("最新版本", "Latest"), targetTag},
+				{versionLabel, targetTag},
 				{tr("状态", "Status"), stateText},
 				{tr("系统平台", "Platform"), fmt.Sprintf("%s/%s (%s)", plat.OSName(), runtime.GOARCH, plat.ServiceBackend())},
 			},

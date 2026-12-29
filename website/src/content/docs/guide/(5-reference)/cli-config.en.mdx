@@ -43,6 +43,17 @@ sudo runbox upgrade --version v0.6.0
 sudo runbox mode server --port 8099 --admin-port 127.0.0.1:8100 --restart
 ```
 
+#### When the latest release lookup fails
+
+If `runbox upgrade --check` reports `could not query latest Runbox release`, a release API may be rate limited or a request may have timed out. Confirm the target tag on [GitHub](https://github.com/xy200303/runbox/releases/latest) or [Gitee](https://gitee.com/xiaoyun2003/runbox/releases/latest). In Windows PowerShell, replace the example tag with your target.
+
+```powershell
+runbox upgrade --version v0.6.13 --mirror cn
+runbox version
+```
+
+An explicit `--version` skips discovery and keeps Windows package verification enabled. Use `--mirror cn` to try Gitee first or `--mirror global` to try GitHub first. Use `runbox upgrade --check` to check without installing. Including `--version` in that check only compares against the supplied tag.
+
 #### Windows administrator approval
 
 Use a regular PowerShell window. For a system installation, approve the Windows UAC prompt to continue in a new administrator window. The original terminal waits for the result. Canceling the prompt stops the command before it changes files or services.

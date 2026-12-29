@@ -43,6 +43,17 @@ sudo runbox upgrade --version v0.6.0 --mirror cn
 sudo runbox mode server --port 8099 --admin-port 127.0.0.1:8100 --restart
 ```
 
+#### 查不到最新版本时
+
+如果 `runbox upgrade --check` 提示 `could not query latest Runbox release`，可能是发布接口限流或网络超时。先在 [GitHub](https://github.com/xy200303/runbox/releases/latest) 或 [Gitee](https://gitee.com/xiaoyun2003/runbox/releases/latest) 确认目标版本。以下命令在 Windows PowerShell 中使用，示例版本可替换。
+
+```powershell
+runbox upgrade --version v0.6.13 --mirror cn
+runbox version
+```
+
+指定 `--version` 会跳过最新版本查询，仍会下载并校验 Windows 安装包。`--mirror cn` 优先使用 Gitee，`--mirror global` 优先使用 GitHub。只想检查时使用 `runbox upgrade --check`，同时指定 `--version` 时仅与给出的版本比较。
+
 #### Windows 管理员授权
 
 在普通 PowerShell 中运行命令即可。系统级安装需要管理员权限时，Windows 会弹出 UAC 授权窗口。确认后，命令在新窗口继续执行，原终端等待执行结果。取消授权会在修改文件或服务前终止操作。
