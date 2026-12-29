@@ -37,6 +37,16 @@ make test-sdk-integration
 `make check` runs a gofmt check, `go vet ./...` and `go test -race ./...`.
 `sdk-test` runs the Python and Node suites; `website-build` builds the site.
 
+On Windows, test changes to `deploy/install.ps1` with both PowerShell hosts.
+The installer tests mock WSL lifecycle and logon registration. For a live test,
+use a clean Windows account and the [WSL2 installation steps](docs/deployment.md#optional-windows-installation-in-wsl2).
+Verify that a workspace file survives an installer rerun and a new login.
+
+```powershell
+powershell.exe -NoProfile -File tests/windows/install_wsl.ps1
+pwsh.exe -NoProfile -File tests/windows/install_wsl.ps1
+```
+
 Security-sensitive paths have tests; please add one when you change:
 
 - `sdk/go/runbox/types.go` — path normalization and file-name sanitization;

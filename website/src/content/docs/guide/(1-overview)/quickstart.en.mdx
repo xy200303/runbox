@@ -5,7 +5,7 @@ description: Install Runbox on Linux, macOS, or Windows in one command, verify d
 
 Your AI agent or backend application needs a safe Linux environment to write code, run shell commands, and generate PDFs or charts—and when the same user comes back later, their files should still be there. Runbox is that self-hosted sandbox service running on your own servers.
 
-All you need is a host with Docker (Docker Engine, Docker Desktop, OrbStack, or Colima). Once installed, a single port `:8099` serves both the sandbox API and the `/admin/` Admin UI.
+For a native installation, prepare a host with Docker Engine, Docker Desktop, OrbStack or Colima. The default API and Admin port is `8099`. Windows users can also choose the independent WSL2 installation below.
 
 ## 1.1.1 Host Service Installation
 
@@ -49,6 +49,21 @@ sudo sh install.sh -y --port 8099 --image full
 ```
 
 Re-running the exact same installer command on an existing Runbox host performs a lossless in-place upgrade—preserving `runboxd.env`, all issued tokens, ports, and user workspaces while reusing any registry mirrors configured in your local Docker daemon.
+
+### Optional Windows installation with WSL2
+
+Choose this path if you want to run without Docker Desktop. From a checkout containing the updated installer, run the commands below in PowerShell. The installer creates a dedicated `Runbox` distribution with Ubuntu 24.04, Docker Engine and the Linux Runbox service. If Windows asks for a reboot to enable WSL, sign back in and repeat the command.
+
+```powershell
+.\deploy\install.ps1 -WSL2
+Invoke-RestMethod http://127.0.0.1:38099/ready
+wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status
+$env:RUNBOX_TOKEN = wsl.exe -d Runbox --cd / --exec /usr/bin/runbox token --raw
+```
+
+Use `http://127.0.0.1:38099` in the examples below and open `/admin/` on that port. If it is busy, add `-Port 38100`. Use the Linux CLI as shown above for service management and token retrieval. Keep the master token in a trusted backend session.
+
+The native installation stays separate. Workspace data lives under `/var/lib/runbox` in Linux. The service starts when the installing user signs in. Leave Docker Desktop integration off for `Runbox`. Rerun the updated script with `-WSL2` to upgrade, keeping the existing port, token and workspace.
 
 ## 1.1.2 Health Verification & Master Token
 

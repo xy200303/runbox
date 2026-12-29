@@ -61,6 +61,8 @@ irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -O
 irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 ```
 
+**Optional WSL2 mode**. From the repository, run `.\deploy\install.ps1 -WSL2` to install Ubuntu, Docker Engine and Runbox in a dedicated distribution. Windows clients use `http://127.0.0.1:38099`. The installer without this switch keeps the native Windows path. [WSL2 setup and management](docs/deployment.md#optional-windows-installation-in-wsl2)
+
 Manage services, space tokens, container images, and cluster nodes with the `runbox` CLI or `http://127.0.0.1:8099/admin/`:
 
 | Command | Purpose |

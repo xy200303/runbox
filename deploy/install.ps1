@@ -11,6 +11,12 @@
   (SHA-256 verified), registers PATH and the RunboxDaemon Windows Service, and
   launches the Charm TUI setup wizard.
 
+  With -WSL2, create a per-user Ubuntu distribution with its own Docker
+  Engine and systemd service. Existing native installations stay untouched.
+
+.EXAMPLE
+  .\install.ps1 -WSL2 -Image minimal -Port 38099
+
 .EXAMPLE
   # Mainland China one-line install or upgrade (PowerShell):
   irm https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
@@ -38,7 +44,8 @@ param(
   [string]$Advertise = "",
   [switch]$AllowHttp,
   [switch]$ElevatedChild,
-  [string]$CallerLocalAppData = ""
+  [string]$CallerLocalAppData = "",
+  [switch]$WSL2
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +54,11 @@ $DefaultVersion = "v0.6.14"
 # Pure-ASCII Unicode message table so BOM-less `irm -OutFile` and `iex (irm ...)`
 # render identically without mojibake on CP936 (GBK) and CP65001 (UTF-8) consoles.
 $Script:Messages = @{
+  wslEnable = "\u542f\u7528 Windows \u7684 WSL \u7ec4\u4ef6\uff0c\u9700\u8981\u7ba1\u7406\u5458\u6388\u6743 / Enabling WSL with administrator approval"
+  wslReboot = "\u8bf7\u91cd\u542f Windows \u540e\u91cd\u65b0\u8fd0\u884c\u5b89\u88c5\u547d\u4ee4 / Restart Windows, then rerun the same install command."
+  wslSetup = "\u51c6\u5907\u72ec\u7acb\u7684 Runbox WSL2 \u73af\u5883 / Preparing the dedicated Runbox WSL2 distribution"
+  wslEngine = "\u5b89\u88c5 Linux Docker Engine \u548c Runbox v{0} / Installing Linux Docker Engine and Runbox v{0}"
+  wslReady = "WSL2 \u5df2\u5c31\u7eea / WSL2 is ready \u00b7 Admin {0}/admin/"
   okMark       = "\u2713"
   errMark      = "\u2717"
   preflight    = "[\u9884\u68c0] \u68c0\u6d4b\u8fd0\u884c\u6743\u9650\u4e0e Docker \u72b6\u6001 / Preflight & Privilege Check"
@@ -437,6 +449,308 @@ function Download-RunboxZip([string]$ZipName, [string]$DestZip, [string]$TagLabe
   }
 }
 
+# WSL distributions belong to the invoking Windows account. Only the OS
+# prerequisite may run under UAC. Never elevate import or register a Win32 service.
+function Initialize-WslPlatform {
+  if (-not (Test-Path -LiteralPath $WslExe)) { throw "Windows 10/11 with WSL 2 support is required." }
+  try { $wslVersion = (& $WslExe --version 2>$null) -join " " } catch { $wslVersion = "" }
+  if (-not $wslVersion -or $LASTEXITCODE -ne 0) {
+    Write-Step (Format-Msg "wslEnable")
+    $install = Start-Process -FilePath $WslExe -ArgumentList "--install --no-distribution" -Verb RunAs -Wait -PassThru
+    if ($install.ExitCode -notin @(0, 3010)) { throw "WSL installation failed ($($install.ExitCode))." }
+    if ($install.ExitCode -eq 3010) { throw (Format-Msg "wslReboot") }
+    $wslVersion = (& $WslExe --version 2>$null) -join " "
+    if ($LASTEXITCODE -ne 0) { throw (Format-Msg "wslReboot") }
+  }
+  if (($wslVersion -replace '\x00','') -notmatch '(\d+\.\d+\.\d+)' -or [version]$Matches[1] -lt [version]"0.67.6") {
+    throw "WSL with systemd support is required. Run wsl --update and retry."
+  }
+}
+
+function Get-RunboxDistro {
+  $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss"
+  if (-not (Test-Path -LiteralPath $key)) { return }
+  foreach ($entry in (Get-ChildItem -LiteralPath $key)) {
+    $distro = Get-ItemProperty -LiteralPath $entry.PSPath
+    if ($distro.DistributionName -ne $WslName) { continue }
+    $path = (Safe-TrimSlash $distro.BasePath) -replace '^\\\\\?\\',''
+    if ($distro.Version -ne 2 -or $path -ne $WslRoot) {
+      throw "A different distribution already owns the name $WslName. No changes were made."
+    }
+    return $distro
+  }
+}
+
+function Import-RunboxUbuntu {
+  $sha = @{
+    amd64 = "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
+    arm64 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
+  }
+  $file = "ubuntu-base-24.04.5-base-$GoArch.tar.gz"
+  $base = "https://cdimage.ubuntu.com"
+  $cn = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage"
+  $sources = if ($Mirror -eq "cn") { @($cn, $base) } else { @($base, $cn) }
+  $archive = [IO.Path]::GetTempFileName()
+  try {
+    foreach ($source in $sources) {
+      try {
+        Download-FileWithProgress "$source/ubuntu-base/releases/24.04/release/$file" $archive $file $VerNum
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $sha[$GoArch]) {
+          throw "SHA-256 mismatch for $file"
+        }
+        break
+      } catch {
+        if ($source -eq $sources[-1]) { throw }
+        Write-Note "Retrying Ubuntu Base from $($sources[-1])"
+      }
+    }
+    if (Test-Path -LiteralPath $WslRoot) {
+      if ((Get-Item -LiteralPath $WslRoot).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+          (Get-ChildItem -LiteralPath $WslRoot -Force | Select-Object -First 1)) {
+        throw "WSL location is already in use: $WslRoot"
+      }
+    }
+    [void][IO.Directory]::CreateDirectory($WslRoot)
+    & $WslExe --import $WslName $WslRoot $archive --version 2
+    if ($LASTEXITCODE -ne 0) { throw "WSL import failed. Check virtualization and reboot if Windows requested it." }
+    $created = Get-RunboxDistro
+    if (-not $created) { throw "WSL did not register $WslName for the current user." }
+    Set-Content -LiteralPath (Join-Path $WslRoot "runbox.id") -Value $created.PSChildName -Encoding ASCII
+  } finally {
+    Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# Send a fixed POSIX script over stdin. PowerShell 5.1 adds a final CRLF, so
+# normalize embedded newlines and terminate with a comment. Pass data as argv.
+function Invoke-RunboxLinux([string]$ScriptText, [string[]]$Arguments = @()) {
+  ($ScriptText.Replace("`r", "") + "`n# end") |
+    & $WslExe -d $WslName -u root --cd / --exec /bin/sh -seu -- @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "Runbox WSL setup failed (exit $LASTEXITCODE)." }
+}
+
+function Initialize-RunboxLinux {
+  $boot = @'
+. /etc/os-release
+[ "$ID" = ubuntu ] && [ "$VERSION_ID" = 24.04 ] || exit 1
+if test -f /etc/runbox-wsl-initialized; then exit 0; fi
+export DEBIAN_FRONTEND=noninteractive
+if [ "$1" = cn ]; then
+    sed -i -e 's#http://\(archive\|security\).ubuntu.com/ubuntu/#http://mirrors.tuna.tsinghua.edu.cn/ubuntu/#g' \
+           -e 's#http://ports.ubuntu.com/ubuntu-ports/#http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/#g' \
+           /etc/apt/sources.list.d/ubuntu.sources
+fi
+# Ubuntu signs the package index. Use its native Docker Engine and systemd.
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update </dev/null
+apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus-user-session \
+    kmod ca-certificates curl docker.io </dev/null
+if ! command -v docker >/dev/null; then
+    apt-get install -y --no-install-recommends docker-cli </dev/null
+fi
+apt-get clean
+cat > /etc/wsl.conf <<'CONF'
+[boot]
+systemd=true
+[automount]
+enabled=false
+[interop]
+enabled=false
+appendWindowsPath=false
+CONF
+touch /etc/runbox-wsl-initialized
+echo RUNBOX_REBOOT
+'@
+  $reboot = $false
+  Invoke-RunboxLinux $boot @($Mirror) | ForEach-Object {
+    if ($_ -eq "RUNBOX_REBOOT") { $reboot = $true } else { Write-Host $_ }
+  }
+  if ($reboot) {
+    & $WslExe --terminate $WslName
+    if ($LASTEXITCODE -ne 0) { throw "Could not restart the Runbox distribution." }
+  }
+}
+
+function Install-RunboxLinux {
+  $install = @'
+version=$1 mirror=$2 port=$3 image=$4 github=$5 gitee=$6 force=$7
+export DEBIAN_FRONTEND=noninteractive
+envfile=/etc/runbox/runboxd.env
+test "$(cat /proc/1/comm)" = systemd || { echo "Enable WSL systemd and retry." >&2; exit 1; }
+systemctl enable --now docker.service
+install -d /usr/local/lib/runbox /etc/systemd/system/runboxd.service.d
+cat > /usr/local/lib/runbox/check-engine <<'CHECK'
+#!/bin/sh
+set -eu
+sock=/var/run/docker.sock
+test -S "$sock" && test ! -L "$sock" || exit 1
+engine=$(timeout 15 docker --host "unix://$sock" info --format '{{.OperatingSystem}}:{{.DockerRootDir}}')
+case "$engine" in Ubuntu*:/var/lib/docker) ;; *) exit 1 ;; esac
+CHECK
+chmod 755 /usr/local/lib/runbox/check-engine
+/usr/local/lib/runbox/check-engine || {
+    echo "Local Docker Engine unavailable. Disable Docker Desktop integration for this distribution." >&2
+    exit 1
+}
+cat > /etc/systemd/system/runboxd.service.d/engine.conf <<'UNIT'
+[Unit]
+Requires=docker.service
+After=docker.service
+[Service]
+ExecStartPre=/usr/local/lib/runbox/check-engine
+UNIT
+
+installed=$(dpkg-query -W -f='${Version}' runbox 2>/dev/null || true)
+if [ -n "$installed" ] && dpkg --compare-versions "$installed" gt "$version" && [ "$force" != 1 ]; then
+    echo "Refusing to downgrade an existing Runbox installation. Specify -Version or -Force." >&2
+    exit 1
+fi
+if [ "$installed" != "$version" ] || [ "$force" = 1 ] || ! test -x /usr/bin/runbox; then
+    file="runbox_${version}_$(dpkg --print-architecture).deb"
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    cd "$temp"
+    fetch() {
+        base="$1/releases/download/v$version"
+        curl --proto '=https' -fsSL --retry 2 --connect-timeout 12 "$base/SHA256SUMS" -o sums || return 1
+        awk -v name="$file" '$2 == name {print $1 "  " name}' sums > expected
+        test "$(wc -l < expected)" -eq 1 || return 1
+        curl --proto '=https' -fsSL --retry 2 --connect-timeout 12 "$base/$file" -o "$file" || return 1
+        sha256sum -c expected
+    }
+    if [ "$mirror" = cn ]; then
+        fetch "$gitee" || fetch "$github"
+    else
+        fetch "$github" || fetch "$gitee"
+    fi
+    RUNBOX_SKIP_POSTINST_START=1 dpkg --force-confold -i "$file" </dev/null
+    cd /
+fi
+test "$(runbox version)" = "$version"
+if ! grep -qxF "RUNBOX_ADDR=127.0.0.1:$port" "$envfile"; then
+    runbox mode server --port "127.0.0.1:$port"
+fi
+current=$(sed -n 's/^RUNBOX_POOL_IMAGE=//p' "$envfile")
+if [ "$image" = auto ]; then
+    image=$current
+    if [ -z "$current" ] || echo "$current" | grep -Eq '^xy200303/runbox:v[0-9]+\.[0-9]+\.[0-9]+(-(minimal|toolbox))?$'; then
+        case "$current" in
+            *-minimal) image=minimal ;;
+            *-toolbox) image=toolbox ;;
+            *) image=full ;;
+        esac
+    fi
+fi
+if [ "$force" = 1 ] || [ "$installed" != "$version" ] || [ "$4" != auto ] ||
+   ! docker --host unix:///var/run/docker.sock image inspect "$current" >/dev/null 2>&1; then
+    set -- "$image" --save --docker-socket /var/run/docker.sock
+    if [ "$mirror" = cn ]; then set -- "$@" --china-mirror; fi
+    runbox pull "$@"
+fi
+systemctl daemon-reload
+systemctl enable runboxd.service
+runbox restart
+curl -fsS --retry 8 --retry-delay 1 --max-time 5 "http://127.0.0.1:$port/ready" >/dev/null
+'@
+  Invoke-RunboxLinux $install @($VerNum, $Mirror, $ListenPort, $Tier, "https://github.com/$GitHubRepo", "https://gitee.com/$GiteeRepo", [int][bool]$Force)
+}
+
+function Test-RunboxPort([int]$Number) {
+  $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Number)
+  try {
+    $socket.ExclusiveAddressUse = $true
+    $socket.Start()
+  } catch {
+    throw "127.0.0.1:$Number is unavailable. Specify another port with -Port."
+  } finally { $socket.Stop() }
+}
+
+function Wait-RunboxLocalhost([string]$Url) {
+  for ($attempt = 0; $attempt -lt 15; $attempt++) {
+    try {
+      $response = Invoke-RestMethod -Uri "$Url/ready" -TimeoutSec 2 -MaximumRedirection 0
+      if ($response.status -eq "ready") { return }
+    } catch {}
+    Start-Sleep -Seconds 1
+  }
+  throw "Cannot reach $Url/ready from Windows. Check WSL localhost forwarding and run wsl -d Runbox --cd / -- runbox status."
+}
+
+function Start-RunboxWslSession {
+  # systemd services alone do not keep the WSL instance alive. Hold one
+  # foreground command per distribution and relaunch it at user logon.
+  $arguments = "-d $WslName -u root --cd / --exec /usr/bin/flock -n -E 42 /run/runbox-wsl.lock /usr/bin/sleep infinity"
+  $session = Start-Process -FilePath $WslExe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+  if ($session.WaitForExit(800) -and $session.ExitCode -ne 42) {
+    throw "Could not keep the Runbox WSL session running (exit $($session.ExitCode))."
+  }
+  $startup = '"{0}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -Command "& ''{0}\System32\wsl.exe'' {1}"' -f $env:SystemRoot, $arguments
+  $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+  if (-not (Test-Path -LiteralPath $key)) { $null = New-Item -Path $key }
+  $null = New-ItemProperty -LiteralPath $key -Name "RunboxWSL" -PropertyType String -Value $startup -Force
+}
+
+function Install-RunboxWsl {
+  if ($Interactive -or $Reconfigure -or $AdminPort -or $Controller -or $JoinToken -or $Advertise -or
+      $AllowHttp -or ($Role -and $Role -notin @("server", "standalone"))) {
+    throw "-WSL2 installs a local standalone server with a unified port. Use -Port and -Image."
+  }
+  if ($Port -and ($Port -notmatch '^[1-9][0-9]{0,4}$' -or [int]$Port -gt 65535)) {
+    throw "Use a port from 1 to 65535 with -WSL2."
+  }
+  $VerNum = if ($Version) { Normalize-Ver $Version } else { Normalize-Ver $DefaultVersion }
+  if ($VerNum -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid Runbox version." }
+  $Tier = if ($Image) { $Image } else { "auto" }
+  if ($Tier -notmatch '^[a-z0-9][a-z0-9._/@:-]*$') { throw "Invalid image name." }
+  foreach ($repo in @($GitHubRepo,$GiteeRepo)) {
+    if ($repo -notmatch '^[a-z0-9_-][a-z0-9_.-]*/[a-z0-9_-][a-z0-9_.-]*$') { throw "Invalid release repository." }
+  }
+  if ($Mirror -eq "auto") {
+    $Mirror = if ((Get-Culture).Name -eq "zh-CN") { "cn" } else { "global" }
+  }
+  $WslName = "Runbox"
+  $WslRoot = Join-Path $laRoot "Runbox\WSL"
+  $systemDir = if ([Environment]::Is64BitProcess) { "System32" } else { "Sysnative" }
+  $WslExe = Join-Path $env:SystemRoot "$systemDir\wsl.exe"
+  $existing = Get-RunboxDistro
+  $ListenPort = if ($Port) { $Port } else { "38099" }
+  if ($existing) {
+    $marker = Join-Path $WslRoot "runbox.id"
+    if (-not (Test-Path -LiteralPath $marker) -or (Safe-Trim (Get-Content -LiteralPath $marker -Raw)) -ne $existing.PSChildName) {
+      throw "This WSL distribution is not managed by this installer."
+    }
+  } else { Test-RunboxPort $ListenPort }
+
+  Write-Step (Format-Msg "wslSetup")
+  Initialize-WslPlatform
+  if (-not $existing) {
+    Import-RunboxUbuntu
+  } else {
+    $previous = Invoke-RunboxLinux @'
+if [ -f /etc/runbox/runboxd.env ]; then
+    file=/etc/runbox/runboxd.env
+    grep -qx 'RUNBOX_ROLE=server' "$file" && grep -qx 'RUNBOX_DOCKER_SOCKET=/var/run/docker.sock' "$file" &&
+        grep -qx 'RUNBOX_ADMIN_ADDR=' "$file" && grep -qx 'RUNBOX_ROOT=/var/lib/runbox' "$file" ||
+        { echo "Refusing to overwrite a customized service. Use the Linux CLI." >&2; exit 1; }
+    sed -n 's/^RUNBOX_ADDR=127\.0\.0\.1:\([0-9]*\)$/\1/p' /etc/runbox/runboxd.env
+fi
+'@
+    if ($previous -and ($previous -notmatch '^[1-9][0-9]{0,4}$' -or [int]$previous -gt 65535)) {
+      throw "Invalid Runbox port in the existing Linux configuration."
+    }
+    if (-not $Port -and $previous) { $ListenPort = $previous }
+    if ($ListenPort -ne $previous) { Test-RunboxPort $ListenPort }
+  }
+  Initialize-RunboxLinux
+  Write-Step (Format-Msg "wslEngine" @($VerNum))
+  Install-RunboxLinux
+  $url = "http://127.0.0.1:$ListenPort"
+  Wait-RunboxLocalhost $url
+  Start-RunboxWslSession
+  Write-Ok (Format-Msg "wslReady" @($url))
+  Write-Host "  wsl -d Runbox --cd / -- runbox status"
+  Write-Host "  wsl -d Runbox --cd / -- runbox token"
+}
+
 try {
   try {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -476,6 +790,15 @@ try {
   $pfRoot   = if ($env:ProgramFiles) { $env:ProgramFiles } else { "C:\Program Files" }
   $pdRoot   = if ($env:ProgramData)  { $env:ProgramData }  else { "C:\ProgramData" }
   $laRoot   = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $userHome "AppData\Local" }
+
+  if ($WSL2) {
+    $originalEncoding = $env:WSL_UTF8
+    try {
+      $env:WSL_UTF8 = "1"
+      Install-RunboxWsl
+    } finally { $env:WSL_UTF8 = $originalEncoding }
+    Complete-AndExit 0
+  }
 
   # Upfront Preflight when run from a normal (non-Administrator) terminal:
   # 1. Pre-start Docker Desktop under the normal user's desktop session if it isn't running yet.

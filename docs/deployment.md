@@ -19,6 +19,65 @@ curl -fL --progress-bar https://gitee.com/xiaoyun2003/runbox/raw/main/deploy/ins
 irm https://raw.githubusercontent.com/xy200303/runbox/main/deploy/install.ps1 -OutFile install.ps1; .\install.ps1
 ```
 
+### Optional Windows installation in WSL2
+
+Use the PowerShell installer with `-WSL2` for a standalone service managed by the current
+Windows account. The default installer still uses the Windows service and Docker Desktop.
+Choose one of these paths for a new install. The WSL2 path can also coexist with an existing
+Windows installation on a different port. It leaves the original service, tokens and data in place.
+
+Run the following from a checkout with the updated installer. The example uses the full
+image. Add `-Image minimal` for a smaller sandbox, or `-Mirror cn` for the China mirrors.
+
+```powershell
+.\deploy\install.ps1 -WSL2
+Invoke-RestMethod http://127.0.0.1:38099/ready
+wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status
+```
+
+The installer can request administrator approval to enable WSL. If Windows requires a
+restart, reboot and repeat the command from the same account. Hardware virtualization
+must be available. Use `wsl --update` if the installed WSL lacks systemd support.
+The installer verifies [Ubuntu Base](https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/SHA256SUMS)
+and the Runbox Debian package with SHA-256. Ubuntu's signed package repositories supply
+the Docker Engine (`docker.io`). Leave Docker Desktop integration disabled for `Runbox`.
+
+```text
+Windows Agent Hub -> http://127.0.0.1:38099 -> WSL2 Runbox (Ubuntu 24.04)
+                                                runboxd -> /var/run/docker.sock -> dockerd
+                                                /var/lib/runbox -> Linux workspaces and state
+```
+
+- Set the Windows client's URL to `http://127.0.0.1:38099`. The Admin UI is at
+  `http://127.0.0.1:38099/admin/`. If another service owns that port, pass
+  `-Port 38100` and adjust the URLs. The listener uses loopback. The installer
+  checks `/ready` from Windows as well as from Ubuntu. Check [WSL localhost forwarding](https://learn.microsoft.com/windows/wsl/networking)
+  if only the Windows check fails.
+- The dedicated distribution lives in `%LOCALAPPDATA%\Runbox\WSL`. Its Linux filesystem
+  stores `/etc/runbox/runboxd.env`, the database, the pool and the workspaces.
+  A separate installation has a separate token. Keep the master token on the backend.
+  Use the Linux CLI to issue a scoped token for the Agent Hub.
+- The installer enables Docker and Runbox under systemd and registers `RunboxWSL` under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. An idle foreground command keeps
+  the distribution running after sign-in because [systemd alone cannot keep WSL alive](https://learn.microsoft.com/windows/wsl/systemd).
+  This mode is intended for a logged-in user. An unattended host can use native Linux.
+- Rerun the updated installer with `-WSL2` to update the Linux package. The installer
+  preserves the existing port and image tier unless explicitly overridden. Use `-Force`
+  to reinstall. Windows CLI commands still target the native installation.
+- To disable automatic startup, disable `RunboxWSL` in Windows Startup Apps. Use
+  `wsl.exe --terminate Runbox` to end that distribution after saving work. Unregistering
+  it would delete its entire filesystem. Back up the distribution before removing it.
+
+```powershell
+wsl.exe -d Runbox --cd / --exec /usr/bin/runbox restart
+wsl.exe -d Runbox --cd / --exec /usr/bin/runbox logs -n 30
+# Load the master token into this trusted PowerShell session without printing it.
+$env:RUNBOX_TOKEN = wsl.exe -d Runbox --cd / --exec /usr/bin/runbox token --raw
+```
+
+### Native Linux service management
+
+```bash
 # Reconfigure listen ports or enable China Docker Hub mirrors anytime
 sudo runbox mode standalone --port 18099 --admin-port 18100 --restart
 sudo runbox mirror --reload
