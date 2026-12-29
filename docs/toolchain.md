@@ -124,6 +124,8 @@ identify out/thumb.png
 python3 -c 'import pymupdf, PIL, cairosvg, fontTools'
 ```
 
+Typst 0.15.1 prints a deprecation warning for `typst query` on standard error. It still returns the result on standard output. New scripts can use `typst eval 'query(<probe>).first().value' --in note.typ` to get the same `"ok"` result for this example.
+
 Use `fc-list`, `fc-match` and `typst fonts` to discover families. Typst lists
 `FandolKai`, `FandolFang R` and `Long Cang` for regular script, imitation Song
 and handwriting. To use a workspace font, upload a TTF or OTF to `fonts/`,

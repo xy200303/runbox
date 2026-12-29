@@ -40,6 +40,8 @@ pdftotext out/note.pdf -
 
 执行后，`out/` 下会生成同一份文档的 PDF、SVG 和 PNG。查询命令会输出 `"ok"`。多页文档导出图片时，可用 `'out/page-{p}.svg'` 给每页单独命名。输出位置可换成工作区内任意可写路径，生成后照常下载文件。
 
+Typst 0.15.1 运行 `typst query` 时会向标准错误输出弃用提示，查询结果仍会写入标准输出。新脚本可用 `typst eval 'query(<probe>).first().value' --in note.typ` 查询本例，得到相同的 `"ok"`。
+
 ### 选择字体和临时加载字体
 
 | 排版用途 | 在 Typst 源码中填写的字体族名 |
