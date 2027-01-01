@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"io"
 	"strings"
 	"time"
 
@@ -86,8 +87,47 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 	if timeout == 0 {
 		timeout = s.opts.DefaultTimeout
 	}
+	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	if err != nil {
+		return empty, err
+	}
+	var capture *outputCapture
+	var out io.Writer
+	var dir string
+	var uid int
+	if captureOutput {
+		var limit int
+		dir, uid, limit, err = s.sessions.Target(c.Key(), sessionID)
+		if err != nil {
+			return empty, err
+		}
+		if !s.work.pin(c.Key()) {
+			return empty, sandbox.Conflict("busy", "workspace is being removed or runner is shutting down")
+		}
+		defer s.work.unpin(c.Key())
+		capture = newOutputCapture(effectiveInlineBytes(limit, opts.MaxBytes), opts, "session", false, s.maxLogBytes(), nil, nil)
+		out = capture.stdoutWriter()
+	}
 	started := time.Now()
-	result, err := s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, req.Secrets, min(timeout, s.opts.MaxTimeout))
+	result, err := s.sessions.Execute(ctx, c.Key(), sessionID, req.Code, req.Secrets, min(timeout, s.opts.MaxTimeout), out)
+	if capture != nil {
+		info, captureErr := s.finishOutputCapture(ctx, capture, dir, uid)
+		if captureErr != nil {
+			s.log.Error("save output log failed", "error", captureErr)
+		}
+		if err != nil {
+			err = withOutputResult(err, info)
+		} else if captureErr != nil {
+			err = withOutputResult(sandbox.Internal("save output log: "+captureErr.Error()), info)
+		} else {
+			result.Stdout = info.Preview
+			result.LogPath = info.LogPath
+			result.OutputLines = info.OutputLines
+			result.OutputBytes = info.OutputBytes
+			result.OutputTruncated = info.OutputTruncated
+			result.LogTruncated = info.LogTruncated
+		}
+	}
 	e := sandbox.Execution{IdentityHash: c.Key(), Group: c.EffectiveGroup(), Namespace: c.Namespace(), Kind: "session", FinishedAt: time.Now().UTC(), DurationMS: result.DurationMS}
 	if err != nil {
 		// A rejected request (e.g. a missing session) never ran any code.

@@ -378,7 +378,10 @@ Commands run as an unprivileged user rooted at the workspace directory. Unless `
   - `command` (`string`, required): Shell command up to `max_command_bytes` (default 64 KiB).
   - `timeout_seconds` (`int`, optional): Execution timeout in seconds (default `60`, capped by `max_timeout_seconds` and active resource policies).
   - `skip_outputs` (`bool`, optional): Set `true` to skip scanning `out/` when no output file list is needed.
-- **Format 2 (`multipart/form-data`)**: Upload input files and run a command in a single round-trip. All form text fields (`command`, optional `timeout_seconds`, optional `skip_outputs`, and `manifest`) must precede the `files` binary parts. `manifest` is a JSON array such as `[{"path":"input/data.csv"}]` matching the exact order and count of `files`.
+  - `max_output_lines` (`int`, optional): Inline line budget across stdout and stderr. Overflow saves the complete output to a workspace log and returns `log_path`.
+  - `max_output_bytes` (`int`, optional): Inline byte budget; the effective limit is the smaller of this value and the server `max_stdout_bytes`.
+  - `output_log` (`string`, optional): Workspace-relative path. When set, the complete output is always saved there, even below the inline limit.
+- **Format 2 (`multipart/form-data`)**: Upload input files and run a command in a single round-trip. All form text fields (`command`, optional `timeout_seconds`, optional `skip_outputs`, optional `max_output_lines`, optional `max_output_bytes`, optional `output_log`, and `manifest`) must precede the `files` binary parts. `manifest` is a JSON array such as `[{"path":"input/data.csv"}]` matching the exact order and count of `files`.
 
 Response body (`200 OK`):
 
@@ -399,11 +402,12 @@ Response body (`200 OK`):
 ```
 
 A non-zero `exit_code` still returns HTTP `200 OK` so callers can inspect `exit_code` and `stdout`. `POST /v1/exec` combines standard output and standard error into `stdout`; use `POST /v1/exec/stream` below when you need separate `stdout` and `stderr` streams.
+When output options are used, responses also include `log_path`, `output_lines`, `output_bytes`, `output_truncated` and `log_truncated`. Generated logs use `.logs/exec_<id>.log`; a log is capped by `RUNBOX_MAX_OUTPUT_BYTES`, and `log_truncated` reports a cap hit. Errors after a spill include the same fields.
 
 ### `POST /v1/exec/stream` (Streaming NDJSON Execution)
 
 - **Permission**: `execute`
-- **Request body (`application/json`)**: `command`, `timeout_seconds`, `skip_outputs`.
+- **Request body (`application/json`)**: `command`, `timeout_seconds`, `skip_outputs`, and optional `max_output_lines`, `max_output_bytes`, `output_log`.
 - **Response body (`200 OK`, `application/x-ndjson`)**: Newline-delimited JSON events flushed in real time:
 
 ```json
@@ -414,6 +418,8 @@ A non-zero `exit_code` still returns HTTP `200 OK` so callers can inspect `exit_
 
 If execution fails or times out, the stream emits `{"type":"error","error":{"code":"timeout","message":"..."}}` and closes.
 
+With an inline output limit, Runbox stops sending `stdout`/`stderr` data events once the limit is reached. The command keeps running and writing its log, and heartbeats continue. The `exit` result carries `log_path`, total lines/bytes, and a bounded `output_preview` when `output_truncated` is true. Without a limit, the full stream is delivered and `output_log` only records a copy.
+
 ### Long-Running Calls Stay Open
 
 Runbox does not end a call because it is slow or quiet. The `timeout_seconds` you request is the only execution limit, and it is reported as a result.
@@ -423,6 +429,19 @@ Runbox does not end a call because it is slow or quiet. The `timeout_seconds` yo
 - Terminal WebSockets send a ping every 10 seconds.
 
 Clients can therefore keep a response-header timeout and pass through proxies that close idle connections. The Go SDK's default HTTP client has no overall timeout. Bound each call with a `context`, or with `signal` in Node.js.
+
+### Output Limits and Automatic Logs
+
+`POST /v1/exec`, `POST /v1/exec/stream`, `POST /v1/sessions/{id}/exec` and `POST /v1/jobs` accept optional `max_output_lines`, `max_output_bytes` and `output_log`:
+
+- `max_output_lines`: Inline line budget across stdout and stderr after secret scrubbing; an unterminated final line counts as a line.
+- `max_output_bytes`: Inline byte budget; the effective limit is the smaller of this value and `max_stdout_bytes`.
+- `output_log`: Workspace-relative path; the complete output is always saved there, even below the inline limit.
+
+When either inline budget is exceeded, Runbox saves the complete secret-scrubbed output to a workspace log (`.logs/exec_<id>.log`, `.logs/session_<id>.log`, or `.logs/job_<id>.log` when no path is given) and returns `log_path`, `output_lines`, `output_bytes`, `output_truncated` and `log_truncated` on the result or error. Without `output_log` and below both limits, no file is created. Logs are ordinary workspace files; callers that expose a workspace browser should hide and expire `.logs`.
+The log and inline preview merge stdout and stderr in arrival order.
+
+Background jobs keep their 1 MiB ring buffer and `dropped_bytes` on the incremental output endpoint; the log file is the complete source of truth. Job metadata and output pages include `log_path`. Logs share the `RUNBOX_MAX_OUTPUT_BYTES` cap, and `log_truncated` reports a cap hit.
 
 ### Multi-Language Examples
 
@@ -586,7 +605,7 @@ Interpreter sessions keep a live `shell`, `python`, or `node` process running in
 | `POST` | `/v1/sessions` | `201 Created` | Start a session: `{"runtime": "python", "idle_timeout_seconds": 300, "lifetime_seconds": 1800}`. `runtime` accepts `shell`, `python`, or `node`. |
 | `GET` | `/v1/sessions` | `200 OK` | List live sessions for this identity: `{"sessions": [...]}`. |
 | `GET` | `/v1/sessions/{id}` | `200 OK` | Inspect status (`idle`, `running`, `closed`) and expiry of a 32-char hex session `{id}`. |
-| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | Run code in the session: `{"code": "x += 1\nprint(x)", "timeout_seconds": 30}` -> returns `Result`. |
+| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | Run code in the session: `{"code": "x += 1\nprint(x)", "timeout_seconds": 30}` -> returns `Result`; also accepts `max_output_lines`, `max_output_bytes`, and `output_log`. |
 | `DELETE` | `/v1/sessions/{id}` | `200 OK` | Stop the interpreter and release resources -> returns final `Session`. |
 
 ### Session JSON Example
@@ -772,7 +791,7 @@ Use background jobs for long-running builds, test suites, or batch scripts witho
 }
 ```
 
-Each job retains a 1 MiB rolling ring buffer. Pass `next_offset` as `offset` on the next poll; `dropped_bytes` reports any bytes evicted from the ring buffer if output exceeded 1 MiB between reads. Once `done` is `true`, call `GET /v1/jobs/{id}` to inspect `exit_code`.
+Each job retains a 1 MiB rolling ring buffer. Pass `next_offset` as `offset` on the next poll; `dropped_bytes` reports any bytes evicted from the ring buffer if output exceeded 1 MiB between reads. Once `done` is `true`, call `GET /v1/jobs/{id}` to inspect `exit_code`. With `output_log`, `max_output_lines`, or `max_output_bytes`, Runbox saves the complete output to a workspace log; job metadata and output pages include `log_path`, and job metadata also includes `output_lines` and `log_truncated`. The ring buffer and `dropped_bytes` semantics are unchanged.
 
 ### Multi-Language Examples
 

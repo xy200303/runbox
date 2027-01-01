@@ -63,6 +63,12 @@ Each `FileUpload` has a destination `path` and one source, `data` (bytes or stri
 `ReadableStream`, or a Node stream — for example `request` from an incoming
 Express handler). The command reads the file at its specified workspace path.
 
+Pass `maxOutputLines`, `maxOutputBytes` or `outputLog` to bound inline output.
+When a limit is exceeded, Runbox saves the complete output to a workspace log and
+returns `log_path`, `output_lines`, `output_bytes` and `output_truncated`;
+`outputLog` always saves the full output. The same options work for `execStream`,
+`execSession` and `startJob`.
+
 ## Agent operations
 
 Use the client from the quick start with a matching runner release.

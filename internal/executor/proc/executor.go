@@ -56,7 +56,14 @@ type TerminalInput struct {
 // codes are returned in Result, including signal exits and structured termination reasons.
 func Run(ctx context.Context, spec Spec) (*Result, error) {
 	scrubber := NewSecretScrubber(spec.Secrets)
-	var stdout, stderr *cappedBuffer
+	previewLimit := spec.MaxStdout
+	if spec.Stdout != nil || spec.Stderr != nil {
+		// Streaming and spooled callers do not use this copy for the result;
+		// keep a small preview for exit classification only.
+		previewLimit = min(previewLimit, 64<<10)
+	}
+	stdout := newCappedBuffer(previewLimit)
+	stderr := newCappedBuffer(previewLimit)
 	cmd := commandFor(spec.UID, spec.UID > 0, spec.Dir, spec.Command, spec.mirrorEnv())
 	applySharedGID(cmd, spec.SharedGID)
 	if spec.Tool != "" {
@@ -66,15 +73,16 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	}
 	cmd.Stdin = spec.Input
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Stdout, cmd.Stderr = scrubber.WrapWriter(spec.Stdout), scrubber.WrapWriter(spec.Stderr)
-	if cmd.Stdout == nil {
-		stdout = newCappedBuffer(spec.MaxStdout)
-		cmd.Stdout = stdout
+	stdoutDest := io.Writer(stdout)
+	if spec.Stdout != nil {
+		stdoutDest = io.MultiWriter(spec.Stdout, stdout)
 	}
-	if cmd.Stderr == nil {
-		stderr = newCappedBuffer(spec.MaxStdout)
-		cmd.Stderr = stderr
+	stderrDest := io.Writer(stderr)
+	if spec.Stderr != nil {
+		stderrDest = io.MultiWriter(spec.Stderr, stderr)
 	}
+	cmd.Stdout = scrubber.WrapWriter(stdoutDest)
+	cmd.Stderr = scrubber.WrapWriter(stderrDest)
 	if ctx.Err() != nil {
 		return nil, ErrCanceled
 	}
@@ -100,18 +108,14 @@ func Run(ctx context.Context, spec Spec) (*Result, error) {
 	outcome := &Result{Duration: time.Since(started)}
 	var first, second string
 	var n, m int64
-	if stdout != nil {
-		rawFirst, totalN := stdout.captured()
-		first = scrubber.Scrub(rawFirst)
-		n = max(int64(len(first)), totalN-int64(len(rawFirst)-len(first)))
-		outcome.Stdout = preview(first, n, stdout.limit)
-	}
-	if stderr != nil {
-		rawSecond, totalM := stderr.captured()
-		second = scrubber.Scrub(rawSecond)
-		m = max(int64(len(second)), totalM-int64(len(rawSecond)-len(second)))
-		outcome.Stderr = preview(second, m, stderr.limit)
-	}
+	rawFirst, totalN := stdout.captured()
+	first = scrubber.Scrub(rawFirst)
+	n = max(int64(len(first)), totalN-int64(len(rawFirst)-len(first)))
+	outcome.Stdout = preview(first, n, stdout.limit)
+	rawSecond, totalM := stderr.captured()
+	second = scrubber.Scrub(rawSecond)
+	m = max(int64(len(second)), totalM-int64(len(rawSecond)-len(second)))
+	outcome.Stderr = preview(second, m, stderr.limit)
 	switch {
 	case n == 0:
 		outcome.Combined = outcome.Stderr

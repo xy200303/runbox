@@ -68,6 +68,12 @@ with open("input.csv", "rb") as handle:
 Each attachment uses the workspace path supplied to `FileUpload`. `exec` returns the parsed JSON response, including
 `exit_code`, `stdout`, `files` and `duration_ms`. Synchronous execution combines stdout and stderr.
 
+Pass `max_output_lines`, `max_output_bytes` or `output_log` to bound inline
+output. When a limit is exceeded, Runbox saves the complete output to a workspace
+log and returns `log_path`, `output_lines`, `output_bytes` and
+`output_truncated`; `output_log` always saves the full output. The same options
+work for `exec_stream`, `exec_session` and `start_job`.
+
 ## Agent operations
 
 Use a matching runner release. Run `python -m pip install 'runbox-sdk[mcp]'`

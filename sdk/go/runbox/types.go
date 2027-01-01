@@ -226,6 +226,21 @@ type Result struct {
 	TerminationReason string   `json:"termination_reason,omitempty"`
 	OOMKilled         bool     `json:"oom_killed,omitempty"`
 	TimedOut          bool     `json:"timed_out,omitempty"`
+	// LogPath is the workspace-relative path of the complete output log when
+	// the caller requested one or the inline output limit was exceeded.
+	LogPath string `json:"log_path,omitempty"`
+	// OutputLines and OutputBytes count the complete output before inline
+	// truncation, after secret scrubbing.
+	OutputLines int64 `json:"output_lines,omitempty"`
+	OutputBytes int64 `json:"output_bytes,omitempty"`
+	// OutputTruncated reports that only a bounded preview was returned inline.
+	OutputTruncated bool `json:"output_truncated,omitempty"`
+	// OutputPreview carries the bounded preview for streamed commands whose
+	// inline output events stopped at the limit. Non-streaming commands use
+	// Stdout for the preview.
+	OutputPreview string `json:"output_preview,omitempty"`
+	// LogTruncated reports that the log itself hit the server's size limit.
+	LogTruncated bool `json:"log_truncated,omitempty"`
 }
 
 type Output struct {
@@ -252,6 +267,14 @@ type ExecRequest struct {
 	Timeout     time.Duration
 	Files       []FileUpload
 	Secrets     map[string]string
+	// MaxOutputLines and MaxOutputBytes bound inline output. When either is
+	// exceeded, the complete output is saved to a workspace log and LogPath is
+	// returned by the server.
+	MaxOutputLines int
+	MaxOutputBytes int
+	// OutputLog saves the complete output to this workspace-relative path even
+	// when it stays below the inline limit.
+	OutputLog string
 }
 
 type Command struct {
@@ -259,6 +282,9 @@ type Command struct {
 	Command        string            `json:"command"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 	Secrets        map[string]string `json:"secrets,omitempty"`
+	MaxOutputLines int               `json:"max_output_lines,omitempty"`
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
+	OutputLog      string            `json:"output_log,omitempty"`
 }
 
 // FileOperation is scoped to a single workspace. Destination is a folder for
@@ -346,6 +372,9 @@ type SessionCode struct {
 	Code           string            `json:"code"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
 	Secrets        map[string]string `json:"secrets,omitempty"`
+	MaxOutputLines int               `json:"max_output_lines,omitempty"`
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
+	OutputLog      string            `json:"output_log,omitempty"`
 }
 
 type Session struct {
@@ -369,6 +398,9 @@ type Job struct {
 	TerminationReason string     `json:"termination_reason,omitempty"`
 	OOMKilled         bool       `json:"oom_killed,omitempty"`
 	TimedOut          bool       `json:"timed_out,omitempty"`
+	LogPath           string     `json:"log_path,omitempty"`
+	OutputLines       int64      `json:"output_lines,omitempty"`
+	LogTruncated      bool       `json:"log_truncated,omitempty"`
 }
 
 type JobOutput struct {
@@ -378,6 +410,7 @@ type JobOutput struct {
 	DroppedBytes int64  `json:"dropped_bytes"`
 	Status       string `json:"status"`
 	Done         bool   `json:"done"`
+	LogPath      string `json:"log_path,omitempty"`
 }
 
 // EventHeartbeat is an NDJSON keep-alive event sent while a streamed command

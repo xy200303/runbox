@@ -230,7 +230,7 @@ func (p *Interpreter) frame(tag []byte, dst io.Writer) (int, error) {
 	}
 }
 
-func (p *Interpreter) exchange(code string) (*Result, error) {
+func (p *Interpreter) exchange(code string, out io.Writer) (*Result, error) {
 	start := time.Now()
 	tag := rand.Text()
 	var packet []byte
@@ -249,17 +249,26 @@ func (p *Interpreter) exchange(code string) (*Result, error) {
 	if err = <-sent; err != nil {
 		return nil, ErrInterpreterClosed
 	}
-	capture := newCappedBuffer(p.limit)
-	n, err = p.frame([]byte(tag), capture)
+	var dst io.Writer = out
+	var capture *cappedBuffer
+	if dst == nil {
+		capture = newCappedBuffer(p.limit)
+		dst = capture
+	}
+	n, err = p.frame([]byte(tag), dst)
 	if err != nil || n == 999 {
 		return nil, ErrInterpreterClosed
 	}
-	return &Result{ExitCode: n, Combined: capture.String(), Duration: time.Since(start)}, nil
+	combined := ""
+	if capture != nil {
+		combined = capture.String()
+	}
+	return &Result{ExitCode: n, Combined: combined, Duration: time.Since(start)}, nil
 }
 
-func (p *Interpreter) Run(ctx context.Context, code string) (*Result, error) {
+func (p *Interpreter) Run(ctx context.Context, code string, out io.Writer) (*Result, error) {
 	cancel := context.AfterFunc(ctx, p.stop)
-	result, err := p.exchange(code)
+	result, err := p.exchange(code, out)
 	if !cancel() || ctx.Err() != nil {
 		p.stop()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

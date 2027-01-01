@@ -77,7 +77,7 @@ func addTool[I, O any](srv *mcp.Server, permission, name, description string, fn
 func (h *Handler) MCPHandler() gin.HandlerFunc {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "runbox", Version: h.cfg.Version}, nil)
 	r := h.svc
-	addTool(srv, protocol.PermExecute, "execute_command", "Run a shell command in the workspace. Use rg or grep for content and rg --files or find for file names. Set skip_outputs for commands that need no artifact list. Check exit_code.", func(ctx context.Context, id sandbox.Identity, in sandbox.Command) (*sandbox.Result, error) {
+	addTool(srv, protocol.PermExecute, "execute_command", "Run a shell command in the workspace. Use rg or grep for content and rg --files or find for file names. Set skip_outputs for commands that need no artifact list. Set max_output_lines or max_output_bytes to bound inline output and save the full log; log_path is returned. Check exit_code.", func(ctx context.Context, id sandbox.Identity, in sandbox.Command) (*sandbox.Result, error) {
 		return r.RunCommand(ctx, id, in, nil, nil)
 	})
 	addTool(srv, protocol.PermRead, "list_directory", "List a workspace directory. Omit path for the root.", func(ctx context.Context, id sandbox.Identity, in struct {

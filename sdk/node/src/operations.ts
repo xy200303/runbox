@@ -33,6 +33,9 @@ export interface Job {
   termination_reason?: TerminationReason
   oom_killed?: boolean
   timed_out?: boolean
+  log_path?: string
+  output_lines?: number
+  log_truncated?: boolean
 }
 export interface JobOutput {
   output: string
@@ -41,11 +44,19 @@ export interface JobOutput {
   dropped_bytes: number
   status: Job['status']
   done: boolean
+  log_path?: string
 }
 export type RunEvent =
   | { type: 'output' | 'stdout' | 'stderr'; data: string }
   | { type: 'exit'; result: ExecResult }
-  | { type: 'error'; error: { code: string; message: string } }
+  | {
+      type: 'error'
+      error: {
+        code: string; message: string
+        log_path?: string; output_lines?: number; output_bytes?: number
+        output_truncated?: boolean; log_truncated?: boolean
+      }
+    }
   | { type: 'ready' }
 
 export interface TerminalOptions {

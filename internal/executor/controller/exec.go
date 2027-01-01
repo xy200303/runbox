@@ -168,6 +168,20 @@ func (h *Handler) ReceiveMultipart(c *gin.Context, id sandbox.Identity, execMode
 				return files, cmd, sandbox.BadRequest("invalid timeout_seconds")
 			}
 			cmd.TimeoutSeconds = seconds
+		case execMode && field == "max_output_lines":
+			lines, parseErr := strconv.Atoi(strings.TrimSpace(value))
+			if parseErr != nil || lines < 0 {
+				return files, cmd, sandbox.BadRequest("invalid max_output_lines")
+			}
+			cmd.MaxOutputLines = lines
+		case execMode && field == "max_output_bytes":
+			size, parseErr := strconv.Atoi(strings.TrimSpace(value))
+			if parseErr != nil || size < 0 {
+				return files, cmd, sandbox.BadRequest("invalid max_output_bytes")
+			}
+			cmd.MaxOutputBytes = size
+		case execMode && field == "output_log":
+			cmd.OutputLog = value
 		case execMode && field == "skip_outputs":
 			if value != "true" && value != "false" {
 				return files, cmd, sandbox.BadRequest("invalid skip_outputs")

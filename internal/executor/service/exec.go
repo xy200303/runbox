@@ -95,7 +95,7 @@ func commandTimeout(seconds int) (time.Duration, error) {
 }
 
 func (s *Service) Exec(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration) (*sandbox.Result, error) {
-	return s.execute(ctx, id, command, timeout, false, nil, nil, nil)
+	return s.execute(ctx, id, command, timeout, false, nil, nil, nil, outputOptions{}, false)
 }
 
 func (s *Service) RunCommand(ctx context.Context, id sandbox.Identity, req sandbox.Command, stdout, stderr io.Writer) (*sandbox.Result, error) {
@@ -106,10 +106,14 @@ func (s *Service) RunCommand(ctx context.Context, id sandbox.Identity, req sandb
 	if err != nil {
 		return nil, err
 	}
-	return s.execute(ctx, id, req.Command, timeout, req.SkipOutputs, req.Secrets, stdout, stderr)
+	opts, capture, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	if err != nil {
+		return nil, err
+	}
+	return s.execute(ctx, id, req.Command, timeout, req.SkipOutputs, req.Secrets, stdout, stderr, opts, capture)
 }
 
-func (s *Service) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, secrets map[string]string, stdout, stderr io.Writer) (*sandbox.Result, error) {
+func (s *Service) execute(ctx context.Context, id sandbox.Identity, command string, timeout time.Duration, skipOutputs bool, secrets map[string]string, stdout, stderr io.Writer, opts outputOptions, captureOutput bool) (*sandbox.Result, error) {
 	run, err := s.reserve(ctx, id, command, timeout)
 	if err != nil {
 		return nil, err
@@ -124,21 +128,47 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 		defer snapshot.Close()
 	}
 	run.spec.Secrets = secrets
-	run.spec.Stdout, run.spec.Stderr = stdout, stderr
+	var capture *outputCapture
+	if captureOutput {
+		inline := effectiveInlineBytes(run.spec.MaxStdout, opts.MaxBytes)
+		capture = newOutputCapture(inline, opts, "exec", stdout != nil || stderr != nil, s.maxLogBytes(), stdout, stderr)
+		run.spec.Stdout = capture.stdoutWriter()
+		run.spec.Stderr = capture.stderrWriter()
+	} else {
+		run.spec.Stdout, run.spec.Stderr = stdout, stderr
+	}
 	started := time.Now()
 	outcome, err := proc.Run(ctx, run.spec)
 	s.record(run, "command", started, outcome, err)
+	var info outputResult
+	var captureErr error
+	if capture != nil {
+		info, captureErr = s.finishOutputCapture(ctx, capture, run.spec.Dir, run.spec.UID)
+		if captureErr != nil {
+			s.log.Error("save output log failed", "error", captureErr)
+		}
+	}
 	if err != nil {
-		return nil, executionError(err)
+		execErr := executionError(err)
+		if capture != nil {
+			execErr = withOutputResult(execErr, info)
+		}
+		return nil, execErr
+	}
+	if captureErr != nil {
+		return nil, withOutputResult(sandbox.Internal("save output log: "+captureErr.Error()), info)
 	}
 	files := []sandbox.Output{}
 	if snapshot != nil {
 		files, err = snapshot.Collect()
 		if err != nil {
+			if capture != nil {
+				err = withOutputResult(err, info)
+			}
 			return nil, err
 		}
 	}
-	return &sandbox.Result{
+	result := &sandbox.Result{
 		ExitCode:          outcome.ExitCode,
 		Stdout:            outcome.Combined,
 		Files:             files,
@@ -146,7 +176,23 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 		QueueMS:           run.wait.Milliseconds(),
 		TerminationReason: outcome.TerminationReason,
 		OOMKilled:         outcome.OOMKilled,
-	}, nil
+	}
+	if capture != nil {
+		if stdout == nil && stderr == nil {
+			result.Stdout = info.Preview
+		} else {
+			result.Stdout = ""
+			if info.OutputTruncated {
+				result.OutputPreview = info.Preview
+			}
+		}
+		result.LogPath = info.LogPath
+		result.OutputLines = info.OutputLines
+		result.OutputBytes = info.OutputBytes
+		result.OutputTruncated = info.OutputTruncated
+		result.LogTruncated = info.LogTruncated
+	}
+	return result, nil
 }
 
 func (s *Service) ApplyPatch(ctx context.Context, id sandbox.Identity, request sandbox.PatchRequest) (sandbox.PatchResult, error) {

@@ -113,8 +113,8 @@ func (a *activities) add(j *job) {
 	a.jobs[j.state.ID] = j
 }
 
-func (a *activities) finish(j *job, res *proc.Result, err error) {
-	j.finish(res, err)
+func (a *activities) finish(j *job, res *proc.Result, err error, info *outputResult) {
+	j.finish(res, err, info)
 	a.jobsMu.Lock()
 	defer a.jobsMu.Unlock()
 	if a.jobs[j.state.ID] == j {
@@ -159,9 +159,14 @@ func (j *job) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (j *job) finish(res *proc.Result, err error) {
+func (j *job) finish(res *proc.Result, err error, info *outputResult) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if info != nil {
+		j.state.LogPath = info.LogPath
+		j.state.OutputLines = info.OutputLines
+		j.state.LogTruncated = info.LogTruncated
+	}
 	now := time.Now().UTC()
 	j.state.FinishedAt = &now
 	switch {
@@ -199,6 +204,10 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	if err != nil {
 		return sandbox.Job{}, err
 	}
+	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	if err != nil {
+		return sandbox.Job{}, err
+	}
 	run, err := s.reserve(ctx, id, req.Command, timeout)
 	if err != nil {
 		return sandbox.Job{}, err
@@ -219,13 +228,32 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	j := &job{budget: run.budget, group: grp, state: state, owner: run.key, namespace: id.Namespace, log: make([]byte, min(maxJobLog, run.spec.MaxStdout)), cancel: cancel, done: make(chan struct{}), changed: make(chan struct{})}
 	s.work.add(j)
 	run.spec.Secrets = req.Secrets
-	run.spec.Stdout, run.spec.Stderr = j, j
+	var capture *outputCapture
+	if captureOutput {
+		inline := effectiveInlineBytes(run.spec.MaxStdout, opts.MaxBytes)
+		capture = newOutputCapture(inline, opts, "job", false, s.maxLogBytes(), j, j)
+		run.spec.Stdout = capture.stdoutWriter()
+		run.spec.Stderr = capture.stderrWriter()
+	} else {
+		run.spec.Stdout, run.spec.Stderr = j, j
+	}
 	go func() {
 		defer cancel()
 		res, err := proc.Run(jobCtx, run.spec)
+		var info *outputResult
+		if capture != nil {
+			output, captureErr := s.finishOutputCapture(context.Background(), capture, run.spec.Dir, run.spec.UID)
+			info = &output
+			if captureErr != nil {
+				s.log.Error("save output log failed", "error", captureErr)
+				if err == nil {
+					err = sandbox.Internal("save output log: " + captureErr.Error())
+				}
+			}
+		}
 		s.record(run, "job", state.StartedAt, res, err)
 		run.release()
-		s.work.finish(j, res, err)
+		s.work.finish(j, res, err, info)
 	}()
 	return state, nil
 }
@@ -340,6 +368,7 @@ func (j *job) outputLocked(offset int64, limit int) sandbox.JobOutput {
 	var out sandbox.JobOutput
 	total := j.state.OutputBytes
 	out.Status = j.state.Status
+	out.LogPath = j.state.LogPath
 	out.Offset = max(offset, total-int64(len(j.log)))
 	out.DroppedBytes = out.Offset - offset
 	data := make([]byte, min(int64(limit), total-out.Offset))

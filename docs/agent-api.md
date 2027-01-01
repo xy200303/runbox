@@ -40,6 +40,7 @@ Each exec takes `{"code":"print(6*7)","timeout_seconds":10}`. Print results expl
 Standard output and error share one bounded stream. One interpreter processes one snippet
 at a time, holds a gateway slot while alive and ends on timeout or shutdown. Use independent
 interpreters for parallel work. All operations require execute permission on the same identity.
+Session code also accepts the output options below.
 
 ## Streaming execution
 
@@ -81,6 +82,41 @@ These keep-alives let clients keep a response-header timeout and pass through
 proxies that close idle connections. The Go SDK's default HTTP client has no
 overall timeout. Bound calls with a context, or with `signal` in Node.js.
 
+## Output limits and logs
+
+`POST /v1/exec`, `POST /v1/exec/stream`, `POST /v1/sessions/{id}/exec` and
+`POST /v1/jobs` accept optional output options:
+
+- `max_output_lines`: inline line budget across stdout and stderr, after secret
+  scrubbing. An unterminated final line counts as a line. `0`/absent means no
+  line limit.
+- `max_output_bytes`: inline byte budget. The effective limit is the smaller of
+  this value and the server's `max_stdout_bytes`; `0`/absent uses the server
+  limit.
+- `output_log`: workspace-relative path. When set, the complete output is always
+  saved there, even if it stays below the inline limit.
+
+When an inline limit is exceeded, Runbox saves the complete secret-scrubbed
+output to a workspace log and returns `log_path`, `output_lines`, `output_bytes`,
+`output_truncated` and `log_truncated`. Without `output_log` and below both
+limits, no file is created. Generated logs are `.logs/exec_<id>.log`,
+`.logs/session_<id>.log` or `.logs/job_<id>.log`. A log is capped by
+`RUNBOX_MAX_OUTPUT_BYTES`; `log_truncated` reports a cap hit. Errors after a
+spill include the same fields. `.logs` files are ordinary workspace files;
+callers that browse the workspace should hide and expire them. The log and
+inline preview merge stdout and stderr in arrival order.
+
+For `POST /v1/exec/stream`, once an inline limit is reached Runbox stops sending
+`stdout`/`stderr` events while the command keeps running and writing its log;
+heartbeats continue. The `exit` result carries `log_path`, totals and a bounded
+`output_preview` when `output_truncated` is true. Without a limit, the full
+stream is delivered and `output_log` only records a copy.
+
+Jobs keep their bounded ring buffer and `dropped_bytes` semantics on
+`GET /v1/jobs/{id}/output`. The log file is the complete source of truth. Job
+metadata includes `log_path`, `output_lines` and `log_truncated` after the log is
+written, and output pages include `log_path`.
+
 ## Background jobs
 
 Submit the same command JSON to `POST /v1/jobs`. A 202 response contains
@@ -107,8 +143,9 @@ waits up to 30,000 ms for more bytes or completion.
 Pass the returned `next_offset` to the next read until `done`. The job
 log merges stdout and stderr in a bounded in-memory ring of at most
 `min(RUNBOX_MAX_STDOUT_BYTES, 1 MiB)` bytes. A positive `dropped_bytes`
-reports the gap before `offset`. Use command redirection to a workspace
-file for durable, complete logs and `GET /v1/path` for downloads.
+reports the gap before `offset`. Pass `output_log`, `max_output_lines` or
+`max_output_bytes` to keep a durable, complete log in the workspace; otherwise
+use command redirection and `GET /v1/path` for downloads.
 
 The registry retains recent completions for up to 30 minutes. New jobs
 evict the oldest finished entry at 64 records. Running jobs keep their

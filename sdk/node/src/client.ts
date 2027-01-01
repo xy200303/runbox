@@ -84,6 +84,9 @@ export class Client extends HttpClient {
         timeout_seconds: timeout,
         skip_outputs: options.skipOutputs,
         ...(options.secrets ? { secrets: options.secrets } : {}),
+        ...(options.maxOutputLines ? { max_output_lines: options.maxOutputLines } : {}),
+        ...(options.maxOutputBytes ? { max_output_bytes: options.maxOutputBytes } : {}),
+        ...(options.outputLog ? { output_log: options.outputLog } : {}),
       }, options.identity)
     }
     const fields: Record<string, string> = { command, timeout_seconds: String(timeout) }
@@ -91,6 +94,9 @@ export class Client extends HttpClient {
     if (options.secrets && Object.keys(options.secrets).length > 0) {
       fields.secrets = JSON.stringify(options.secrets)
     }
+    if (options.maxOutputLines) fields.max_output_lines = String(options.maxOutputLines)
+    if (options.maxOutputBytes) fields.max_output_bytes = String(options.maxOutputBytes)
+    if (options.outputLog) fields.output_log = options.outputLog
     const multipart = multipartBody(fields, files, 'files')
     const response = await this.request('/v1/exec', {
       method: 'POST',
@@ -149,11 +155,14 @@ export class Client extends HttpClient {
     return this.json('GET', sessionPath(id), undefined, identity)
   }
 
-  execSession(id: string, code: string, options: Pick<ExecOptions, 'timeoutSeconds' | 'secrets' | 'identity'> = {}): Promise<ExecResult> {
+  execSession(id: string, code: string, options: Pick<ExecOptions, 'timeoutSeconds' | 'secrets' | 'maxOutputLines' | 'maxOutputBytes' | 'outputLog' | 'identity'> = {}): Promise<ExecResult> {
     return this.json('POST', sessionPath(id) + '/exec', {
       code,
       timeout_seconds: options.timeoutSeconds,
       ...(options.secrets ? { secrets: options.secrets } : {}),
+      ...(options.maxOutputLines ? { max_output_lines: options.maxOutputLines } : {}),
+      ...(options.maxOutputBytes ? { max_output_bytes: options.maxOutputBytes } : {}),
+      ...(options.outputLog ? { output_log: options.outputLog } : {}),
     }, options.identity)
   }
 
@@ -166,6 +175,9 @@ export class Client extends HttpClient {
       command,
       timeout_seconds: options.timeoutSeconds,
       ...(options.secrets ? { secrets: options.secrets } : {}),
+      ...(options.maxOutputLines ? { max_output_lines: options.maxOutputLines } : {}),
+      ...(options.maxOutputBytes ? { max_output_bytes: options.maxOutputBytes } : {}),
+      ...(options.outputLog ? { output_log: options.outputLog } : {}),
     }, options.identity)
   }
 
@@ -194,6 +206,9 @@ export class Client extends HttpClient {
         timeout_seconds: options.timeoutSeconds,
         skip_outputs: options.skipOutputs,
         ...(options.secrets ? { secrets: options.secrets } : {}),
+        ...(options.maxOutputLines ? { max_output_lines: options.maxOutputLines } : {}),
+        ...(options.maxOutputBytes ? { max_output_bytes: options.maxOutputBytes } : {}),
+        ...(options.outputLog ? { output_log: options.outputLog } : {}),
       }),
     })
     if (!response.ok) throw await toError(response)

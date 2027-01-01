@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"sort"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type call struct {
 	code    string
 	secrets map[string]string
 	timeout time.Duration
+	out     io.Writer
 	reply   chan response
 }
 type response struct {
@@ -35,6 +37,9 @@ type process struct {
 	cancel      context.CancelFunc
 	done        chan struct{}
 	idle        time.Duration
+	dir         string
+	uid         int
+	limit       int
 	mu          sync.Mutex
 	view        sandbox.Session
 }
@@ -74,7 +79,7 @@ func (m *SessionManager) Start(ctx, lifecycle context.Context, owner, language s
 	}
 	stop := context.AfterFunc(lifetime, interpreter.Close)
 	startup, stopStartup := context.WithTimeout(ctx, min(spec.Timeout, 10*time.Second))
-	_, err = interpreter.Run(startup, "")
+	_, err = interpreter.Run(startup, "", nil)
 	stopStartup()
 	if err != nil || lifetime.Err() != nil || ctx.Err() != nil {
 		stop()
@@ -91,7 +96,7 @@ func (m *SessionManager) Start(ctx, lifecycle context.Context, owner, language s
 	id := hex.EncodeToString(nonce[:])
 	view := sandbox.Session{ID: id, Runtime: language, Status: "idle", StartedAt: started, LastActiveAt: time.Now().UTC(),
 		ExpiresAt: started.Add(spec.Timeout), IdleTimeoutSeconds: int((idle-1)/time.Second + 1)}
-	p := &process{owner: owner, interpreter: interpreter, inbox: make(chan call), cancel: cancel, done: make(chan struct{}), idle: idle, view: view}
+	p := &process{owner: owner, interpreter: interpreter, inbox: make(chan call), cancel: cancel, done: make(chan struct{}), idle: idle, dir: spec.Dir, uid: spec.UID, limit: spec.MaxStdout, view: view}
 	m.live.Store(id, p)
 	go func() {
 		p.serve(lifetime)
@@ -126,7 +131,12 @@ func (p *process) serve(lifetime context.Context) {
 			p.status("running")
 			ctx, cancel := context.WithTimeout(req.ctx, req.timeout)
 			wrappedCode := wrapSessionSecrets(p.interpreter.language, req.code, req.secrets)
-			out, err := p.interpreter.Run(ctx, wrappedCode)
+			scrubber := NewSecretScrubber(req.secrets)
+			var dst io.Writer
+			if req.out != nil {
+				dst = scrubber.WrapWriter(req.out)
+			}
+			out, err := p.interpreter.Run(ctx, wrappedCode, dst)
 			cancel()
 			if err != nil {
 				switch {
@@ -142,13 +152,15 @@ func (p *process) serve(lifetime context.Context) {
 			}
 			p.status("idle")
 			idle.Reset(p.idle)
-			scrubber := NewSecretScrubber(req.secrets)
-			req.reply <- response{result: sandbox.Result{
+			result := sandbox.Result{
 				ExitCode:   out.ExitCode,
-				Stdout:     scrubber.Scrub(out.Combined),
 				Files:      []sandbox.Output{},
 				DurationMS: out.Duration.Milliseconds(),
-			}}
+			}
+			if req.out == nil {
+				result.Stdout = scrubber.Scrub(out.Combined)
+			}
+			req.reply <- response{result: result}
 		}
 	}
 }
@@ -192,6 +204,13 @@ func (m *SessionManager) Close(ctx context.Context, owner, id string) (sandbox.S
 		return sandbox.Session{}, canceled()
 	}
 }
+func (m *SessionManager) Target(owner, id string) (dir string, uid, limit int, err error) {
+	p, err := m.find(owner, id)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	return p.dir, p.uid, p.limit, nil
+}
 func (m *SessionManager) Count() int {
 	n := 0
 	m.live.Range(func(_, _ any) bool {
@@ -220,7 +239,7 @@ func (m *SessionManager) CloseOwner(ctx context.Context, owner string) {
 	}
 }
 
-func (m *SessionManager) Execute(ctx context.Context, owner, id, code string, secrets map[string]string, timeout time.Duration) (sandbox.Result, error) {
+func (m *SessionManager) Execute(ctx context.Context, owner, id, code string, secrets map[string]string, timeout time.Duration, out io.Writer) (sandbox.Result, error) {
 	var empty sandbox.Result
 	if err := ValidateSecrets(secrets); err != nil {
 		return empty, err
@@ -229,7 +248,7 @@ func (m *SessionManager) Execute(ctx context.Context, owner, id, code string, se
 	if err != nil {
 		return empty, err
 	}
-	req := call{ctx: ctx, code: code, secrets: secrets, timeout: timeout, reply: make(chan response, 1)}
+	req := call{ctx: ctx, code: code, secrets: secrets, timeout: timeout, out: out, reply: make(chan response, 1)}
 	select {
 	case <-p.done:
 		return empty, closed()

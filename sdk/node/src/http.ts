@@ -16,6 +16,8 @@ export class RunboxError extends Error {
   constructor(
     status: number, code: string, message: string,
     readonly completed: UploadedFile[] = [], readonly failedIndex?: number,
+    readonly logPath?: string, readonly outputLines = 0, readonly outputBytes = 0,
+    readonly outputTruncated = false, readonly logTruncated = false,
   ) {
     super(message)
     this.name = 'RunboxError'
@@ -265,10 +267,20 @@ export class HttpClient {
     if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
       const { error, status } = payload as { error?: unknown; status?: unknown }
       if (error && typeof error === 'object' && typeof status === 'number' && status > 0) {
-        const { code, message, completed, failed_index: failedIndex } = error as {
+        const {
+          code, message, completed, failed_index: failedIndex, log_path: logPath,
+          output_lines: outputLines, output_bytes: outputBytes,
+          output_truncated: outputTruncated, log_truncated: logTruncated,
+        } = error as {
           code?: string; message?: string; completed?: UploadedFile[]; failed_index?: number
+          log_path?: string; output_lines?: number; output_bytes?: number
+          output_truncated?: boolean; log_truncated?: boolean
         }
-        throw new RunboxError(status, code ?? `http_${status}`, (message || `HTTP ${status}`).slice(0, 2048), completed ?? [], failedIndex)
+        throw new RunboxError(
+          status, code ?? `http_${status}`, (message || `HTTP ${status}`).slice(0, 2048),
+          completed ?? [], failedIndex, logPath, outputLines ?? 0, outputBytes ?? 0,
+          Boolean(outputTruncated), Boolean(logTruncated),
+        )
       }
     }
     return payload as T
@@ -282,15 +294,32 @@ export async function toError(response: Response): Promise<RunboxError> {
   let message = text.trim()
   let completed: UploadedFile[] = []
   let failedIndex: number | undefined
+  let logPath: string | undefined
+  let outputLines = 0
+  let outputBytes = 0
+  let outputTruncated = false
+  let logTruncated = false
   try {
-    const payload = JSON.parse(text) as { code?: string; message?: string; completed?: UploadedFile[]; failed_index?: number }
+    const payload = JSON.parse(text) as {
+      code?: string; message?: string; completed?: UploadedFile[]; failed_index?: number
+      log_path?: string; output_lines?: number; output_bytes?: number
+      output_truncated?: boolean; log_truncated?: boolean
+    }
     completed = payload.completed ?? []
     failedIndex = payload.failed_index
+    logPath = payload.log_path
+    outputLines = payload.output_lines ?? 0
+    outputBytes = payload.output_bytes ?? 0
+    outputTruncated = Boolean(payload.output_truncated)
+    logTruncated = Boolean(payload.log_truncated)
     code = payload.code ?? code
     message = payload.message ?? message
   } catch {
     // keep the raw body
   }
   if (!message || message.startsWith('<')) message = `HTTP ${response.status}`
-  return new RunboxError(response.status, code, message.slice(0, 2048), completed, failedIndex)
+  return new RunboxError(
+    response.status, code, message.slice(0, 2048), completed, failedIndex,
+    logPath, outputLines, outputBytes, outputTruncated, logTruncated,
+  )
 }

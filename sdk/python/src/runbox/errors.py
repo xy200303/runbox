@@ -13,6 +13,11 @@ class RunboxError(Exception):
         self.message = message
         self.completed = []
         self.failed_index = None
+        self.log_path = None
+        self.output_lines = 0
+        self.output_bytes = 0
+        self.output_truncated = False
+        self.log_truncated = False
 
 
 class IdentityError(ValueError):

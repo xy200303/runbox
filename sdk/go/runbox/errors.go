@@ -12,6 +12,13 @@ type Error struct {
 	Status      int            `json:"-"`
 	Code        string         `json:"code"`
 	Message     string         `json:"message"`
+	// LogPath, OutputLines and OutputBytes describe the complete output log
+	// when a command failed after its output exceeded the inline limit.
+	LogPath         string `json:"log_path,omitempty"`
+	OutputLines     int64  `json:"output_lines,omitempty"`
+	OutputBytes     int64  `json:"output_bytes,omitempty"`
+	OutputTruncated bool   `json:"output_truncated,omitempty"`
+	LogTruncated    bool   `json:"log_truncated,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }

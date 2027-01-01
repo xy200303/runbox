@@ -101,6 +101,9 @@ export interface ExecOptions {
   timeoutSeconds?: number
   files?: FileUpload[]
   secrets?: Record<string, string>
+  maxOutputLines?: number
+  maxOutputBytes?: number
+  outputLog?: string
   identity?: Identity
 }
 
@@ -123,6 +126,12 @@ export interface ExecResult {
   termination_reason?: TerminationReason
   oom_killed?: boolean
   timed_out?: boolean
+  log_path?: string
+  output_lines?: number
+  output_bytes?: number
+  output_truncated?: boolean
+  output_preview?: string
+  log_truncated?: boolean
 }
 
 export interface ListEntry {

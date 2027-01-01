@@ -74,6 +74,13 @@ func main() {
 }
 ```
 
+`ExecRequest` also accepts `MaxOutputLines`, `MaxOutputBytes` and `OutputLog`.
+When either limit is exceeded, Runbox saves the complete output to a workspace
+log and returns `LogPath`, `OutputLines`, `OutputBytes` and `OutputTruncated`;
+`OutputLog` always saves the full output at the given workspace path. Streamed
+commands stop sending output events at the limit and return `OutputPreview`.
+See [the API guide](../../docs/agent-api.md#output-limits-and-logs).
+
 ## Business space isolation
 
 Each space-bound `RUNBOX_TOKEN` (`rb_<space>_...`) maps directly to an isolated host directory and container configuration—callers pass only `BaseURL`, `Token`, and `Identity`:

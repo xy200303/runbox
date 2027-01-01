@@ -174,10 +174,19 @@ Content-Type: application/json
 - `timeout_seconds` is optional; `0`/absent uses `RUNBOX_DEFAULT_TIMEOUT` and
   values above `RUNBOX_MAX_TIMEOUT` are clamped.
 - Files are referenced by workspace-relative path, for example `files/input.csv`.
+- `max_output_lines` and `max_output_bytes` are optional inline output budgets.
+  When either is exceeded, Runbox saves the complete secret-scrubbed output to a
+  workspace log and returns `log_path`, `output_lines`, `output_bytes` and
+  `output_truncated`. `max_output_bytes` is capped by
+  `RUNBOX_MAX_STDOUT_BYTES` and the active resource policy.
+- `output_log` is an optional workspace-relative path. When set, Runbox always
+  saves the complete output there, even below the inline limit. Without it, a
+  log is created only after a limit is exceeded.
 
 ### Multipart
 
-Send `command` and optional `timeout_seconds` or `skip_outputs` before the file parts.
+Send `command` and optional `timeout_seconds`, `skip_outputs`,
+`max_output_lines`, `max_output_bytes` or `output_log` before the file parts.
 Follow the ordered manifest format below. A failed upload prevents command launch.
 Set `skip_outputs` to true for an execution that only needs stdout and exit status.
 
@@ -197,6 +206,14 @@ Set `skip_outputs` to true for an execution that only needs stdout and exit stat
 - HTTP 200 means the command ran, **not** that it succeeded. Inspect `exit_code`.
 - `stdout` contains stdout, then stderr when stderr is non-empty. Long output is
   truncated in the middle with a marker; the head and tail are preserved.
+  With output options active, the inline preview and log merge both streams in
+  arrival order.
+- When output options are used, the response also carries `log_path`,
+  `output_lines`, `output_bytes`, `output_truncated` and `log_truncated`.
+  Generated logs use `.logs/exec_<id>.log`; `log_truncated` reports that a log
+  hit the `RUNBOX_MAX_OUTPUT_BYTES` cap. Failures after a spill include the same
+  fields. Logs are ordinary workspace files; callers should hide and expire
+  them if they expose a workspace browser.
 - `files` are regular files under `out/` touched during this call, with
   workspace-relative paths (`out/report.csv`, `out/sub/chart.png`). Symlinks are
   skipped. The list is bounded by `RUNBOX_MAX_OUTPUT_FILES` and
