@@ -168,9 +168,9 @@ Python 接入 MCP 时安装 `python -m pip install 'runbox-sdk[mcp]'`。[SDK 方
 
 | 版本 | 固定标签 | 适用场景 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.15-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
-| toolbox | `xy200303/runbox:v0.6.15-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
-| full | `xy200303/runbox:v0.6.15` | [Typst、中文 LaTeX 和矢量图处理](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
+| minimal | `xy200303/runbox:v0.6.16-minimal` | Python、Node.js、Git、ripgrep 和 PDF 文本提取 |
+| toolbox | `xy200303/runbox:v0.6.16-toolbox` | 原生编译、测试、代码检查和 TypeScript 开发 |
+| full | `xy200303/runbox:v0.6.16` | [Typst、中文 LaTeX 和矢量图处理](https://runbox.xyun.dev/guide/latex)、LibreOffice、FFmpeg、Pandoc 和科学计算 |
 
 三个版本使用相同 HTTP 与 MCP 接口，滚动标签为 `latest-minimal`、`latest-toolbox` 和 `latest`。[工具清单](docs/toolchain.md) · [部署与加固](https://runbox.xyun.dev/guide/deploy)
 

@@ -30,7 +30,7 @@ Run the following in PowerShell for a WSL2 installation. The example uses the fu
 image. Add `-Image minimal` for a smaller sandbox, or `-Mirror cn` for the China mirrors.
 
 ```powershell
-irm https://github.com/xy200303/runbox/releases/download/v0.6.15/install.ps1 -OutFile install.ps1
+irm https://github.com/xy200303/runbox/releases/download/v0.6.16/install.ps1 -OutFile install.ps1
 .\install.ps1 -WSL2
 Invoke-RestMethod http://127.0.0.1:38099/ready
 wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status

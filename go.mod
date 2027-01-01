@@ -18,7 +18,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/shirou/gopsutil/v4 v4.26.11
-	github.com/xy200303/runbox/sdk/go v0.6.15
+	github.com/xy200303/runbox/sdk/go v0.6.16
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.16 — 2027-01-02
 
 - Keep slow and quiet calls open. `POST /v1/exec/stream` returns its headers before the command starts and sends `{"type":"heartbeat"}` after 10 quiet seconds. `POST /v1/exec` and session execution commit `200` after 2 seconds, write a newline every 10 seconds and report a later failure as `{"error":{...},"status":N}`. Terminals send WebSocket pings. Callers with a response-header timeout, such as `http.Transport.ResponseHeaderTimeout`, and idle proxies no longer cut off long commands.
 - Remove the 30-second read timeout on a separate Admin listener so shared-file uploads can stream for longer than any fixed limit. Per-write deadlines still bound a stalled stream, terminal or Admin event reader without limiting how long a call may run. The host proxy now closes idle executor connections before the executor does, so a reused connection is never closed under a request.
