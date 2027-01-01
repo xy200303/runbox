@@ -306,10 +306,10 @@ func Run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 	} else if adminListener == nil {
 		err = Serve(sweepCtx, httpServer, listener, cfg, logger)
 	} else {
+		// No ReadTimeout: shared-file uploads can stream for longer than any fixed limit.
 		adminServer := &http.Server{
 			Handler:           app.AdminHandler(),
 			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       30 * time.Second,
 			IdleTimeout:       time.Minute,
 			MaxHeaderBytes:    32 << 10,
 		}

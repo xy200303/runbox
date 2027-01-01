@@ -210,6 +210,7 @@ export class Client extends HttpClient {
         while ((pos = pending.indexOf('\n')) !== -1) {
           const event = JSON.parse(pending.slice(0, pos)) as RunEvent
           pending = pending.slice(pos + 1)
+          if ((event.type as string) === 'heartbeat') continue
           yield event
           if (event.type === 'exit' || event.type === 'error') return
         }

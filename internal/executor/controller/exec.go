@@ -72,12 +72,9 @@ func (h *Handler) HandleExec(c *gin.Context) {
 		return
 	}
 
+	long := startLongResponse(c)
 	result, err := h.svc.RunCommand(c.Request.Context(), id, payload, nil, nil)
-	if err != nil {
-		h.failExec(c, err)
-		return
-	}
-	httpx.WriteJSON(c, http.StatusOK, result)
+	long.finish(http.StatusOK, result, err, h.failExec)
 }
 
 func (h *Handler) WriteUpload(c *gin.Context, id sandbox.Identity, rel string, body io.Reader, size int64) (sandbox.UploadedFile, bool, error) {
@@ -267,35 +264,15 @@ func (h *Handler) HandleStream(c *gin.Context) {
 	}
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
-	c.Header("Content-Type", "application/x-ndjson")
-	c.Header("X-Accel-Buffering", "no")
-	var mu sync.Mutex
-	enc := json.NewEncoder(c.Writer)
-	ctrl := http.NewResponseController(c.Writer)
-	send := func(event sandbox.Event) error {
-		mu.Lock()
-		defer mu.Unlock()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		_ = ctrl.SetWriteDeadline(time.Now().Add(15 * time.Second))
-		defer ctrl.SetWriteDeadline(time.Time{})
-		err := enc.Encode(event)
-		if err == nil {
-			err = ctrl.Flush()
-		}
-		if err != nil {
-			cancel()
-		}
-		return err
-	}
-	res, err := h.svc.RunCommand(ctx, id, req, &eventWriter{kind: "stdout", send: send}, &eventWriter{kind: "stderr", send: send})
+	stream := openEventStream(c, cancel)
+	defer stream.close()
+	res, err := h.svc.RunCommand(ctx, id, req, &eventWriter{kind: "stdout", send: stream.send}, &eventWriter{kind: "stderr", send: stream.send})
 	if err != nil {
-		_ = send(eventError(err))
+		stream.finish(eventError(err))
 		return
 	}
 	res.Stdout = ""
-	_ = send(sandbox.Event{Type: "exit", Result: res})
+	stream.finish(sandbox.Event{Type: "exit", Result: res})
 }
 
 type upgradeWriter struct{ gin.ResponseWriter }
@@ -319,8 +296,11 @@ func (h *Handler) HandleTerminal(c *gin.Context) {
 	conn.SetReadLimit(128 << 10)
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
+	var writeMu sync.Mutex
 	send := func(event sandbox.Event) error {
-		write, stop := context.WithTimeout(ctx, 10*time.Second)
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		write, stop := context.WithTimeout(ctx, terminalWriteTimeout)
 		defer stop()
 		err := wsjson.Write(write, conn, event)
 		if err != nil {
@@ -328,6 +308,21 @@ func (h *Handler) HandleTerminal(c *gin.Context) {
 		}
 		return err
 	}
+	// Pings keep idle terminals open through proxies. The reader goroutine below answers pongs.
+	go func() {
+		ticker := time.NewTicker(keepAliveInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if conn.Ping(ctx) != nil {
+					return
+				}
+			}
+		}
+	}()
 	var start sandbox.Event
 	opening, stop := context.WithTimeout(ctx, 10*time.Second)
 	err = wsjson.Read(opening, conn, &start)

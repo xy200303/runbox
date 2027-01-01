@@ -54,7 +54,8 @@ func NewRequestID() string {
 	return hex.EncodeToString(buf[:])
 }
 
-func Fail(c *gin.Context, log *slog.Logger, err error) {
+// APIError maps err to the public error returned to clients.
+func APIError(err error) *sandbox.Error {
 	apiErr := &sandbox.Error{Status: http.StatusInternalServerError, Code: "internal", Message: "internal server error"}
 	var typed *sandbox.Error
 	if errors.As(err, &typed) {
@@ -67,6 +68,11 @@ func Fail(c *gin.Context, log *slog.Logger, err error) {
 	if apiErr.Message == "" {
 		apiErr.Message = http.StatusText(apiErr.Status)
 	}
+	return apiErr
+}
+
+func Fail(c *gin.Context, log *slog.Logger, err error) {
+	apiErr := APIError(err)
 	if apiErr.Status >= 500 && log != nil {
 		log.Error("request failed", "path", c.Request.URL.Path, "error", apiErr.Message)
 	}

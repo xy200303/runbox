@@ -60,6 +60,27 @@ final result or error from `Stream`. Python and Node yield the final event.
 Closing the stream cancels the command. The original `POST /v1/exec` still
 accepts attachments, combines output, and returns one result at completion.
 
+## Long-running calls
+
+Runbox does not end a call because it is slow or quiet. The command timeout
+you request is the only execution limit, and it is reported as a result.
+
+- `POST /v1/exec/stream` sends its `200` headers before the command starts.
+  When the command is quiet for 10 seconds, the stream carries
+  `{"type":"heartbeat"}`. The SDKs skip heartbeats. Raw clients should ignore
+  them.
+- `POST /v1/exec` and `POST /v1/sessions/{id}/exec` answer normally when the
+  work takes under 2 seconds. Longer work commits `200` and writes a newline
+  every 10 seconds until the result is ready. JSON parsers ignore the leading
+  newlines. A failure after that point arrives as
+  `{"error":{"code":"timeout","message":"..."},"status":409}`; the SDKs raise
+  it as the usual error with that status.
+- Terminals send WebSocket pings every 10 seconds.
+
+These keep-alives let clients keep a response-header timeout and pass through
+proxies that close idle connections. The Go SDK's default HTTP client has no
+overall timeout. Bound calls with a context, or with `signal` in Node.js.
+
 ## Background jobs
 
 Submit the same command JSON to `POST /v1/jobs`. A 202 response contains

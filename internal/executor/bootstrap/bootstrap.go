@@ -105,10 +105,13 @@ func Serve(ctx context.Context, opts Options) error {
 		},
 	}, logger)
 
+	// The host proxy closes idle connections after 30 seconds. A longer server
+	// idle timeout prevents the executor from closing a connection the proxy is
+	// about to reuse, which would fail a request that cannot be replayed.
 	httpServer := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		IdleTimeout:       5 * time.Minute,
 	}
 
 	serveErr := make(chan error, 1)

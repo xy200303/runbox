@@ -414,6 +414,16 @@ Runbox 在工作区根目录中启动非特权进程执行 Shell 命令。默认
 
 若执行超时或启动失败，流末尾会输出 `{"type":"error","error":{"code":"timeout","message":"..."}}` 事件并关闭连接。
 
+### 长时间调用不会被 Runbox 断开
+
+Runbox 不会因为命令慢或长时间没有输出而主动断开请求。唯一的执行上限是你传入的 `timeout_seconds`，到时会作为结果返回。
+
+- `POST /v1/exec/stream` 在命令启动前就返回 `200` 响应头。命令连续 10 秒没有输出时，流里会插入一条 `{"type":"heartbeat"}`。SDK 会自动跳过，直接调用 HTTP 时忽略即可。
+- `POST /v1/exec` 和 `POST /v1/sessions/{id}/exec` 在 2 秒内完成时按原样返回。超过 2 秒会先返回 `200`，之后每 10 秒写一个换行，结果就绪后再写入 JSON。JSON 解析器会忽略开头的换行。此后发生的错误会写成 `{"error":{"code":"timeout","message":"..."},"status":409}`，SDK 会按对应状态码抛出错误。
+- 终端 WebSocket 每 10 秒发送一次 ping。
+
+因此调用方可以保留响应头超时，也能穿过会关闭空闲连接的反向代理。Go SDK 默认的 HTTP 客户端不设总超时，请用 `context` 控制单次调用的时长，Node.js 用 `signal`。
+
 ### 多语言调用示例
 
 <Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>

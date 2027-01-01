@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Keep slow and quiet calls open. `POST /v1/exec/stream` returns its headers before the command starts and sends `{"type":"heartbeat"}` after 10 quiet seconds. `POST /v1/exec` and session execution commit `200` after 2 seconds, write a newline every 10 seconds and report a later failure as `{"error":{...},"status":N}`. Terminals send WebSocket pings. Callers with a response-header timeout, such as `http.Transport.ResponseHeaderTimeout`, and idle proxies no longer cut off long commands.
+- Remove the 30-second read timeout on a separate Admin listener so shared-file uploads can stream for longer than any fixed limit. Per-write deadlines still bound a stalled stream, terminal or Admin event reader without limiting how long a call may run. The host proxy now closes idle executor connections before the executor does, so a reused connection is never closed under a request.
+- Remove the Go SDK's 6-minute default client timeout and the extra `timeout + 30s` limit in `Run`. Bound calls with a context. The Go, Python and Node.js SDKs skip heartbeats and raise late failures with their original status. Upgrade the server and SDKs together. See [long-running calls](docs/agent-api.md#long-running-calls).
+
 ## 0.6.15 — 2026-12-30
 
 - Install Runbox in a dedicated Ubuntu 24.04 distribution on Windows with `.\install.ps1 -WSL2`. The installer sets up Docker Engine and the Linux Runbox service. Windows clients can use `http://127.0.0.1:38099` without Docker Desktop.

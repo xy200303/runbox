@@ -168,6 +168,9 @@ func (c *Client) Stream(ctx context.Context, cmd Command, receive func(Event) er
 		if e.Type == "exit" {
 			return e.Result, nil
 		}
+		if e.Type == EventHeartbeat {
+			continue
+		}
 		if receive != nil {
 			if err := receive(e); err != nil {
 				return nil, err

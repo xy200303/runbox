@@ -258,7 +258,20 @@ export class HttpClient {
   protected async parse<T>(response: Response): Promise<T> {
     if (!response.ok) throw await toError(response)
     if (response.status === 204) return undefined as T
-    return (await response.json()) as T
+    const text = await response.text()
+    if (!text.trim()) return undefined as T
+    const payload = JSON.parse(text) as unknown
+    // Long requests may commit 200 before they finish and then report a failure as {"error":{...},"status":N}.
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      const { error, status } = payload as { error?: unknown; status?: unknown }
+      if (error && typeof error === 'object' && typeof status === 'number' && status > 0) {
+        const { code, message, completed, failed_index: failedIndex } = error as {
+          code?: string; message?: string; completed?: UploadedFile[]; failed_index?: number
+        }
+        throw new RunboxError(status, code ?? `http_${status}`, (message || `HTTP ${status}`).slice(0, 2048), completed ?? [], failedIndex)
+      }
+    }
+    return payload as T
   }
 
 }

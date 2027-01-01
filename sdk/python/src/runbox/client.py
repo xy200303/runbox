@@ -281,7 +281,7 @@ class Client:
         extra = {"Content-Type": "application/json"} if body is not None else None
         response = self._request(method, path, headers=self._headers(identity, extra),
                                  body=body, timeout=timeout)
-        return json.loads(response.data) if response.data else None
+        return _decode(response.data)
 
     def _text(self, method: str, path: str, identity: Optional[Identity] = None) -> str:
         response = self._request(method, path, headers=self._headers(identity))
@@ -505,6 +505,8 @@ class Client:
                 while b"\n" in pending:
                     line, _, pending = pending.partition(b"\n")
                     event = json.loads(line)
+                    if event["type"] == "heartbeat":
+                        continue
                     yield event
                     if event["type"] in ("error", "exit"):
                         return
@@ -703,7 +705,7 @@ class Client:
             headers["Content-Length"] = str(sum(_chunk_size(chunk) for chunk in chunks))
         response = self._request("POST", path, headers=headers,
                                  body=self._flatten(chunks), timeout=timeout)
-        return json.loads(response.data) if response.data else None
+        return _decode(response.data)
 
     def _iter_parts(
         self,
@@ -799,6 +801,21 @@ def _remaining_size(stream: FileLike) -> Optional[int]:
 
 def _escape(value: str) -> str:
     return value.replace("\\", "_").replace('"', "_").replace("\r", "_").replace("\n", "_")
+
+
+def _decode(body: bytes) -> Any:
+    """Decode a success body.
+
+    Long requests may commit 200 before they finish and then report a failure as
+    ``{"error": {...}, "status": N}``. Leading keep-alive newlines are ignored.
+    """
+    if not body or not body.strip():
+        return None
+    payload = json.loads(body)
+    if (isinstance(payload, dict) and isinstance(payload.get("error"), dict)
+            and isinstance(payload.get("status"), int) and payload["status"] > 0):
+        raise _error(payload["status"], json.dumps(payload["error"]).encode())
+    return payload
 
 
 def _error(status: int, body: bytes) -> RunboxError:

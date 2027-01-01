@@ -25,6 +25,11 @@ type execIdentity struct {
 	Permissions []string
 }
 
+// proxyIdleTimeout stays below the executor's server idle timeout so the
+// proxy always closes an idle connection first. The transports set no response
+// header timeout: a running command must never be cut off by the proxy.
+const proxyIdleTimeout = 30 * time.Second
+
 func newSocketTransport(socketPath string) *http.Transport {
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -32,7 +37,7 @@ func newSocketTransport(socketPath string) *http.Transport {
 			return d.DialContext(ctx, "unix", socketPath)
 		},
 		MaxIdleConns:          64,
-		IdleConnTimeout:       60 * time.Second,
+		IdleConnTimeout:       proxyIdleTimeout,
 		ExpectContinueTimeout: time.Second,
 		DisableCompression:    true,
 	}
@@ -44,7 +49,7 @@ func newDockerExecTransport(docker *docker.DockerClient, dockerID, socketPath st
 			return docker.DialContainerSocket(ctx, dockerID, socketPath)
 		},
 		MaxIdleConns:          64,
-		IdleConnTimeout:       60 * time.Second,
+		IdleConnTimeout:       proxyIdleTimeout,
 		ExpectContinueTimeout: time.Second,
 		DisableCompression:    true,
 	}

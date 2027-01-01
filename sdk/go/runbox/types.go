@@ -380,6 +380,10 @@ type JobOutput struct {
 	Done         bool   `json:"done"`
 }
 
+// EventHeartbeat is an NDJSON keep-alive event sent while a streamed command
+// is quiet. It carries no output; Stream skips it.
+const EventHeartbeat = "heartbeat"
+
 type Event struct {
 	Type           string  `json:"type"`
 	Data           string  `json:"data,omitempty"`

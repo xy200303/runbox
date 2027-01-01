@@ -30,7 +30,10 @@ func (h *Handler) HandleSessions(c *gin.Context) {
 	case c.Request.Method == http.MethodPost:
 		var req sandbox.SessionCode
 		if err = h.readJSON(c, 1<<20, &req); err == nil {
-			out, err = h.svc.ExecSession(ctx, id, sid, req)
+			long := startLongResponse(c)
+			result, runErr := h.svc.ExecSession(ctx, id, sid, req)
+			long.finish(http.StatusOK, result, runErr, h.fail)
+			return
 		}
 	case c.Request.Method == http.MethodDelete:
 		out, err = h.svc.CloseSession(ctx, id, sid)

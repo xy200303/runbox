@@ -88,7 +88,9 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	}
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 6 * time.Minute}
+		// No client-wide timeout: commands, streams and transfers may run for a
+		// long time. Bound each call with its context instead.
+		httpClient = &http.Client{}
 	}
 	transport := *httpClient
 	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -274,8 +276,9 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	execCtx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
-	defer cancel()
+	// The server enforces the command timeout and keeps the response alive; the
+	// caller's context is the only client-side limit.
+	execCtx := ctx
 
 	var response *http.Response
 	if len(req.Files) == 0 {
@@ -351,8 +354,8 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 	}
 	defer response.Body.Close()
 	var result Result
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&result); err != nil {
-		return nil, Internal("invalid runner response: " + err.Error())
+	if err := decodeJSON(response, &result); err != nil {
+		return nil, err
 	}
 	return &result, nil
 }
@@ -663,7 +666,28 @@ func (c *Client) doJSON(ctx context.Context, method, endpoint string, body io.Re
 	if out == nil {
 		return nil
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(out); err != nil {
+	return decodeJSON(response, out)
+}
+
+// decodeJSON reads a success body. Long requests may commit 200 before they
+// finish and then report a failure as {"error":{...},"status":N}.
+func decodeJSON(response *http.Response, out any) error {
+	body, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+	if err != nil {
+		return NewError(0, "unreachable", err.Error())
+	}
+	var envelope struct {
+		Error  json.RawMessage `json:"error"`
+		Status int             `json:"status"`
+	}
+	if json.Unmarshal(body, &envelope) == nil && envelope.Status > 0 && bytes.HasPrefix(bytes.TrimSpace(envelope.Error), []byte("{")) {
+		var failure Error
+		if json.Unmarshal(envelope.Error, &failure) == nil {
+			failure.Status = envelope.Status
+			return &failure
+		}
+	}
+	if err := json.Unmarshal(body, out); err != nil {
 		return Internal("invalid runner response: " + err.Error())
 	}
 	return nil

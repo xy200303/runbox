@@ -377,10 +377,13 @@ func (h *Handler) StreamSSE(c *gin.Context, event string, sample func() (any, er
 		}
 		_ = ctrl.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		_, err = c.Writer.Write(append(append([]byte("event: "+event+"\ndata: "), data...), '\n', '\n'))
-		if err != nil || ctrl.Flush() != nil {
-			return
+		if err == nil {
+			err = ctrl.Flush()
 		}
 		_ = ctrl.SetWriteDeadline(time.Time{})
+		if err != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return

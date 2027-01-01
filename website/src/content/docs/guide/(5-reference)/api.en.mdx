@@ -414,6 +414,16 @@ A non-zero `exit_code` still returns HTTP `200 OK` so callers can inspect `exit_
 
 If execution fails or times out, the stream emits `{"type":"error","error":{"code":"timeout","message":"..."}}` and closes.
 
+### Long-Running Calls Stay Open
+
+Runbox does not end a call because it is slow or quiet. The `timeout_seconds` you request is the only execution limit, and it is reported as a result.
+
+- `POST /v1/exec/stream` sends its `200` headers before the command starts. When the command is quiet for 10 seconds, the stream carries `{"type":"heartbeat"}`. The SDKs skip heartbeats. Raw HTTP clients should ignore them.
+- `POST /v1/exec` and `POST /v1/sessions/{id}/exec` answer normally when the work finishes within 2 seconds. Longer work commits `200` and writes a newline every 10 seconds until the JSON result is ready. JSON parsers ignore the leading newlines. A failure after that point arrives as `{"error":{"code":"timeout","message":"..."},"status":409}`, and the SDKs raise it with that status.
+- Terminal WebSockets send a ping every 10 seconds.
+
+Clients can therefore keep a response-header timeout and pass through proxies that close idle connections. The Go SDK's default HTTP client has no overall timeout. Bound each call with a `context`, or with `signal` in Node.js.
+
 ### Multi-Language Examples
 
 <Tabs items={["Python", "Node.js", "Go", "cURL"]} groupId="runbox-lang" persist>
