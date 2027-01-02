@@ -84,7 +84,8 @@ relevant to the change. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and
   immediately before removal.
 - Support performance claims with comparable measurements. Record the workload,
   platform, image, concurrency and cache state. Distinguish cold and warm runs.
-  Follow the [benchmark guide](docs/benchmarks/README.md) for published results.
+  Use the [Sandbox Bench and Harbor adapters](evaluations/README.md) for new
+  measurements. Keep [historical reports](docs/benchmarks/README.md) versioned.
 
 ## 7. API and SDK Design
 

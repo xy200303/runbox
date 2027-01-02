@@ -18,9 +18,9 @@ npm run dev
 
 [工作原理](src/content/docs/guide/%281-overview%29/architecture.mdx) 用 [Architecture.tsx](src/components/Architecture.tsx) 展示单机、集群和编译过程，用 [CallFlow.tsx](src/components/CallFlow.tsx) 展示集群路由、Admin 和网页直传时序。修改图时同步核对中文、英文、窄屏列表与 Markdown 导出。
 
-## 更新测试报告
+## 维护评测页面
 
-首页与报告图表读取 [summary.json](../docs/benchmarks/data/v0.4.0/summary.json)。复测后同步更新双语文字、表格及 [public/reports](public/reports/) 中的 PDF 与源码包。运行 `python -X utf8 ../docs/benchmarks/package_v040.py` 同步已校验的 PDF、插图与源码包。复现步骤见[测试报告说明](../docs/benchmarks/README.md)。
+当前评测见 [Sandbox Bench 和 Harbor](../evaluations/README.md)。修改场景和命令时同步更新 `(6-evaluation)/evaluation.mdx` 与英文页。`/validation` 和 [public/reports](public/reports/) 保留 v0.5.0 的历史证据，首页不引用旧数据评价新版本。
 
 ## 构建与预览
 

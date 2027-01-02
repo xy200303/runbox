@@ -1,7 +1,6 @@
 import type { WakuRouteProps } from 'fumapress'
 import { ArrowRight, ArrowUpRight, KeyRound, SquareTerminal, FileDown } from 'lucide-react'
 import type { app } from '../../press.config'
-import summary from '../../../docs/benchmarks/data/v0.5.0/summary.json'
 import { Examples } from '../components/Examples'
 import { PullCommand } from '../components/PullCommand'
 import { repo, report, version } from '../site'
@@ -62,7 +61,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         {
           pain: 'Per-second cloud billing vs. K8s ops burden',
           title: 'Single-binary self-hosting on 3 OSes',
-          body: 'Deploy on Linux, macOS, or Windows in one command with built-in SQLite and the /admin/ Admin UI. Keep data on your own disks with 3.09 ms warm starts.',
+          body: 'Deploy on Linux, macOS, or Windows in one command with built-in SQLite and the /admin/ Admin UI. Keep workspace data on your own disks.',
         },
       ]
     : [
@@ -94,7 +93,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         {
           pain: '痛点：云沙箱按秒计费贵，自建又要搭 K8s',
           title: '单二进制三端自托管 + 裸盘双通道',
-          body: 'Linux、macOS、Windows 一条命令装好即带内置 SQLite 与 /admin/ 管理台；数据不出自有服务器，热容器短命令中位 3.09 ms，大文件直写宿主机裸盘不唤醒休眠容器。',
+          body: 'Linux、macOS 和 Windows 均可一条命令安装。自带 SQLite 和 Admin 管理界面，工作区文件保存在自己的磁盘上。',
         },
       ]
 
@@ -161,19 +160,15 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
 
       <section className="rb-measure">
         <div>
-          <span className="rb-kicker">{en ? 'Benchmarks' : '性能实测'}</span>
-          <h2>{en ? 'How fast is a request?' : '一次请求需要多久？'}</h2>
-          <p>{en ? 'Median of 60 warm samples on Linux (2 CPUs, 2 GiB RAM). Forwarding execution over host exec.sock adds 0.88 ms; bare-disk 16 MiB presigned uploads reach 227.75 MiB/s without waking sleeping containers; pre-warmed ephemeral containers start in 34.38 ms.' :
-            '在 2 CPU、2 GiB 内存的 Linux 环境中预热后实测 60 次取中位数：宿主机经 exec.sock 转发至容器池仅增加 0.88 ms；裸盘 16 MiB 预签名直传吞吐达 227.75 MiB/s 且不唤醒休眠容器；预热待命池使一次性断网容器耗时降至 34.38 ms。'}</p>
-          <a className="rb-link" href={root + '/validation'}>{en ? 'Explore test results' : '查看测试条件和完整结果'}<ArrowRight size={16} /></a>
+          <span className="rb-kicker">{en ? 'Evaluation' : '评测与验证'}</span>
+          <h2>{en ? 'Test Runbox on your hardware' : '在自己的机器上实测 Runbox'}</h2>
+          <p>{en ? 'Time the first command and file transfers. Then check that a task passes with the reference solution and fails when left untouched.' :
+            '先测新工作区执行第一条命令要多久、传文件要多久。再让同一道题分别交出正确答案和空白答案，确认评分能区分两者。'}</p>
+          <a className="rb-link" href={root + '/evaluation'}>{en ? 'Run the evaluation' : '查看复现步骤'}<ArrowRight size={16} /></a>
         </div>
         <dl>
-          {[
-            { label: en ? 'Short shell command' : '执行 Shell 短命令', value: summary.latency_ms.shell.p50 },
-            { label: en ? 'Read 4 KiB of text' : '读取 4 KiB 文本', value: summary.latency_ms.read.p50 },
-          ].map(({ label, value }) => (
-            <div key={label}><dt>{label}</dt><dd>{value.toFixed(2)} <small>ms</small></dd></div>
-          ))}
+          <div><dt>{en ? 'Workspace and file latency' : '工作区与文件读写耗时'}</dt><dd>Sandbox Bench</dd></div>
+          <div><dt>{en ? 'Task execution and scoring' : '任务执行与评分'}</dt><dd>Harbor</dd></div>
         </dl>
       </section>
 
@@ -194,7 +189,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         <a href={guide + '/cluster'}>{en ? 'Cluster' : '集群部署'}</a>
         <a href={repo}>GitHub</a>
         <a href="https://hub.docker.com/r/xy200303/runbox">Docker Hub</a>
-        <a href={report}>{en ? 'Benchmark PDF' : 'PDF 报告'}</a>
+        <a href={report}>{en ? 'v0.5.0 PDF' : 'v0.5.0 报告'}</a>
         <a href="/llms.txt">llms.txt</a>
         <a href={en ? '/' : '/en'} hrefLang={en ? 'zh-CN' : 'en'}>{en ? '简体中文' : 'English'}</a>
       </footer>

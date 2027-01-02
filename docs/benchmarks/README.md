@@ -1,4 +1,9 @@
-# Runbox 性能与安全测试报告
+# Runbox 历史性能与安全测试报告
+
+[如何评测 Runbox](evaluation.md) 介绍了当前的 Sandbox Bench 和 Harbor 接入及复现步骤。
+
+本页保存历史报告。复跑旧版服务、探针和打包脚本时，请使用对应版本的源码及目录结构。
+下文中的旧脚本可在[归档提交](https://github.com/xy200303/runbox/tree/025485c99a45e6fdafd0a559f6bbc2fd921a16d7/scripts/benchmarks)查阅，早期版本中的目录名为 `validation`。
 
 ## v0.5.0 测量与复现
 
@@ -18,7 +23,7 @@ New-Item -ItemType Directory -Force -Path build | Out-Null
 python -X utf8 package_v050.py
 ```
 
-宿主机三态容器池、裸盘预签名直传（含休眠 `dedicated` 容器零唤醒）、`ephemeral` 待命预热池加速与内置 SQLite 主从在线流式热迁移探针位于 `validation/v050_pool_probe.py`，历史 `v0.4.0` 样本与脚本完整保留在 `data/v0.4.0/` 与 `*_v040.py` 中以便独立对照。
+宿主机三态容器池、裸盘预签名直传（含休眠 `dedicated` 容器零唤醒）、`ephemeral` 待命预热池加速与内置 SQLite 主从在线流式热迁移探针位于 `scripts/benchmarks/v050_pool_probe.py`，历史 `v0.4.0` 样本与脚本完整保留在 `data/v0.4.0/` 与 `*_v040.py` 中以便独立对照。
 
 ---
 
@@ -45,7 +50,7 @@ python ../../tests/integration/verify_soak.py data/v0.4.0/soak.jsonl
 
 ## 增补测试
 
-12 月 23 日沿用原服务二进制，`validation/interaction_probe.py` 记录会话、文本分页、产物扫描、连接复用和 Admin 查询的逐次耗时。用 `data/v0.4.0/interaction.json` 中的镜像与二进制摘要核对环境。下例在仓库根目录的 Bash 运行，先设置本地开发镜像名 `IMAGE` 和服务程序绝对路径 `BINARY`。新样本写到独立文件，避免覆盖历史数据。
+12 月 23 日沿用原服务二进制，`scripts/benchmarks/interaction_probe.py` 记录会话、文本分页、产物扫描、连接复用和 Admin 查询的逐次耗时。用 `data/v0.4.0/interaction.json` 中的镜像与二进制摘要核对环境。下例在仓库根目录的 Bash 运行，先设置本地开发镜像名 `IMAGE` 和服务程序绝对路径 `BINARY`。新样本写到独立文件，避免覆盖历史数据。
 
 ```bash
 docker run --rm --network none --read-only --cpus=2 --memory=2g --pids-limit=256 \
@@ -111,7 +116,9 @@ xelatex -interaction=nonstopmode -halt-on-error -output-directory=build runbox_b
 
 结果位于 `build/runbox_benchmark_report.pdf`。若需从数据重新生成 4 个矢量图和 `data/summary.json`，在此目录执行 `python -X utf8 render.py`。本次使用 Python 3.11 和 Matplotlib 3.10.8。正文、表格及结论为本次实测的固定快照。换用新结果后要同步更新这些内容。
 
-## 复跑测试
+## 复跑早期版本的测试
+
+以下命令针对本节报告生成时的源码，使用该版本中的 `validation/` 路径。在当前版本验证服务和 SDK，请改用[集成测试步骤](evaluation.md)。
 
 必须在完整 Runbox 仓库中运行。报告源码包只包含报告、绘图程序、测量脚本和数据，不包含完整服务源码或 Docker 镜像。需要 Go 及支持竞态检测的 C 编译器、Python、Node.js、Docker、已安装依赖的 Python 和 Node.js SDK，以及本地 Runbox 完整工具镜像。以仓库根目录为起点，两个阶段顺序执行。先归档现有 `docs/benchmarks/data` 以免覆盖。
 

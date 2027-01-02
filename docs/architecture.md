@@ -1,49 +1,93 @@
 # Runbox architecture
 
-Runbox separates host management from in-container execution through three pure-Go (`CGO_ENABLED=0`) binaries backed by strict AST-verified package boundaries (`internal/arch_test.go`):
+A backend chooses a workspace and sends a command or file request. The host
+manages access, storage and containers. A process inside the sandbox runs the
+command. The same SDK can address a single host or an HTTPS cluster.
 
-- `runbox` (`cmd/runbox` -> `internal/cli`): the Charm TUI setup wizard and 3-OS host operations CLI (`setup`, `upgrade`, `start`, `stop`, `restart`, `status`, `doctor`, `pull`, `token`, `cluster`, `join`, `relocate`).
-- `runboxd` (`cmd/runboxd` -> `internal/daemon`): the host daemon (`systemd` on Linux, `launchd` on macOS, Windows Service on Windows) listening on a single port (`:8099`) for `/v1/*`, `/mcp`, and `/admin/`. It serves bare-disk fast file transfers directly on the host and dispatches execution traffic to zero-port sandbox containers over `exec.sock` (Linux bind-mount UDS) or Docker hijacked `vsock` streams (`--dial` on macOS and Windows).
-- `runbox-exec` (`cmd/runbox-exec` -> `internal/executor`): the stateless executor inside sandbox containers. It embeds zero SQLite, GORM, Docker, or Admin UI dependencies, publishes zero TCP ports, and trusts identity/UID headers received over its root-owned `0700` `exec.sock`.
+## Follow a request
 
-## Request paths and business space isolation
-
-```text
-Application backend (Go, Python, or Node SDK)
-  Authorization: Bearer <Master RUNBOX_TOKEN or rb_<space>_...>
-  X-Runbox-Identity: <user_id>
-      │
-      ├── [Optional Cluster] POST /v1/routes/resolve ──► Server (SQLite or Postgres + Redis)
-      └── Direct HTTP / WS / MCP (:8099) ──────────────► Assigned Host runboxd
-            ├── Fast File Channel (/v1/transfers, /v1/path, /v1/files/batch,
-            │   /v1/archive, DELETE /v1/workspace)
-            │     └──► Host bare disk (os.OpenRoot under assigned UID + Space WorkspaceDir)
-            ├── Admin Plane (/admin/, /admin/v1/* — Master RUNBOX_TOKEN only)
-            └── Execution Channel (/v1/exec*, /v1/sessions*, /v1/jobs*,
-                /v1/text, /v1/patch, /v1/list, /v1/terminal, /mcp)
-                  └──► Local exec.sock / hijacked vsock (FlushInterval -1)
-                         ├── shared    (warm default or isolated per-space container)
-                         ├── dedicated (per-identity container, idle reap + Wake-on-Traffic)
-                         └── ephemeral (one-shot, --network=none, optional runsc + warm pool)
+```mermaid
+flowchart TB
+    App["Application backend"] --> SDK["Client"]
+    SDK -->|Resolve placement in a cluster| Server["Server"]
+    Server -->|Worker URL and temporary grant| SDK
+    SDK -->|Commands and file streams| Host["Assigned runboxd"]
+    Admin["Admin UI or AdminClient"] -->|Settings, grants and placement| Server
+    Host --> Auth["Authenticate and select workspace"]
+    Auth --> Files["Host file transfer"]
+    Files --> Disk["Workspace storage"]
+    Auth --> Pool["Container pool"]
+    Pool -->|Private execution stream| Exec["runbox-exec"]
+    Exec -->|Workspace UID| Process["Command or terminal"]
+    Process --> Disk
 ```
 
-1. **Single-port `:8099` & zero-token sprawl**: one Master `RUNBOX_TOKEN` authenticates both `/admin/` and default-space `/v1/*` + `/mcp`. Creating a space token (`runbox token create bi --dir /data/bi --isolated`) issues an `rb_bi_...` token bound directly to its own `SpaceSpec` (host `WorkspaceDir`, container isolation, image variant, CPU/memory/PID quotas, network policy, and idle TTL). SDK callers never need extra `Group` or `Namespace` headers.
-2. **Zero-port container execution**: `runbox-exec` listens exclusively on `/run/runbox-sock/exec.sock`. Because `exec.sock` is owned by `root` (`0700` parent directory, `0600` socket), `runboxd` passes `X-Runbox-Exec-{Subject,Namespace,UID,Permissions}` directly without redundant local JWT signing.
-3. **Domain + MVC + Contract boundaries**: `internal/daemon/module/{auth,policy,pool,transfer,cluster}` isolates each domain into `contract`, `dto`, `model` (GORM only), `service` (pure business logic), `controller` (Gin only), and `worker`. Cross-domain dependencies inside `daemon/module/` go exclusively through `<domain>/contract`.
+1. **Select a workspace.** A token authorizes requests. Group, optional namespace
+   and identity select the workspace. Two authorized credentials addressing the
+   same tuple reach the same directory. Rotating a token leaves the directory in place.
+2. **Find the host.** With a token and an HTTPS origin, the SDK checks
+   `/v1/capabilities`. When routing is available, `POST /v1/routes/resolve`
+   returns the assigned Worker and a short-lived grant. File bytes and command
+   output travel directly between the SDK and that Worker. Explicit proxy mode
+   is available for backends that can only reach the Server.
+3. **Handle the operation.** The host can stream files by relative path.
+   Commands and interactive sessions go through the container pool to the
+   executor. On Linux the host connects to a private Unix socket. Docker Engine
+   can carry the connection on Windows and macOS. The executor needs no
+   published TCP port.
+4. **Return the result.** The caller receives exit status, output or a file
+   stream. For browser transfers, issue a signed URL scoped to one operation
+   and path. Service tokens and Worker grants stay on the backend.
+
+For local development the Server can handle both placement and execution.
+[Security model](security.md) · [HTTP endpoints](api.md) · [Workspace mounts](shared-directories.md)
 
 ## Source map
 
-| Path | Responsibility |
+| If you are changing… | Start here | What lives there |
+| --- | --- | --- |
+| Host commands | [cmd/runbox](../cmd/runbox/) → [internal/cli](../internal/cli/) | Setup, upgrades, platform services and diagnostics |
+| Request handling | [cmd/runboxd](../cmd/runboxd/) → [internal/daemon](../internal/daemon/) | Bootstrap, router, middleware, database and cache adapters |
+| Sandbox execution | [cmd/runbox-exec](../cmd/runbox-exec/) → [internal/executor](../internal/executor/) | Processes, terminals, execution sessions and command I/O |
+| Shared infrastructure | [internal/shared](../internal/shared/) | Configuration, resource admission, Docker client, workspace file operations and HTTP helpers |
+| Admin | [admin/src](../admin/README.md) | Application shell, features, React components and client requests |
+| SDK behavior | [sdk](../sdk/README.md) and [routing fixtures](../sdk/testdata/routes.json) | Standalone Go, Python and Node.js clients |
+| Distribution | [deploy](../deploy/) and [scripts/pkgbuild](../scripts/pkgbuild/) | Dockerfiles, installation scripts, service definitions and host packages |
+| End-to-end behavior | [tests/integration](../tests/integration/) and [examples](../examples/README.md) | Linux, SDK, cluster and browser checks |
+| Documentation | [docs](README.md) and [website](../website/README.md) | Engineering references, measurements and bilingual site |
+
+## Daemon modules
+
+The [module directory](../internal/daemon/module/) groups code by the owner
+of a decision. Use each module's `contract` package when crossing a boundary.
+Within a module, controllers handle transport, services apply rules and models
+own persistence. Include only the layers a module needs.
+
+| Module | Responsibility |
 | --- | --- |
-| `cmd/{runboxd,runbox,runbox-exec}` | Thin `main` entrypoints for the host daemon, operations CLI, and container executor |
-| `internal/daemon/{bootstrap,router,middleware,infrastructure}` | Daemon lifecycle, unified `:8099` router, OpenAPI 3.1, auth middleware, SQLite/Postgres & memory/Redis |
-| `internal/daemon/module/auth` | Master & space `RUNBOX_TOKEN` lifecycle, Admin cookie/CSRF sessions, and identity UID registry |
-| `internal/daemon/module/policy` | Runtime admission settings, resource policy inheritance, workload monitoring, and audit trail |
-| `internal/daemon/module/pool` | 3-tier Docker container pool, auto image pull, warm standby pool, and UDS/`vsock` reverse proxy |
-| `internal/daemon/module/transfer` | Host bare-disk workspaces, presigned browser URLs, P2P tar migration streams, and idle sweeper |
-| `internal/daemon/module/cluster` | Zero-dependency SQLite / Postgres cluster control plane, embedded `LocalNode`, Worker leases, and live migration |
-| `internal/executor/{bootstrap,router,controller,service,proc}` | Stateless container executor, process/PTY/interpreter runner, and MCP tools |
-| `internal/cli` & `internal/cli/platform/{linux,darwin,windows}` | Charm TUI setup wizard, in-place upgrader, mirror auto-detection, and OS service controllers |
-| `internal/shared/{config,protocol,caller,admission,docker,workspace,httpx}` | Stateless cross-binary packages (`0700` `os.OpenRoot` file pool, Docker client, config, admission) |
-| `admin`, `sdk/{go,python,node}`, `website` | Embedded React Admin UI, Go/Python/Node SDKs, and bilingual documentation site |
-| `deploy/{docker,linux,darwin,windows}`, `scripts/pkgbuild` | `install.sh` / `install.ps1`, 3-tier Dockerfiles, OS service units, and pure-Go 3-OS package builder |
+| [auth](../internal/daemon/module/auth/) | Group access, token lifecycle, Admin sessions and identity allocation |
+| [assets](../internal/daemon/module/assets/) | Shared directories, read-only mounts and publication to Workers |
+| [policy](../internal/daemon/module/policy/) | Runtime settings, admission policy, monitoring and audit |
+| [pool](../internal/daemon/module/pool/) | Shared, dedicated and ephemeral containers and executor connections |
+| [transfer](../internal/daemon/module/transfer/service/) | Workspace preparation, signed transfers, Admin file operations, migration streams and cleanup |
+| [cluster](../internal/daemon/module/cluster/service/) | Placement, membership, monitoring and migration coordination |
+
+### Trace a change across modules
+
+- **A file download** starts in the [router](../internal/daemon/router/).
+  Check [workspace resolution](../internal/daemon/module/transfer/service/workspaces.go)
+  and [file operations](../internal/shared/workspace/fileops/). Browser links also
+  use [signed transfer validation](../internal/daemon/module/transfer/service/signed.go).
+- **Moving a workspace** involves [cluster coordination](../internal/daemon/module/cluster/service/migration.go),
+  [Worker probes](../internal/daemon/module/cluster/service/worker_probes.go) and
+  [transfer streams](../internal/daemon/module/transfer/service/migration.go).
+  Exercise recovery with `make test-cluster`.
+- **Starting a container** uses the pool and shared Docker adapter. Look in
+  [pull.go](../internal/shared/docker/pull.go) for images,
+  [containers.go](../internal/shared/docker/containers.go) for lifecycle operations
+  and [socket.go](../internal/shared/docker/socket.go) for the execution channel.
+
+Run `go test ./internal -run TestArchitectureBoundaries` after changing imports
+or packages. The [architecture tests](../internal/arch_test.go) guard the Go
+dependency boundaries. The [contribution guide](../CONTRIBUTING.md) lists
+the additional checks for each change.

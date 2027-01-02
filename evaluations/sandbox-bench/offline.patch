@@ -1,0 +1,26 @@
+diff --git a/bench/probes/fingerprint.py b/bench/probes/fingerprint.py
+index 2399460..b1141fb 100644
+--- a/bench/probes/fingerprint.py
++++ b/bench/probes/fingerprint.py
+@@ -1 +1 @@
+-import os,subprocess,json,time,urllib.request,shutil
++import os,subprocess,json,time,shutil
+@@ -18,3 +18 @@ mem=next((int(x.split()[1])*1024 for x in read('/proc/meminfo').splitlines() if
+-try:
+- with urllib.request.urlopen('https://ipinfo.io/json',timeout=5) as response:egress=json.load(response)
+-except Exception:egress=None
++egress=None  # Local Runbox profile skips public IP discovery.
+diff --git a/bench/src/cli.ts b/bench/src/cli.ts
+index 71df5dd..572b2e2 100644
+--- a/bench/src/cli.ts
++++ b/bench/src/cli.ts
+@@ -129 +129 @@ export async function main(load: typeof loadProvider = loadProvider) {
+-  const report = await runV2(providers, config, (r) => writeV2(r, out), collectMetadata(true));
++  const report = await runV2(providers, config, (r) => writeV2(r, out), collectMetadata(false));
+diff --git a/bench/src/v2-runner.ts b/bench/src/v2-runner.ts
+index 6407626..1b62b05 100644
+--- a/bench/src/v2-runner.ts
++++ b/bench/src/v2-runner.ts
+@@ -588 +588 @@ export async function runV2(
+-      "Fingerprint includes public ipinfo.io lookup (optional); region and org are observed egress, not a promise about placement. Host counters are cumulative: difference before/after to derive CPU and network load.",
++      "Local Runbox evaluation skips public IP discovery for both client and sandbox. Host counters are cumulative: difference before/after to derive CPU and network load.",

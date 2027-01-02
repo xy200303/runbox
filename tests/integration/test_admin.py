@@ -188,7 +188,7 @@ def join_variants(c, token):
     c.redactions.add(token)
     config = c.admin("GET", "cluster/join")
     render = """
-    import { command } from './admin/src/join.ts'
+    import { command } from './admin/src/features/cluster/join.ts'
     const { controller, options, token } = JSON.parse(process.env.TEST_RENDER)
     process.stdout.write(command(controller, '0.6.0', options, token))
     """

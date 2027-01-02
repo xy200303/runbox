@@ -25,6 +25,7 @@ def version_for_release(tag=None):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError(f"invalid Go version {version!r}")
     checks = {
+        "go.mod": match("go.mod", r"^\s*github\.com/xy200303/runbox/sdk/go v(\S+)$"),
         "sdk/python/pyproject.toml": tomllib.loads(content("sdk/python/pyproject.toml"))["project"]["version"],
         "sdk/python/src/runbox/_version.py": match("sdk/python/src/runbox/_version.py", r'^__version__ = "([^"]+)"$'),
         "sdk/node/src/http.ts": match("sdk/node/src/http.ts", r"^export const VERSION = '([^']+)'$"),
@@ -33,6 +34,10 @@ def version_for_release(tag=None):
         "deploy/install.ps1": match("deploy/install.ps1", r'^\$DefaultVersion = "v([^"]+)"$'),
         "CHANGELOG.md": match("CHANGELOG.md", r"^## (\d+\.\d+\.\d+)(?:\s|$)"),
     }
+    for readme in ("README.md", "README.zh-CN.md"):
+        for suffix in ("-minimal", "-toolbox", ""):
+            pattern = rf"`xy200303/runbox:v(\d+\.\d+\.\d+){suffix}`"
+            checks[f"{readme} ({suffix.lstrip('-') or 'full'})"] = match(readme, pattern)
     for directory in ("admin", "sdk/node"):
         package = f"{directory}/package.json"
         lock = f"{directory}/package-lock.json"

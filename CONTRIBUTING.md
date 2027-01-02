@@ -1,41 +1,67 @@
 # Contributing
 
-The HTTP server uses Gin. The Go SDK shares the official MCP SDK and
-coder/websocket with the server. Keep the public SDK independent of
-`internal/` and use the same wire types on both sides.
+Pick a small change you can verify locally. Start with the [source map](docs/architecture.md#source-map)
+to find the package responsible for the behavior. For a first look at the user
+experience, try the [workspace examples](examples/README.md).
 
 ## Development
 
+Use Go 1.26, Python 3.11+, Node.js 24 with npm, Git and GNU Make. Make recipes
+use a POSIX shell. Linux container checks also need Docker. Install only the
+dependencies for the area you are touching.
+
 ```bash
-go run ./cmd/runboxd          # anonymous mode is off by default
-RUNBOX_ALLOW_ANONYMOUS=1 RUNBOX_ROOT=./.runbox go run ./cmd/runboxd
+make help
+python -m pip install -r scripts/requirements-dev.txt
+make check-project
+make test
 ```
 
-On Windows and macOS the runner cannot switch UIDs. It still runs commands as
-the current user for development and tests; use the Docker image for any
-security-relevant check.
+`make test` covers both Go modules. Running `go test ./...` from the root skips
+the separate `sdk/go` module. The [Admin build guide](admin/README.md) explains
+how changes to the embedded UI reach `runboxd`.
 
-The [website](website/README.md) uses Fumapress with Waku and Node.js 24 in CI.
-Keep each Chinese page and its English sibling (e.g. `architecture.mdx` and
-`architecture.en.mdx`) under `website/src/content/docs/` in sync. The
-[engineering references](docs/README.md) live in `docs/`.
+To start a local development server, run `make run`. It builds Admin and the
+binaries, listens on `127.0.0.1:8099` with anonymous access and keeps data under
+`.runbox/`. Keep this instance private and use only trusted inputs. `make clean`
+removes generated builds and coverage files while preserving local workspaces.
+Native Windows and macOS tests cannot verify Linux UID isolation.
+
+For performance measurements and task verification, follow the
+[Sandbox Bench and Harbor guide](evaluations/README.md). Keep these optional
+runs separate from release checks and security regression tests.
 
 ## Before opening a pull request
 
+Add a regression test for a bug fix. Include the commands you ran, their
+results and any checks you skipped in your pull request. Workflows run on demand.
+
+| Change | Local checks |
+| --- | --- |
+| Server, CLI or Go client | `make check` for formatting, project consistency, vet and race tests in both modules |
+| Go package layout | `go test ./internal -run TestArchitectureBoundaries` |
+| SDK or API | `make sdk-test` and `make test-sdk-integration` |
+| Admin | [Unit, build and browser checks](admin/README.md) |
+| Placement, routing or migration | `make test-cluster` with PostgreSQL and Redis images available locally |
+| Storage or admission | `make test-storage` or `make test-policy` |
+| Website | `make website-build` and the [bilingual site checklist](website/README.md) |
+| Release metadata | `make check-project` and `python scripts/verify_release.py --tag vX.Y.Z` |
+
+For SDK and Linux integration checks, run from the repository root.
+
 ```bash
-python -m pip install -r scripts/requirements-dev.txt
-make check
 python -m pip install './sdk/python[mcp]'
-npm --prefix sdk/node ci
 make sdk-test
-make website-build
 docker build -f deploy/docker/Dockerfile.minimal -t runbox:ci .
-make test-integration
-make test-sdk-integration
+make test-integration TEST_IMAGE=runbox:ci TEST_VARIANT=minimal
+make test-sdk-integration TEST_IMAGE=runbox:ci
 ```
 
-`make check` runs a gofmt check, `go vet ./...` and `go test -race ./...`.
-`sdk-test` runs the Python and Node suites; `website-build` builds the site.
+`make test-sdk-integration` also runs the workspace examples. On Windows, set
+`RUNBOX_TEST_BASH` to Git Bash's `bash.exe` to include the curl example.
+For cluster checks, pull `postgres:17-alpine` and `redis:7-alpine` first.
+Pass the same `TEST_IMAGE` to each Docker target. For other image variants,
+match `TEST_VARIANT` to the image so the inventory checks run.
 
 On Windows, test changes to `deploy/install.ps1` with both PowerShell hosts.
 The installer tests mock WSL lifecycle and logon registration. For a live test,
@@ -47,21 +73,16 @@ powershell.exe -NoProfile -File tests/windows/install_wsl.ps1
 pwsh.exe -NoProfile -File tests/windows/install_wsl.ps1
 ```
 
-Security-sensitive paths have tests; please add one when you change:
-
-- `sdk/go/runbox/types.go` — path normalization and file-name sanitization;
-- `internal/shared/workspace/` — symlink and traversal handling;
-- `internal/executor/` — process credentials, environment, output caps and timeouts;
-- `internal/daemon/module/auth/service/identity.go` — allocation, persistence and recycling of UIDs;
-- `internal/executor/service/` — cross-package lifecycle, locking and concurrency;
-- `internal/daemon/router/` — authentication, identity and body limits.
+For isolation changes, exercise the affected paths on Linux. Cover denied
+operations, path traversal, symlinks, process cancellation and workspace
+ownership where applicable. See the [security model](docs/security.md) and
+[private reporting instructions](SECURITY.md).
 
 ## Design constraints
 
 - The public SDK (`sdk/go/`) must not import `internal/`.
-- Keep HTTP parsing in `internal/daemon/module/*/controller`. The runner coordinates identity,
-  workspace and executor operations. These three packages should remain
-  independent of each other.
+- Keep HTTP parsing in `internal/daemon/module/*/controller`. Use a module's
+  `contract` package for calls from other domains.
 - Define execution settings in `config.Runner` and their defaults in
   `config.Defaults()`. Use the same configuration in production and tests.
 - Never let a symlink escape the workspace when serving, archiving or
@@ -74,7 +95,7 @@ Security-sensitive paths have tests; please add one when you change:
 
 ## Commit messages
 
-Use Conventional Commits: `feat(scope):`, `fix(scope):`, `docs:`, `build:`,
+Write commit messages in English using Conventional Commits, for example `feat(scope):`, `fix(scope):`, `docs:`, `build:`,
 `ci:`, `refactor:`, `test:` or `chore:`. Keep the subject imperative and add a
 body explaining the why when the change is not obvious.
 
@@ -100,9 +121,9 @@ gh workflow run ci.yml --ref my-branch -f full=true
 
 ## Releases
 
-1. Set the Go, Python, Node, Admin and website versions together. Add the version section to `CHANGELOG.md`. Run `python scripts/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
+1. Update the Go module requirement, SDKs, Admin, website, installers and image tags in both READMEs together. Add the version section to `CHANGELOG.md`. Run `python scripts/verify_release.py --tag vX.Y.Z` with Python 3.11 or newer.
 2. Configure `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `PYPI_API_TOKEN` as repository secrets. Configure npm trusted publishing or `NPM_TOKEN`.
-3. After approval, push the `vX.Y.Z` tag. Go consumers use this repository tag directly. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
+3. After approval, push the `vX.Y.Z` tag. Go consumers use the separate module tag `sdk/go/vX.Y.Z` at the same commit. Start the release with `gh workflow run release.yml --ref vX.Y.Z`. From the web UI, select the branch pointing at the tagged commit and enter `vX.Y.Z` in the `tag` field. The workflow checks the version and commit before starting the full test suite.
 4. Review the results, including Chinese LaTeX compilation in the full image. The GitHub Release includes the changelog, PDF and report sources. If a registry needs approval or fails, check which artifacts already exist, approve pending packages where applicable and rerun the failed jobs.
 5. With `GITEE_TOKEN` configured, the separate `gitee` job mirrors the Runbox version tag and updates `main` for the installer URLs. Its release attachments are limited to the eight host packages, both installers and `SHA256SUMS`. Reports stay on GitHub, images on Docker Hub, and the Go SDK tag on GitHub. If the mirror fails, resolve the reported error and rerun only that job. It skips existing files of the expected size and never removes older attachments.
    If you plan to sync from a local machine, dispatch the release with `-f sync_gitee=false`. After publication, push the matching main commit and version tag to Gitee, download the installation files from GitHub Release, and run `python scripts/sync_gitee.py vX.Y.Z dist/packages` with `GITEE_TOKEN`, `GITEE_REPO`, `GITHUB_REPOSITORY` and `GITHUB_SHA` set.

@@ -1,0 +1,22 @@
+name: Feature request
+description: Propose a change to a development or operations workflow.
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, your deployment and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would success look like?
+      description: A small example or acceptance test is helpful. Omit private data and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Current workaround
+      description: Which existing tools or Runbox features have you tried?

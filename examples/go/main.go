@@ -1,6 +1,4 @@
-// Command example runs Python in a persistent Runbox workspace and downloads the artifact.
-//
-//	RUNBOX_URL=http://127.0.0.1:8099 RUNBOX_TOKEN=... go run ./examples/go
+// Run this example with go run ./examples/go from the repository root.
 package main
 
 import (
@@ -8,49 +6,45 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/xy200303/runbox/sdk/go/runbox"
 )
 
 func main() {
-	baseURL := envOr("RUNBOX_URL", "http://127.0.0.1:8099")
+	token := os.Getenv("RUNBOX_TOKEN")
+	if token == "" {
+		log.Fatal("Set RUNBOX_TOKEN")
+	}
 	client, err := runbox.NewClient(runbox.ClientOptions{
-		BaseURL:  baseURL,
-		Token:    os.Getenv("RUNBOX_TOKEN"),
-		Identity: runbox.NewIdentity(envOr("RUNBOX_IDENTITY", "alice")),
+		BaseURL:  envOr("RUNBOX_URL", "http://127.0.0.1:8099"),
+		Token:    token,
+		Identity: runbox.ScopedIdentity(os.Getenv("RUNBOX_NAMESPACE"), envOr("RUNBOX_IDENTITY", "runbox-demo")),
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-
-	caps, err := client.Capabilities(ctx)
-	if err != nil {
+	if err := client.WriteText(ctx, "answer.py", "print(6 * 7)\n"); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("runner %s (%s/%s), python=%v, libreoffice=%v\n",
-		caps.Version, caps.OS, caps.Arch, caps.Features["python"], caps.Features["libreoffice"])
-
 	result, err := client.Run(ctx, runbox.ExecRequest{
-		Command: `mkdir -p out && python3 -c "open('out/hello.txt','w').write('hello from runbox')"`,
+		Command: "python3 answer.py > answer.txt",
 		Timeout: 30 * time.Second,
 	})
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("exit=%d stdout=%q\n", result.ExitCode, result.Stdout)
-
-	for _, output := range result.Files {
-		destination := filepath.Join(os.TempDir(), filepath.Base(output.Name))
-		written, err := client.DownloadToFile(ctx, runbox.Identity{}, output.Path, destination)
-		if err != nil {
-			log.Fatal(err)
-		}
-		fmt.Printf("downloaded %s to %s (%d bytes)\n", output.Name, destination, written)
+	if result.ExitCode != 0 {
+		log.Fatalf("answer.py exited with %d: %s", result.ExitCode, result.Stdout)
 	}
+	page, err := client.ReadText(ctx, "answer.txt", runbox.TextRange{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(strings.TrimSpace(page.Content))
 }
 
 func envOr(key, fallback string) string {

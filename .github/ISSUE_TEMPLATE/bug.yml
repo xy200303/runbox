@@ -1,0 +1,30 @@
+name: Bug report
+description: Describe a reproducible problem in Runbox, an SDK, Admin or the installer.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For suspected vulnerabilities, please use the [private reporting process](https://github.com/xy200303/runbox/blob/main/SECURITY.md).
+        Remove tokens, signed URLs, customer data and private paths from all examples and logs.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include Runbox and SDK versions, host OS, architecture, image tag and deployment mode.
+      placeholder: Linux amd64, single host, minimal image, Python SDK
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Give the smallest command sequence or SDK example that triggers the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: Include the exit status, HTTP status or request ID if available.
+    validations:
+      required: true

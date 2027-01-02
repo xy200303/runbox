@@ -1,31 +1,18 @@
 # Historical validation
 
-Runbox isolates with the kernel, not with string matching: the runner switches
-to the identity's UID before `fork/exec` and resolves every path inside that
-identity's workspace. How a command is spelled, encoded or nested does not
-change that. This page records the numbers behind the claim, and the boundaries
-that remain.
-
-This page preserves the earlier test environment and results. See the
-[performance and security report](https://runbox.xyun.dev/validation) for the
-2026-12-21 measurements and [reproduction steps](benchmarks/README.md).
-The historical test scripts live in [`scripts/benchmarks/`](../scripts/benchmarks/).
+For new runs, use [Sandbox Bench and Harbor](../evaluations/README.md).
+The measurements below predate the current adapters. To review the original
+conditions, see the [archived scripts](https://github.com/xy200303/runbox/tree/025485c99a45e6fdafd0a559f6bbc2fd921a16d7/scripts/benchmarks) and
+[versioned reports](benchmarks/README.md).
 
 ## Environment
 
 | Item | Value |
 | --- | --- |
-| Image | built from this repository's current commit |
+| Image | historical development build |
 | Runtime | Docker Desktop, Linux container, 16 vCPU / 24 GiB |
 | Defaults | concurrency 2, quota 1 GiB, upload 20 MB, stdout 200 KiB, attachments 64 |
 | Identity | a fresh identity per test, so cached state cannot hide a failure |
-
-```bash
-RB_PORT=8099 RB_KEY=... python scripts/benchmarks/rbtest.py security
-RB_PORT=8099 RB_CONTAINER=rb python scripts/benchmarks/deep.py
-RB_PORT=8099 python scripts/benchmarks/obfuscation.py
-RB_PORT=8099 python scripts/benchmarks/rbtest.py perf
-```
 
 ## Coverage
 

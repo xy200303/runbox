@@ -1,0 +1,211 @@
+import { useContext, useEffect, useState } from 'react'
+import { ChevronRight, Globe, LogOut, Maximize, Minimize, Moon, RefreshCw, Sun } from 'lucide-react'
+import { Navigation } from '@/components/layout/app-sidebar'
+import type { AdminPageItem } from '@/components/layout/app-sidebar'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Select } from '@/components/ui/select'
+import { SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
+import { cache } from '@/api'
+import { useUI, useAuth, useGroupScope } from '@/ui'
+
+function tokenRoleText(
+  role: string | undefined,
+  cluster: boolean,
+  t: (z: string, e: string) => string
+) {
+  switch (role) {
+    case 'superadmin':
+      return t('超级管理员', 'Superadmin')
+    case 'group_admin':
+      return t('分组管理员', 'Group Admin')
+    case 'group_viewer':
+      return t('只读观察员', 'Group Viewer')
+    case 'group_runner':
+      return t('接口令牌', 'Group Runner')
+    default:
+      return cluster ? t('集群主节点', 'Cluster Primary') : t('单机实例', 'Single Server')
+  }
+}
+
+export function AdminTopbar({
+  current,
+  allowed,
+  live,
+}: {
+  current?: AdminPageItem
+  allowed: boolean
+  live: boolean
+}) {
+  const { isMobile } = useSidebar()
+  const { t, zh, dark, setLang, toggleTheme } = useUI()
+  const { session, cluster } = useAuth()
+  const { group, setGroup, groups, isSuperadmin } = useGroupScope()
+  const { logout } = useContext(Navigation)
+  const [fullscreen, setFullscreen] = useState(false)
+
+  useEffect(() => {
+    const update = () => setFullscreen(Boolean(document.fullscreenElement))
+    document.addEventListener('fullscreenchange', update)
+    return () => document.removeEventListener('fullscreenchange', update)
+  }, [])
+
+  const roleName = tokenRoleText(session.token_role, cluster, t)
+  const boundGroups = (session.groups ?? []).filter((g) => g && g !== '*')
+  const selectableGroups = groups.length > 0 ? groups.map((g) => g.name) : boundGroups
+  const canPickGroup = isSuperadmin || selectableGroups.length > 1
+
+  return (
+    <header className="flex min-h-14 shrink-0 items-center gap-2 border-0 border-b border-solid border-border/65 bg-background/90 px-2 backdrop-blur-sm md:gap-3 md:px-5">
+      {isMobile && <SidebarTrigger />}
+      <nav
+        aria-label={t('面包屑', 'Breadcrumb')}
+        className="hidden min-w-0 flex-1 items-center gap-2 md:flex"
+      >
+        <span className="text-[0.8125rem] text-muted-foreground">{t('管理台', 'Admin')}</span>
+        <ChevronRight className="size-3.5 text-muted-foreground" />
+        <span className="truncate text-[0.8125rem] font-medium text-foreground" aria-current="page">
+          {current?.label ?? 'Runbox'}
+        </span>
+      </nav>
+      <div className="ms-auto flex shrink-0 items-center gap-1">
+        {canPickGroup ? (
+          <Select
+            aria-label={t('业务分组', 'Business group')}
+            className="mr-1 w-40 max-w-[44vw] pointer-fine:h-8.5"
+            value={group ?? '*'}
+            onValueChange={(val) => setGroup(val === '*' ? undefined : val)}
+            options={[
+              { value: '*', label: t('全部分组', 'All groups') },
+              ...selectableGroups.map((name) => ({
+                value: name,
+                label: `${t('分组', 'Group')}: ${name}`,
+              })),
+            ]}
+          />
+        ) : (
+          boundGroups.length === 1 && (
+            <span className="mr-1 inline-flex items-center rounded-lg border border-solid border-border/80 bg-muted/45 px-2.5 py-1 text-xs font-medium text-foreground">
+              {t('分组', 'Group')} · {boundGroups[0]}
+            </span>
+          )
+        )}
+        {allowed && (
+          <span className="mr-1 hidden items-center gap-1.5 rounded-full border border-solid border-border/80 bg-muted/50 px-2.5 py-1 text-xs text-muted-foreground sm:inline-flex">
+            <span
+              className={`size-1.75 rounded-full ${live ? 'bg-success' : 'bg-muted-foreground/60'}`}
+            />
+            {live ? t('实时更新', 'Live') : t('连接中', 'Connecting')}
+          </span>
+        )}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="pointer-fine:size-9"
+          title={t('刷新数据', 'Refresh data')}
+          aria-label={t('刷新数据', 'Refresh data')}
+          onClick={() => void cache.invalidateQueries()}
+        >
+          <RefreshCw />
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size="icon"
+                variant="ghost"
+                className="pointer-fine:size-9"
+                title={t('Switch to English', '切换到中文')}
+                aria-label={t('Switch to English', '切换到中文')}
+              />
+            }
+          >
+            <Globe />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-36">
+            <DropdownMenuRadioGroup
+              value={zh ? 'zh' : 'en'}
+              onValueChange={(val) => setLang(val === 'zh')}
+            >
+              <DropdownMenuRadioItem value="zh">简体中文</DropdownMenuRadioItem>
+              <DropdownMenuRadioItem value="en">English</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="pointer-fine:size-9"
+          onClick={toggleTheme}
+          title={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
+          aria-label={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
+        >
+          {dark ? <Sun /> : <Moon />}
+        </Button>
+        {!isMobile && typeof document !== 'undefined' && document.fullscreenEnabled && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="hidden md:inline-flex pointer-fine:size-9"
+            title={fullscreen ? t('退出全屏', 'Exit fullscreen') : t('全屏', 'Fullscreen')}
+            aria-label={fullscreen ? t('退出全屏', 'Exit fullscreen') : t('全屏', 'Fullscreen')}
+            onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+              else void document.documentElement.requestFullscreen().catch(() => {})
+            }}
+          >
+            {fullscreen ? <Minimize /> : <Maximize />}
+          </Button>
+        )}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon"
+                className="ml-1 rounded-full pointer-fine:size-9"
+                aria-label={roleName}
+              />
+            }
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-[0.8125rem] font-semibold text-primary ring-1 ring-primary/15">
+              R
+            </span>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-56 max-w-72 rounded-2xl p-1.5">
+            <div className="flex items-center gap-2.5 px-2.5 py-2">
+              <span className="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-sm font-semibold text-primary ring-1 ring-primary/15">
+                R
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold text-foreground">{roleName}</div>
+                <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                  {session.token_preview || session.token_id}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
+                  Runbox v{session.version.replace(/^v/, '')}
+                </div>
+              </div>
+            </div>
+            <DropdownMenuSeparator className="mx-1.5" />
+            <DropdownMenuItem
+              className="gap-3 text-destructive data-[highlighted]:bg-destructive/10 pointer-fine:min-h-9"
+              onClick={logout}
+            >
+              <LogOut aria-hidden="true" />
+              {t('退出会话', 'End session')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </header>
+  )
+}

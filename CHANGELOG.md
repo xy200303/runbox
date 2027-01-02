@@ -188,7 +188,7 @@ Node.js SDKs. Upgrade the runner and SDKs together to use the new endpoints.
 
 Security and operability fixes found by an adversarial test pass.
 
-- New [`scripts/benchmarks/`](scripts/benchmarks/) harnesses publish 140 adversarial checks
+- New [`scripts/benchmarks/`](https://github.com/xy200303/runbox/tree/025485c99a45e6fdafd0a559f6bbc2fd921a16d7/scripts/benchmarks) harnesses publish 140 adversarial checks
   (security, deep attacks, obfuscation and nested scripts) plus a performance
   bench; results are rendered at <https://runbox.xyun.dev/validation> and in
   [docs/validation.md](docs/validation.md).

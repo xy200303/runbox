@@ -1,0 +1,34 @@
+---
+title: "6.1 Evaluate Runbox locally"
+description: Measure workspace, command and file latency with Sandbox Bench. Check a reference solution and a no-op with Harbor and inspect the original reports.
+---
+
+Run the evaluation on the machine where you plan to deploy Runbox. How long does a user wait for the first command? Can the verifier read the agent's file and score the answer correctly?
+
+## Run the checks
+
+Follow the [repository setup instructions](https://github.com/xy200303/runbox/tree/main/evaluations) for Python 3.12, Node.js, Bun, both SDKs and the evaluation dependencies. Activate the virtual environment at the repository root and use a local Linux Docker engine.
+
+```sh
+docker build -f deploy/docker/Dockerfile.minimal -t runbox:ci-minimal .
+python evaluations/local.py --image runbox:ci-minimal --runs 3
+```
+
+The launcher creates a temporary instance on a random loopback port, generates credentials for this run and stores workspaces in memory. It stops the container on exit. No production tokens, cloud accounts or model keys are needed. Runbox and the Sandbox Bench runner each have a limit of one CPU and 512 MiB of memory. Harbor runs one trial at a time on the host.
+
+## Read the results
+
+| Framework | What it exercises | Expected outcome |
+| --- | --- | --- |
+| Sandbox Bench | First command, environment fingerprint, warm command, 1 KiB and 10 MiB file round trips, deletion and lifetime | Seven observations per iteration, matching file contents and no remaining workspaces |
+| Harbor | A reference solution and a no-op for the same multiplication task | Rewards of 1 and 0 respectively, with no trial errors |
+
+Each run has a separate directory under `output/evaluations/`. Open the run's `index.html` under `sandbox-bench` for charts. Look for the job's `result.json` under `harbor/oracle` and `harbor/nop` for rewards and exceptions.
+
+## Compare equivalent runs
+
+The `cold` timer includes creating the workspace handle and completing its first command inside a running container. File round trips include upload, download and verification on temporary memory-backed storage. Match image, CPU, memory, storage, network location and cache state. Three iterations check the integration and cannot establish production throughput or public rankings.
+
+The Harbor fixture uses a shared verifier. It does not cover the full Terminal-Bench suite, independent verifiers, arbitrary Dockerfiles or multi-container tasks.
+
+[Read the archived v0.5.0 report](/en/validation)

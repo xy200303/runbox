@@ -6,10 +6,11 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import urllib.parse
 import urllib.request
 
-from runbox import AdminClient, Client, FileUpload, Identity, RunboxError
+from runbox import AdminClient, Client, FileUpload, Identity, RunboxError, TokenRole
 
 
 async def verify_mcp(client):
@@ -154,6 +155,33 @@ def verify_admin(base, env):
     print("Python management SDK passed", flush=True)
 
 
+def verify_examples(env):
+    examples = {
+        "python": [sys.executable, "examples/python/quickstart.py"],
+        "node": ["node", "examples/node/quickstart.mjs"],
+        "go": ["go", "run", "./examples/go"],
+    }
+    # Windows' system bash launches WSL without the current process environment.
+    bash = os.getenv("RUNBOX_TEST_BASH") if os.name == "nt" else "bash"
+    if bash:
+        examples["curl"] = [bash, "examples/curl.sh"]
+
+    root = Path(__file__).resolve().parents[2]
+    with AdminClient(env["RUNBOX_URL"], env["RUNBOX_ADMIN_TOKEN"]) as admin:
+        grant = admin.create_role_token(TokenRole.GROUP_RUNNER, groups=["default"], label="examples")
+        for name, command in examples.items():
+            identity = "demo-" + name
+            demo = dict(env, RUNBOX_TOKEN=grant["token"], RUNBOX_NAMESPACE="examples",
+                        RUNBOX_IDENTITY=identity)
+            demo.pop("RUNBOX_ADMIN_TOKEN")
+            answer = subprocess.check_output(command, cwd=root, env=demo, text=True, timeout=90)
+            assert answer.strip() == "42", (command, answer)
+            with Client(env["RUNBOX_URL"], grant["token"], identity, namespace="examples") as client:
+                assert client.read_text("answer.txt")["content"].strip() == "42"
+        admin.revoke_token(grant["id"])
+    print("Workspace examples passed", flush=True)
+
+
 def main():
     master = secrets.token_hex(24)
     env = dict(os.environ, RUNBOX_TOKEN=master, RUNBOX_ADMIN_TOKEN=master)
@@ -180,6 +208,7 @@ def main():
             go_env.pop(key, None)
         subprocess.run(["go", "test", "-tags=integration", "-count=1", "./tests/integration"],
                        env=go_env, check=True, timeout=160)
+        verify_examples(go_env)
         verify_admin(base, env)
         script = Path(__file__).with_name("node_sdk.mjs")
         subprocess.run(["node", str(script)], env=dict(env, RUNBOX_URL=base), check=True, timeout=60)

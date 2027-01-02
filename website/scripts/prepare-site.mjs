@@ -27,8 +27,9 @@ const references = [
   `- [CLI, environment variables, and Prometheus metrics](${origin}/en/guide/cli-config)`,
   `- [Presigned browser upload and download flow](${origin}/en/guide/transfers)`,
   `- [Cluster and live workspace migration](${origin}/en/guide/cluster)`,
-  `- [Performance and security report, PDF in Chinese](${origin}${report})`,
-  `- [LaTeX sources and raw benchmark data](${origin}${sources})`,
+  `- [Run Sandbox Bench and Harbor](${origin}/en/evaluation)`,
+  `- [v0.5.0 performance and security report, PDF in Chinese](${origin}${report})`,
+  `- [v0.5.0 LaTeX sources and raw benchmark data](${origin}${sources})`,
 ]
 
 const index = [...overview]

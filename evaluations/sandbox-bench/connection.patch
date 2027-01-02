@@ -1,0 +1,24 @@
+diff --git a/bench/src/connections.ts b/bench/src/connections.ts
+index f25b385..d6c6b27 100644
+--- a/bench/src/connections.ts
++++ b/bench/src/connections.ts
+@@ -454,0 +455,9 @@ const bindings = new WeakMap<Provider, Binding>();
++// Runbox tracks sandbox handles in this adapter process. Bind the journal to
++// the real endpoint and credential scope, even for private deployments.
++export function bindRunbox(provider: Provider, origin: string, group: string, token: string, observer: string) {
++  if (provider.name !== "runbox") throw new Error("Expected Runbox provider");
++  const fingerprint = hash([provider.name, origin, group, token, observer]);
++  bindings.set(provider, { kind: "in-process", fingerprint });
++  return provider;
++}
++
+diff --git a/bench/src/existence.ts b/bench/src/existence.ts
+index f0e2fee..4d7f2c5 100644
+--- a/bench/src/existence.ts
++++ b/bench/src/existence.ts
+@@ -704,0 +705,5 @@ export async function lookupSandbox(
++      if (name === "runbox") {
++        const inspect = provider.native(id);
++        if (typeof inspect !== "function") throw new Error("Runbox observer missing");
++        return nativeInfo.parse(await inspect());
++      }

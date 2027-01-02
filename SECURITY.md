@@ -15,7 +15,7 @@ impact you believe it has. We aim to acknowledge within 3 working days.
 - escaping the workspace through paths, symlinks or shell commands;
 - reading another identity's files;
 - escaping the container or obtaining capabilities it was not given;
-- leaking the runner API key or the server process environment into commands;
+- leaking a Runbox token or the server process environment into commands;
 - denial of service that is not explained by the documented limits.
 
 ## What is not a vulnerability by itself
@@ -27,7 +27,7 @@ impact you believe it has. We aim to acknowledge within 3 working days.
   secrets.
 - Resource exhaustion up to the configured memory/CPU/pids limits.
 - The runner requires root **inside its own container** to assign UIDs. This is
-  expected; the compose file drops every capability except CHOWN, FOWNER,
+  expected. The [integration test](Makefile) grants CHOWN, FOWNER,
   SETUID, SETGID, DAC_OVERRIDE and KILL. KILL is required so a timeout can
   terminate a command running as another UID. Startup fails closed when a
   required capability is missing; `RUNBOX_ALLOW_MISSING_CAPS=1` is for

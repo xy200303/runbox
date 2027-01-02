@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { groupForm, grantGroups, grantPayload } from '../src/access/forms.ts'
+import { groupForm, grantGroups, grantPayload } from '../src/features/access/forms.ts'
 
 test('editing a group never populates a new group form', () => {
   const before = groupForm({ name: 'a', network_none: true, memory_mb: 128 }, true)

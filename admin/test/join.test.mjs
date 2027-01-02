@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { command, origin } from '../src/join.ts'
+import { command, origin } from '../src/features/cluster/join.ts'
 
 const controller = 'https://controller.example'
 const opts = {

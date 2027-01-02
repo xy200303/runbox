@@ -190,11 +190,10 @@
   line-height: 1.72;
 }
 .rb-measure { border-top: 1px solid var(--rb-line); grid-template-columns: 1fr 1fr }
-.rb-measure dl { display: flex; justify-content: space-around; gap: .9rem }
+.rb-measure dl { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 1.4rem }
 .rb-measure dl div { display: flex; flex-direction: column-reverse }
 .rb-measure dt { font-size: .91rem; color: var(--rb-muted) }
-.rb-measure dd { font-size: clamp(2.5rem, 4vw, 3.6rem); font-weight: 590; letter-spacing: -.045em }
-.rb-measure small { font-size: .42em; letter-spacing: -.02em; color: var(--rb-muted) }
+.rb-measure dd { font-size: clamp(1.3rem, 2.1vw, 1.85rem); font-weight: 590; letter-spacing: -.045em }
 .rb-boundary {
   display: flex;
   align-items: center;
@@ -258,5 +257,4 @@
   .rb-command { font-size: .66rem }
   .rb-command button { padding-inline: .3rem }
   .rb-measure dl { column-gap: .7rem }
-  .rb-measure dd { font-size: 2.1rem }
 }
