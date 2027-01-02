@@ -55,7 +55,7 @@ sudo sh install.sh -y --port 8099 --image full
 希望脱离 Docker Desktop 运行时，可以选择这条安装路径。从 v0.6.15 起，直接在 PowerShell 中执行下方命令即可，无需先运行上面的原生安装命令。脚本会创建名为 `Runbox` 的专用 Ubuntu 24.04 发行版，在里面安装 Docker Engine 和 Linux 版 Runbox。如果启用 WSL 时 Windows 提示重启，重新登录后再执行一次安装命令。
 
 ```powershell
-irm https://github.com/xy200303/runbox/releases/download/v0.6.17/install.ps1 -OutFile install.ps1
+irm https://github.com/xy200303/runbox/releases/download/v0.6.18/install.ps1 -OutFile install.ps1
 .\install.ps1 -WSL2
 Invoke-RestMethod http://127.0.0.1:38099/ready
 wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status
@@ -265,9 +265,9 @@ Runbox 提供三档官方容器镜像，执行 `sudo runbox pull <档位> --save
 
 | 镜像档位 | 版本标签 | 预装环境与适用场景 |
 | --- | --- | --- |
-| `minimal` | `v0.6.17-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
-| `toolbox` | `v0.6.17-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
-| `full` | `v0.6.17` | 内置 Typst、Inkscape、ImageMagick、中文 XeLaTeX、LibreOffice、FFmpeg、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
+| `minimal` | `v0.6.18-minimal` | Python 3、Node.js、常用命令行与 PDF 文本抽取，适合轻量脚本与数据处理 |
+| `toolbox` | `v0.6.18-toolbox` | 在 `minimal` 基础上增加 Git、GCC/Make、构建与测试工具，适合代码编译与自动化测试 |
+| `full` | `v0.6.18` | 内置 Typst、Inkscape、ImageMagick、中文 XeLaTeX、LibreOffice、FFmpeg、Matplotlib/Pandas 等科学计算库，适合报表、文档排版与图表生成 |
 
 同时，宿主机容器池支持三种容器隔离形态，无需改动业务代码即可按空间策略或按单次调用切换：
 

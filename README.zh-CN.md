@@ -102,9 +102,9 @@ flowchart LR
 
 | 镜像 | [Docker Hub](https://hub.docker.com/r/xy200303/runbox/tags) | 常用工具 |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.17-minimal` | Python, Node.js, Git, ripgrep, Poppler |
-| toolbox | `xy200303/runbox:v0.6.17-toolbox` | 包含 minimal，增加原生编译工具、代码检查工具和 TypeScript |
-| full | `xy200303/runbox:v0.6.17` | 包含 toolbox，增加 Typst、LaTeX、中日韩字体、Inkscape、LibreOffice 和 FFmpeg |
+| minimal | `xy200303/runbox:v0.6.18-minimal` | Python, Node.js, Git, ripgrep, Poppler |
+| toolbox | `xy200303/runbox:v0.6.18-toolbox` | 包含 minimal，增加原生编译工具、代码检查工具和 TypeScript |
+| full | `xy200303/runbox:v0.6.18` | 包含 toolbox，增加 Typst、LaTeX、中日韩字体、Inkscape、LibreOffice 和 FFmpeg |
 
 通过 `GET /v1/capabilities` 查看当前环境能力。详见[工具清单与免 root 安装](docs/toolchain.md)和[排版示例](https://runbox.xyun.dev/guide/latex)。
 

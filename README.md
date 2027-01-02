@@ -102,9 +102,9 @@ Choose `shared` to reuse a running container, `dedicated` to give a workspace it
 
 | Image | [Docker Hub](https://hub.docker.com/r/xy200303/runbox/tags) | Typical tools |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.17-minimal` | Python, Node.js, Git, ripgrep, Poppler |
-| toolbox | `xy200303/runbox:v0.6.17-toolbox` | minimal plus native build tools, linters and TypeScript |
-| full | `xy200303/runbox:v0.6.17` | toolbox plus Typst, LaTeX, CJK fonts, Inkscape, LibreOffice and FFmpeg |
+| minimal | `xy200303/runbox:v0.6.18-minimal` | Python, Node.js, Git, ripgrep, Poppler |
+| toolbox | `xy200303/runbox:v0.6.18-toolbox` | minimal plus native build tools, linters and TypeScript |
+| full | `xy200303/runbox:v0.6.18` | toolbox plus Typst, LaTeX, CJK fonts, Inkscape, LibreOffice and FFmpeg |
 
 Use `GET /v1/capabilities` to inspect the runtime. See the [tool inventory and rootless installs](docs/toolchain.md) and [typesetting examples](https://runbox.xyun.dev/en/guide/latex).
 

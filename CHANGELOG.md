@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.18 — 2027-01-02
+
+- Evaluate Runbox locally with [Sandbox Bench](https://aisandboxbench.com/methodology/), [Harbor](https://docs.harborframework.com/sandboxes/custom-sandboxes) and [Inspect AI](https://inspect.aisi.org.uk/sandboxes.html). `python evaluations/local.py` starts an isolated loopback instance, runs all three upstream harnesses without external model API keys, and verifies their reports and workspace cleanup. Install `evaluations/inspect` to use `--sandbox runbox` in Inspect AI tasks. See the [evaluation guide](evaluations/README.md).
+- Redesign Admin (`/admin/`) with a minimal linear interface, Geist typography and five selectable OKLCH color palettes across light and dark modes. Consolidate open page tabs into the top bar, replace nested card chrome with flat surfaces and inline help popovers, and keep table columns horizontally scrollable on narrow viewports.
+- Split the daemon, executor and Admin UI components into focused domain modules without changing wire contracts.
+
 ## 0.6.17 — 2027-01-02
 
 - **Breaking** — Replace `max_output_bytes` with `max_output_tokens` in command, stream, session and job requests. Use `max_lines` and `max_tokens` instead of `max_bytes` for text reads. Update the server, execution image and SDKs together. Choose new limits in tokens rather than copying byte values. Signed transfers and server byte ceilings are unchanged.
