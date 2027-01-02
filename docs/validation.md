@@ -1,6 +1,6 @@
 # Historical validation
 
-For new runs, use [Sandbox Bench and Harbor](../evaluations/README.md).
+For new runs, use [Sandbox Bench, Harbor and Inspect AI](../evaluations/README.md).
 The measurements below predate the current adapters. To review the original
 conditions, see the [archived scripts](https://github.com/xy200303/runbox/tree/025485c99a45e6fdafd0a559f6bbc2fd921a16d7/scripts/benchmarks) and
 [versioned reports](benchmarks/README.md).

@@ -1,6 +1,4 @@
-import { Button } from '@/components/ui/button'
 import { useState } from 'react'
-import { Select } from '@/components/ui/select'
 import {
   Area,
   AreaChart,
@@ -19,6 +17,11 @@ import {
   CheckCircle2,
   Activity,
 } from 'lucide-react'
+import { AdminHelp } from '@/components/admin-help'
+import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
+import { useChartPalette } from '@/theme/chart-palette'
+import { usePalette } from '@/theme/palette'
 import { useAdmin } from '@/api'
 import type { Overview, Worker, Insights } from '@/types'
 import { Pending, useUI, useAuth, useGroupScope, bytes } from '@/ui'
@@ -39,6 +42,8 @@ type Sample = { time: string; running: number; queued: number }
 
 function Trend({ data, series }: { data: Insights; series: Sample[] }) {
   const { t, dark } = useUI()
+  const { palette } = usePalette()
+  const chart = useChartPalette(dark)
   const [live, setLive] = useState(false)
   const start = Date.parse(data.coverage_start)
   const rows = live
@@ -53,46 +58,55 @@ function Trend({ data, series }: { data: Insights; series: Sample[] }) {
   const labels = live
     ? [t('执行中', 'Running'), t('等待执行', 'Waiting')]
     : [t('已结束', 'Finished'), t('未成功', 'Unsuccessful')]
-  const colors = [dark ? '#9baeff' : '#4054dc', dark ? '#ffad75' : '#cf6024']
+  const secondaryTone = live
+    ? chart.secondary
+    : palette.id === 'amber'
+      ? 'var(--destructive)'
+      : chart.warning
+  const colors = [chart.primary, secondaryTone]
+  const intervalNote = live
+    ? t('每 3 秒采样，最多保留 100 条', 'Sampled every 3s, up to 100 points')
+    : data.intervals.length === 12 &&
+        Date.parse(data.intervals[1].start) - Date.parse(data.intervals[0].start) === 300000
+      ? t('每 5 分钟汇总（按结束时间）', '5-minute totals by finish time')
+      : t('每小时汇总（按结束时间）', 'Hourly totals by finish time')
+
   return (
     <section className={panel}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className={title}>
-          {live ? t('实时负载', 'Live load') : t('执行趋势', 'Execution trend')}
-        </h2>
-        <Button variant="outline" size="sm" onClick={() => setLive(!live)}>
-          {live ? <History /> : <Activity />}
-          {live ? t('查看执行历史', 'Show history') : t('查看实时负载', 'Show live load')}
-        </Button>
-      </div>
-      <div className="my-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>
-          {live
-            ? t(
-                '打开页面后每 3 秒采样，最多显示 100 次',
-                'Every 3 seconds since opening, up to 100 samples'
-              )
-            : data.intervals.length === 12 &&
-                Date.parse(data.intervals[1].start) - Date.parse(data.intervals[0].start) === 300000
-              ? t('每 5 分钟汇总，横轴为时段结束时间', '5-minute totals by end time')
-              : t('每小时汇总，横轴为时段结束时间', 'Hourly totals by end time')}
-        </span>
-        <div className="flex gap-3">
-          {labels.map((v, i) => (
-            <span className="inline-flex items-center gap-1.5" key={v}>
-              <span className="size-2 rounded-full" style={{ background: colors[i] }} />
-              {v}
-            </span>
-          ))}
+        <div className="flex items-center gap-1">
+          <h2 className={title}>
+            {live ? t('实时负载', 'Live load') : t('执行趋势', 'Execution trend')}
+          </h2>
+          <AdminHelp>
+            <div className="grid gap-1.5">
+              <div>{intervalNote}</div>
+              <Coverage data={data} />
+            </div>
+          </AdminHelp>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex gap-3 text-xs text-muted-foreground">
+            {labels.map((v, i) => (
+              <span className="inline-flex items-center gap-1.5" key={v}>
+                <span className="size-2 rounded-xs" style={{ background: colors[i] }} />
+                {v}
+              </span>
+            ))}
+          </div>
+          <Button variant="outline" size="sm" onClick={() => setLive(!live)}>
+            {live ? <History /> : <Activity />}
+            {live ? t('查看执行历史', 'Show history') : t('查看实时负载', 'Show live load')}
+          </Button>
         </div>
       </div>
-      <div className="relative h-44 min-w-0">
+      <div className="relative mt-3 h-48 min-w-0">
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-          <AreaChart data={rows} margin={{ top: 8, right: 17, bottom: 0, left: 0 }}>
-            <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+          <AreaChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+            <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis
               dataKey="time"
-              axisLine={false}
+              axisLine={{ stroke: 'var(--border)' }}
               tickLine={false}
               tickMargin={8}
               fontSize={11}
@@ -110,9 +124,10 @@ function Trend({ data, series }: { data: Insights; series: Sample[] }) {
             />
             <Tooltip
               contentStyle={{
-                borderRadius: 10,
-                background: 'var(--card)',
+                borderRadius: 8,
+                background: 'var(--popover)',
                 borderColor: 'var(--border)',
+                color: 'var(--foreground)',
                 fontSize: 12,
               }}
             />
@@ -123,9 +138,9 @@ function Trend({ data, series }: { data: Insights; series: Sample[] }) {
                 dataKey={i ? 'queued' : 'running'}
                 stroke={colors[i]}
                 fill={colors[i]}
-                fillOpacity={0.07}
+                fillOpacity={0.05}
                 strokeWidth={2}
-                dot={live ? false : { r: 2.6, fill: colors[i], strokeWidth: 0 }}
+                dot={live ? false : { r: 2.5, fill: colors[i], strokeWidth: 0 }}
                 isAnimationActive={false}
                 type="linear"
               />
@@ -137,7 +152,7 @@ function Trend({ data, series }: { data: Insights; series: Sample[] }) {
           data.intervals.filter((i) => i.completed > 0 || Date.parse(i.start) >= start).length ===
             1 && (
             <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
-              <div className="rounded-lg bg-card/95 px-3 py-2 text-[0.8125rem] font-medium">
+              <div className="rounded-lg border border-solid border-border bg-popover/95 px-3 py-2 text-[0.8125rem] font-medium">
                 {t('目前只有一个时段的记录', 'Only one interval recorded')}
                 <div className="mt-1 text-xs font-normal text-muted-foreground">
                   {t(
@@ -219,7 +234,7 @@ export default function Dashboard({ series }: { series: Sample[] }) {
         [
           t('执行次数', 'Executions'),
           d.completed,
-          t('含命令、会话、后台任务和终端', 'Commands, sessions, jobs and terminals'),
+          t('命令、会话、任务与终端', 'Commands, sessions, jobs & PTYs'),
           '#history',
         ],
         [
@@ -233,16 +248,17 @@ export default function Dashboard({ series }: { series: Sample[] }) {
         [
           t('平均执行耗时', 'Avg. duration'),
           d.completed ? duration(d.duration_ms / d.completed) : t('暂无记录', 'No data'),
-          t('从启动到结束，不含排队', 'Excludes queue time'),
+          t('不含排队时间', 'Excludes queue time'),
           '#history',
         ],
       ] as const)
     : []
+
   return (
-    <>
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="m-0 text-2xl font-semibold tracking-tight">{t('运行概览', 'Overview')}</h1>
+          <h1 className="m-0 text-xl font-semibold tracking-tight">{t('运行概览', 'Overview')}</h1>
           <div className={hint + ' mt-1 flex flex-wrap items-center gap-x-3 gap-y-1'}>
             {d && (
               <>
@@ -264,7 +280,7 @@ export default function Dashboard({ series }: { series: Sample[] }) {
                 </span>
                 <span>Runbox {d.version}</span>
                 <span>
-                  {t('已运行 ', 'Uptime ')}
+                  {t('运行 ', 'Up ')}
                   {up >= 86400000
                     ? Math.floor(up / 86400000) +
                       t(' 天 ', ' d ') +
@@ -286,9 +302,17 @@ export default function Dashboard({ series }: { series: Sample[] }) {
                       ? t('集群', 'Cluster')
                       : t('单机', 'Standalone')}
                 </span>
+                {o?.node && (
+                  <span className="hidden xl:inline">
+                    {t('上传 ', 'Up ')}
+                    {bytes(o.node.upload_bytes)} · {t('下载 ', 'Down ')}
+                    {bytes(o.node.download_bytes)}
+                    {o.node.rejected > 0 && ` · ${t('拒绝 ', 'Rejected ')}${o.node.rejected}`}
+                  </span>
+                )}
                 {workers.data && (
                   <a data-admin-link="" className="text-primary" href="#nodes">
-                    {t('可接收新工作区的节点 ', 'Nodes accepting work ')}
+                    {t('可调度节点 ', 'Ready nodes ')}
                     {ready} / {workers.data.nodes.length}
                   </a>
                 )}
@@ -298,91 +322,100 @@ export default function Dashboard({ series }: { series: Sample[] }) {
         </div>
         <WindowPicker range={range} setRange={setRange} />
       </header>
+
       <Pending loading={query.isPending} error={query.error || overview.error || workers.error} />
       {o?.partial && <PartialNotice />}
+
       {ready === 0 && (
         <a
           data-admin-link=""
           href="#nodes"
-          className="rounded-lg bg-warning/10 p-3 text-sm text-warning"
+          className="rounded-xl border border-solid border-warning/20 bg-warning/10 p-3 text-sm text-warning"
         >
           {t(
-            '暂无节点能接收新工作区。检查节点是否已批准、有足够的可用磁盘并开启了调度。',
-            'No nodes can accept new workspaces. Check approvals, free disk space and placement settings.'
+            '暂无节点能接收新工作区。请检查节点审批、可用磁盘与调度状态。',
+            'No nodes can accept new workspaces. Check approvals, free disk space and placement.'
           )}{' '}
           →
         </a>
       )}
+
       {ownerIssue && (
         <div
           role="alert"
-          className="flex flex-wrap gap-2 rounded-lg bg-warning/10 p-3 text-sm text-warning"
+          className="flex flex-wrap gap-2 rounded-xl border border-solid border-warning/20 bg-warning/10 p-3 text-sm text-warning"
         >
           {t(
-            '最近 10 分钟有工作区因目录属主不匹配而无法启动。请检查挂载目录是否支持 Linux 用户权限。',
-            'A workspace failed to start in the last 10 minutes because its owner did not match. Check Linux ownership on the mounted storage.'
+            '最近 10 分钟有工作区因目录属主不匹配无法启动，请检查挂载目录 Linux 权限。',
+            'A workspace failed to start in the last 10 minutes due to directory ownership mismatch.'
           )}
           <a data-admin-link="" className="font-semibold underline" href="#sandboxes">
             {t('查看受影响的沙箱', 'View affected sandboxes')}
           </a>
         </div>
       )}
+
       {d && (
         <>
-          <div className="grid grid-cols-2 gap-3.5 @4xl/content:grid-cols-4">
+          <dl className="m-0 grid grid-cols-2 gap-y-5 border-0 border-b border-solid border-border pb-5 @4xl/content:grid-cols-4">
             {metrics.map(([label, value, note, href], index) => {
               const Icon = [Folders, TerminalSquare, CheckCircle2, Timer][index]
               return (
-                <a
-                  data-admin-link=""
+                <div
                   key={label}
-                  href={href}
-                  className={
-                    panel +
-                    ' group flex flex-col justify-between gap-2 transition-colors hover:border-primary/40'
-                  }
+                  className="min-w-0 border-0 border-solid border-border px-3 odd:pl-0 even:border-l @4xl/content:not-first:border-l @4xl/content:not-first:pl-5"
                 >
-                  <span className="flex items-center justify-between gap-1 text-[0.8125rem] font-medium text-muted-foreground">
-                    {label}
-                    <span className="grid size-8.5 shrink-0 place-items-center rounded-xl bg-accent/85 text-primary transition-colors group-hover:bg-accent">
-                      <Icon className="size-4" />
-                    </span>
-                  </span>
-                  <strong className="text-2xl font-semibold tracking-tight tabular-nums">
-                    {value}
-                  </strong>
-                  <span
-                    className={
-                      'text-xs ' +
-                      (href === '#failures' && d.failed
-                        ? 'text-destructive'
-                        : 'text-muted-foreground')
-                    }
-                  >
-                    {note}
-                  </span>
-                </a>
+                  <a data-admin-link="" href={href} className="group block rounded-md">
+                    <dt className="flex items-center gap-2 text-[0.8125rem] font-medium text-muted-foreground transition-colors group-hover:text-primary">
+                      <span className="hidden @md/content:inline-flex">
+                        <Icon className="size-4" />
+                      </span>
+                      <span>{label}</span>
+                    </dt>
+                    <dd className="m-0 mt-1.5 text-xl font-semibold tracking-tight text-foreground tabular-nums [overflow-wrap:anywhere] @xl/content:text-[1.75rem]">
+                      {value}
+                    </dd>
+                    <div
+                      className={
+                        'mt-1 text-xs ' +
+                        (href === '#failures' && d.failed
+                          ? 'text-destructive'
+                          : 'text-muted-foreground')
+                      }
+                    >
+                      {note}
+                    </div>
+                  </a>
+                </div>
               )
             })}
-          </div>
-          <Coverage data={d} />
+          </dl>
+
           <div
             className={
               'grid min-w-0 grid-cols-1 gap-4 ' +
-              (machines.length ? '@4xl/content:grid-cols-[1.6fr_1fr]' : '')
+              (machines.length ? '@4xl/content:grid-cols-[1.65fr_1fr]' : '')
             }
           >
             <Trend data={d} series={series} />
             {machines.length > 0 && (
               <section className={panel}>
-                <div className="mb-4 flex items-center justify-between">
-                  <h2 className={title}>{t('主机资源', 'Host resources')}</h2>
+                <div className="mb-3.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <h2 className={title}>{t('主机资源', 'Host resources')}</h2>
+                    <AdminHelp>
+                      {t(
+                        '按整机统计，包含宿主机上其他程序的占用。',
+                        'Machine totals include other programs on the host.'
+                      )}
+                    </AdminHelp>
+                  </div>
                   <a data-admin-link="" href="#sandboxes" className="text-xs text-primary">
                     {t('查看沙箱', 'View sandboxes')} →
                   </a>
                 </div>
                 {machine.node_id && (
-                  <div className="mb-4">
+                  <div className="mb-3.5">
                     <Select
                       aria-label={t('查看节点资源', 'Node resources')}
                       className="w-full max-w-full"
@@ -393,70 +426,74 @@ export default function Dashboard({ series }: { series: Sample[] }) {
                   </div>
                 )}
                 <MachineUsage machine={machine} />
-                <div className={hint + ' mt-4'}>
-                  {t('按主机统计，包含其他程序占用。', 'Machine totals include other programs.')}
-                </div>
               </section>
             )}
           </div>
-          <section className={panel + ' flex flex-wrap items-center gap-x-8 gap-y-3'}>
-            <h2 className={title + ' flex items-center gap-2'}>
-              <Activity className="size-4 text-primary" />
-              {t('当前负载', 'Current load')}
-            </h2>
-            {[
-              [t('正在处理的请求', 'Requests in progress'), o?.running],
-              [t('等待执行', 'Waiting'), o?.queued],
-              [t('忙碌的工作区', 'Busy workspaces'), o?.active_identities],
-              [t('后台任务运行中', 'Running jobs'), o?.running_jobs],
-            ].map(([name, n]) => (
-              <div key={name} className={hint}>
-                {name}{' '}
-                <b className="ml-1 text-base font-semibold text-foreground tabular-nums">
-                  {n ?? t('待采集', 'Pending')}
-                </b>
-              </div>
-            ))}
-            <a data-admin-link="" href="#tasks" className="ml-auto text-xs text-primary">
-              {t('查看任务', 'View tasks')} →
-            </a>
-          </section>
-          {isSuperadmin && !group && machines.some((m) => m.pool) && (
-            <a
-              data-admin-link=""
-              href="#sandboxes"
-              className={panel + ' flex flex-wrap items-center gap-x-6 gap-y-2 text-[0.8125rem]'}
-            >
-              <strong className={title}>{t('沙箱容器', 'Sandboxes')}</strong>
-              {(
-                [
-                  ['shared_ready', t('共享', 'Shared')],
-                  ['dedicated_active', t('独享', 'Dedicated')],
-                  ['ephemeral_active', t('用完即释放', 'One-shot')],
-                  ['warm_standby', t('已预热待用', 'On standby')],
-                ] as const
-              ).map(([key, label]) => (
-                <span key={key}>
-                  {label}{' '}
-                  <b className="ml-1">{machines.reduce((n, m) => n + (m.pool?.[key] ?? 0), 0)}</b>
-                </span>
+
+          <div
+            className={
+              'grid min-w-0 grid-cols-1 gap-4 ' +
+              (isSuperadmin && !group && machines.some((m) => m.pool)
+                ? '@4xl/content:grid-cols-2'
+                : '')
+            }
+          >
+            <section className={panel + ' flex flex-wrap items-center gap-x-6 gap-y-2.5'}>
+              <h2 className={title + ' flex items-center gap-2'}>
+                <Activity className="size-4 text-primary" />
+                {t('当前负载', 'Current load')}
+              </h2>
+              {[
+                [t('处理中', 'Running'), o?.running],
+                [t('排队中', 'Waiting'), o?.queued],
+                [t('活跃工作区', 'Busy workspaces'), o?.active_identities],
+                [t('后台任务', 'Jobs'), o?.running_jobs],
+              ].map(([name, n]) => (
+                <div key={name} className={hint}>
+                  {name}{' '}
+                  <b className="ml-1 text-sm font-semibold text-foreground tabular-nums">
+                    {n ?? '—'}
+                  </b>
+                </div>
               ))}
-              <span className="ml-auto text-xs text-primary">
-                {t('查看容器详情', 'Container details')} →
-              </span>
-            </a>
-          )}
-          {o?.node && (
-            <div className={hint}>
-              {t('服务启动以来，文件上传 ', 'Since startup · Uploaded ')}
-              {bytes(o.node.upload_bytes)} · {t('下载 ', 'Downloaded ')}
-              {bytes(o.node.download_bytes)} · {t('网关拒绝 ', 'Gateway rejections ')}
-              {o.node.rejected}
-            </div>
-          )}
+              <a data-admin-link="" href="#tasks" className="ml-auto text-xs text-primary">
+                {t('查看任务', 'View tasks')} →
+              </a>
+            </section>
+
+            {isSuperadmin && !group && machines.some((m) => m.pool) && (
+              <a
+                data-admin-link=""
+                href="#sandboxes"
+                className={
+                  panel +
+                  ' flex flex-wrap items-center gap-x-6 gap-y-2.5 text-[0.8125rem] transition-colors hover:bg-(--row-hover)'
+                }
+              >
+                <strong className={title}>{t('沙箱容器', 'Sandboxes')}</strong>
+                {(
+                  [
+                    ['shared_ready', t('共享', 'Shared')],
+                    ['dedicated_active', t('独享', 'Dedicated')],
+                    ['ephemeral_active', t('一次性', 'One-shot')],
+                    ['warm_standby', t('待命', 'Standby')],
+                  ] as const
+                ).map(([key, label]) => (
+                  <span key={key} className="text-muted-foreground">
+                    {label}{' '}
+                    <b className="ml-1 text-sm font-semibold text-foreground tabular-nums">
+                      {machines.reduce((n, m) => n + (m.pool?.[key] ?? 0), 0)}
+                    </b>
+                  </span>
+                ))}
+                <span className="ml-auto text-xs text-primary">{t('容器详情', 'Details')} →</span>
+              </a>
+            )}
+          </div>
+
           <Executions data={d} compact />
         </>
       )}
-    </>
+    </div>
   )
 }

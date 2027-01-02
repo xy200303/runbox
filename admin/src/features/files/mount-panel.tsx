@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowRight, FolderSymlink, Plus, LockKeyhole } from 'lucide-react'
 import { toast } from 'sonner'
+import { AdminHelp } from '@/components/admin-help'
 import { ApiError, request, useAdmin, refresh } from '@/api'
 import { Confirm, Pending, useUI } from '@/ui'
 import { Button } from '@/components/ui/button'
@@ -57,20 +58,20 @@ export function MountPanel({ group, folder }: { group: string; folder: string })
   return (
     <section
       aria-label={t('工作区挂载', 'Workspace mounts')}
-      className="grid gap-3 rounded-2xl border border-solid border-border/85 bg-card p-4 md:p-5"
+      className="grid gap-3 ui-panel p-4 md:p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div className="flex items-center gap-1">
           <h2 className="m-0 flex items-center gap-2 text-base font-semibold">
             <FolderSymlink className="size-4 text-primary" />
             {t('工作区挂载', 'Workspace mounts')}
           </h2>
-          <p className="mt-1 mb-0 text-[0.8125rem] text-muted-foreground">
+          <AdminHelp>
             {t(
-              '先在下方创建文件夹，再把它挂到本组所有工作区。用户可读取和运行共享文件，不能修改原件。',
-              'Create a folder below and mount it in every workspace in this group. Users can read and run the files, but cannot modify them.'
+              '先在下方创建文件夹，再将其只读挂载到本组所有工作区。工作区用户可读取和运行共享文件，无法修改原件。',
+              'Create a folder below and mount it read-only in every workspace in this group.'
             )}
-          </p>
+          </AdminHelp>
         </div>
         {!draft && (
           <Button variant="outline" disabled={busy || !rules.data} onClick={() => start()}>

@@ -1,3 +1,4 @@
+// Adapted from shadcn-admin & shadcn/ui Base UI primitives. See THIRD_PARTY_NOTICES.md.
 import * as React from 'react'
 import { mergeProps } from '@base-ui/react/merge-props'
 import { useRender } from '@base-ui/react/use-render'
@@ -20,7 +21,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 
 const SIDEBAR_WIDTH = '15.5rem'
 const SIDEBAR_WIDTH_MOBILE = '18rem'
-const SIDEBAR_WIDTH_ICON = '3rem'
+const SIDEBAR_WIDTH_ICON = '3.75rem'
 const SIDEBAR_KEYBOARD_SHORTCUT = 'b'
 const STORAGE_KEY = 'runbox.admin.sidebarCollapsed'
 
@@ -201,8 +202,8 @@ export function Sidebar({
           className="w-[min(var(--sidebar-width),92vw)] gap-0 bg-sidebar p-0 text-sidebar-foreground"
           style={{ '--sidebar-width': SIDEBAR_WIDTH_MOBILE } as React.CSSProperties}
         >
-          <SheetTitle className="sr-only">Runbox</SheetTitle>
-          <SheetDescription className="sr-only">Runbox</SheetDescription>
+          <SheetTitle className="sr-only">Runbox Admin</SheetTitle>
+          <SheetDescription className="sr-only">Runbox Admin</SheetDescription>
           <SheetClose
             render={
               <Button
@@ -440,7 +441,7 @@ export function SidebarMenuItem({ className, ...props }: React.ComponentProps<'l
 }
 
 const sidebarMenuButtonVariants = cva(
-  'peer/menu-button box-border flex w-full cursor-pointer appearance-none items-center gap-3 overflow-hidden rounded-lg border-0 bg-transparent px-3 py-2 text-start font-sans text-[0.90625rem] leading-[22px] font-normal tracking-[0.01em] text-sidebar-muted no-underline outline-hidden ring-sidebar-ring transition-[width,height,padding,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-accent data-[active=true]:font-semibold data-[active=true]:text-primary data-[active=true]:[&>svg]:text-primary data-[popup-open]:hover:bg-sidebar-accent data-[popup-open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:gap-3! group-data-[collapsible=icon]:p-[7px]! [&>span:last-child]:truncate [&>svg]:shrink-0 [&>svg:first-child]:size-[18px]',
+  'peer/menu-button box-border flex w-full cursor-pointer appearance-none items-center gap-3 overflow-hidden rounded-lg border-0 bg-transparent px-3 py-2 text-start font-sans text-sm leading-5 font-medium text-sidebar-muted no-underline outline-hidden ring-sidebar-ring transition-[width,height,padding,background-color,color] duration-150 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-selection data-[active=true]:font-medium data-[active=true]:text-primary data-[active=true]:[&>svg]:text-primary data-[popup-open]:hover:bg-sidebar-accent data-[popup-open]:hover:text-sidebar-foreground group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:gap-4! group-data-[collapsible=icon]:p-[13px]! [&>span:last-child]:truncate [&>svg]:shrink-0 [&>svg:first-child]:size-[17px]',
   {
     variants: {
       variant: {

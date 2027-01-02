@@ -1,14 +1,14 @@
 import { Button } from '@/components/ui/button'
 import { useState } from 'react'
 import { useAdmin } from '@/api'
+import { AdminHelp } from '@/components/admin-help'
 import type { Insights, Execution, Machine, TerminationReason } from '@/types'
 import { bytes, date, short, terminationLabel, useGroupScope, useUI } from '@/ui'
 import { AlertCircle, ArrowRight, CheckCircle2 } from 'lucide-react'
 
-export const panel =
-  'min-w-0 rounded-2xl border border-solid border-border/85 bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.03),0_1px_2px_rgb(15_23_42/0.02)] md:p-5'
+export const panel = 'ui-panel min-w-0 p-4 md:p-5'
 export const hint = 'text-[0.8125rem] leading-5 text-muted-foreground'
-export const title = 'm-0 text-[0.9375rem] font-semibold tracking-tight'
+export const title = 'm-0 text-base font-semibold leading-6 tracking-tight'
 
 export function useInsights() {
   const { group, range, setRange } = useGroupScope()
@@ -20,6 +20,7 @@ export function useInsights() {
   const query = useAdmin<Insights>('insights?' + params, true, 10000)
   return { query, range, setRange }
 }
+
 function Segments({
   label,
   options,
@@ -32,14 +33,18 @@ function Segments({
   select: (id: string) => void
 }) {
   return (
-    <div className="inline-flex gap-0.5 rounded-xl bg-muted p-0.5" role="group" aria-label={label}>
+    <div
+      className="inline-flex gap-0.5 rounded-[calc(var(--radius)+2px)] bg-muted p-0.5"
+      role="group"
+      aria-label={label}
+    >
       {options.map(([id, text]) => (
         <Button
           variant="ghost"
           size="sm"
           key={id}
           aria-pressed={id === value}
-          className="whitespace-nowrap px-3 aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-[0_1px_3px_rgb(15_23_42/0.12)]"
+          className="rounded-md px-3 whitespace-nowrap aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-control"
           onClick={() => select(id)}
         >
           {text}
@@ -128,10 +133,15 @@ export function Executions({ data, compact = false }: { data: Insights; compact?
   const [failed, setFailed] = useState(location.hash === '#failures')
   const items = (failed ? data.failures : data.recent).slice(0, compact ? 6 : 50)
   return (
-    <section className={panel}>
+    <section className="grid min-w-0 grid-cols-1 gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className={title}>{t('最近执行', 'Recent executions')}</h2>
-        <div className="flex items-center gap-4 text-[0.8125rem]">
+        <div className="flex items-center gap-1">
+          <h2 className={title}>{t('最近执行', 'Recent executions')}</h2>
+          <AdminHelp>
+            <Coverage data={data} />
+          </AdminHelp>
+        </div>
+        <div className="flex items-center gap-3 text-[0.8125rem]">
           <Segments
             label={t('执行结果', 'Execution result')}
             value={failed ? 'failed' : 'all'}
@@ -155,21 +165,18 @@ export function Executions({ data, compact = false }: { data: Insights; compact?
         </div>
       </div>
       {!items.length ? (
-        <p className={hint + ' mt-5'}>
+        <div className="flex min-h-32 items-center justify-center rounded-lg border border-dashed border-border px-4 py-6 text-center text-[0.8125rem] text-muted-foreground">
           {failed
             ? t(
-                '已收到的记录中没有失败、超时或取消的执行。',
-                'No failed, canceled or timed-out executions in the available records.'
+                '当前时段没有失败、超时或取消记录。',
+                'No failed, canceled or timed-out executions in this window.'
               )
-            : t(
-                '这个时段还没有执行结束。命令、会话、后台任务和终端结束后会出现在这里。',
-                'Completed commands, session code, jobs and terminal sessions will appear here.'
-              )}
-        </p>
+            : t('当前时段暂无已结束的执行记录。', 'No completed executions in this window yet.')}
+        </div>
       ) : (
-        <div className="mt-3 overflow-auto">
+        <div className="min-w-0 overflow-x-auto border-0 border-b border-solid border-border">
           <table className="w-full border-collapse text-left text-[0.8125rem] whitespace-nowrap">
-            <thead className="text-xs text-muted-foreground">
+            <thead className="bg-(--table-heading) text-muted-foreground">
               <tr>
                 {[
                   t('结束时间', 'Finished'),
@@ -180,7 +187,10 @@ export function Executions({ data, compact = false }: { data: Insights; compact?
                   t('结果', 'Result'),
                   t('耗时', 'Duration'),
                 ].map((label) => (
-                  <th key={label} className="py-2 pr-5 font-normal last:text-right">
+                  <th
+                    key={label}
+                    className="h-10 px-3 font-medium first:rounded-l-md last:rounded-r-md last:text-right"
+                  >
                     {label}
                   </th>
                 ))}
@@ -190,7 +200,7 @@ export function Executions({ data, compact = false }: { data: Insights; compact?
               {items.map((e, i) => (
                 <tr
                   key={i}
-                  className="border-0 border-t border-solid border-border/70 [&>td]:py-2.5 [&>td]:pr-5"
+                  className="border-0 border-b border-solid border-border/80 transition-colors last:border-0 hover:bg-(--row-hover) [&>td]:px-3 [&>td]:py-2"
                 >
                   <td className="tabular-nums">{date(e.finished_at)}</td>
                   <td>
@@ -202,13 +212,17 @@ export function Executions({ data, compact = false }: { data: Insights; compact?
                           ? t('会话代码', 'Session code')
                           : t('命令', 'Command')}
                   </td>
-                  <td>{e.group}</td>
+                  <td>
+                    <code className="rounded-md bg-muted/80 px-1.5 py-0.5 text-xs">{e.group}</code>
+                  </td>
                   <td>{e.namespace || t('默认', 'Default')}</td>
                   <td>
                     {e.stateless ? (
                       t('临时工作区', 'Temporary')
                     ) : (
-                      <code title={e.identity_hash}>{short(e.identity_hash)}</code>
+                      <code title={e.identity_hash} className="text-xs">
+                        {short(e.identity_hash)}
+                      </code>
                     )}
                     {e.node_id && (
                       <small title={e.node_id} className="ml-2 text-muted-foreground">
@@ -238,8 +252,8 @@ export function MachineUsage({ machine: m }: { machine: Machine }) {
     const n = value != null && total ? Math.max(0, Math.min(100, (value * 100) / total)) : undefined
     return (
       <div>
-        <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1 text-[0.8125rem]">
-          <span>{label}</span>
+        <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-1 text-[0.8125rem]">
+          <span className="text-muted-foreground">{label}</span>
           {n == null ? (
             <span className={hint}>{t('暂未采集', 'No sample yet')}</span>
           ) : (
@@ -247,7 +261,7 @@ export function MachineUsage({ machine: m }: { machine: Machine }) {
               <span className="text-xs text-muted-foreground">
                 {!percent && bytes(value) + ' / ' + bytes(total) + '  '}
               </span>
-              <b className="ml-2 font-medium">{n.toFixed(1)}%</b>
+              <b className="ml-1.5 font-semibold text-foreground">{n.toFixed(1)}%</b>
             </span>
           )}
         </div>
@@ -270,7 +284,7 @@ export function MachineUsage({ machine: m }: { machine: Machine }) {
     )
   }
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="grid min-w-0 gap-3.5">
       {usage(t('CPU 使用率', 'CPU used'), m.cpu_percent, 100, true)}
       {usage(t('已用内存', 'Memory used'), m.memory_used, m.memory_total)}
       {usage(

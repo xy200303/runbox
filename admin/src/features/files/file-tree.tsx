@@ -18,7 +18,7 @@ export function FileIcon({ entry, open = false }: { entry: Entry; open?: boolean
   if (entry.is_link) return <Link2 className="size-4 text-muted-foreground" />
   if (entry.is_dir) {
     const Icon = open ? FolderOpen : Folder
-    return <Icon className="size-4.5 fill-amber-300/60 text-amber-600 dark:text-amber-400" />
+    return <Icon className="size-4 fill-primary/15 text-primary" />
   }
   if (
     /\.(?:go|py|sh|lua|rb|css|html|jsx?|tsx?|rs|java|cpp|c|h|json|ya?ml|toml|xml)$/i.test(
@@ -27,7 +27,7 @@ export function FileIcon({ entry, open = false }: { entry: Entry; open?: boolean
   )
     return <FileCode2 className="size-4 text-primary" />
   if (/\.(?:md|txt|tex|csv|log)$/i.test(entry.name))
-    return <FileText className="size-4 text-sky-600 dark:text-sky-400" />
+    return <FileText className="size-4 text-foreground/75" />
   return <File className="size-4 text-muted-foreground" />
 }
 
@@ -104,7 +104,7 @@ function Branch(
               title={item.path}
               aria-current={item.path === selected ? 'page' : undefined}
               aria-expanded={item.is_dir ? expanded : undefined}
-              className="w-full justify-start gap-1.5 rounded-md pr-2 text-[0.8125rem] font-normal text-foreground hover:bg-muted aria-current:bg-primary/10 aria-current:font-medium aria-current:text-primary"
+              className="w-full justify-start gap-1.5 rounded-md pr-2 text-[0.8125rem] font-normal text-foreground hover:bg-muted aria-current:bg-selection aria-current:font-medium aria-current:text-primary"
               style={{ paddingLeft: 6 + Math.min(depth, 8) * 14 }}
               onClick={() => (item.is_dir ? toggle(item.path) : select(item))}
             >

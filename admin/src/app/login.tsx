@@ -113,7 +113,7 @@ export function Login({ login, expired }: { login: (s: Session) => void; expired
           </div>
           <form
             autoComplete="off"
-            className="grid w-full gap-4.5"
+            className="grid w-full gap-4"
             onSubmit={(event) => {
               event.preventDefault()
               const field = event.currentTarget.elements.namedItem('credential') as HTMLInputElement
@@ -126,10 +126,7 @@ export function Login({ login, expired }: { login: (s: Session) => void; expired
             }}
           >
             <div className="grid w-full min-w-0 gap-1.5">
-              <label
-                htmlFor="credential"
-                className="text-[0.84375rem] leading-5 font-medium text-foreground/92"
-              >
+              <label htmlFor="credential" className="text-sm leading-5 font-medium text-foreground">
                 {t('访问令牌', 'Access token')}
               </label>
               <PasswordInput
@@ -139,13 +136,13 @@ export function Login({ login, expired }: { login: (s: Session) => void; expired
                 spellCheck={false}
                 disabled={pending}
                 required
-                className="h-11 w-full rounded-xl px-3.5 pointer-fine:h-10.5"
+                className="h-11 w-full px-3.5 pointer-fine:h-10"
                 placeholder={t('请输入 RUNBOX_TOKEN', 'Enter RUNBOX_TOKEN')}
               />
             </div>
             <Button
               type="submit"
-              className="mt-1.5 h-11 w-full rounded-xl text-[0.90625rem] font-medium pointer-fine:h-10.5 pointer-fine:min-h-10.5"
+              className="mt-1 h-11 w-full pointer-fine:h-10 pointer-fine:min-h-10"
               disabled={pending}
               aria-busy={pending}
             >

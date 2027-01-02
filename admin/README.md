@@ -13,6 +13,7 @@ Admin is a React and TypeScript app built by Vite. The daemon embeds the build f
 | [features/monitoring](src/features/monitoring/) | Overview, insights, workloads, sandboxes and tasks |
 | [features/settings](src/features/settings/) | Settings and resource policies |
 | [api.ts](src/api.ts), [types.ts](src/types.ts), [ui.tsx](src/ui.tsx) | Shared requests, wire types, session context and UI helpers |
+| [theme/](src/theme/) | Shise OKLCH palette presets, CSS token generation and chart colors |
 | [components/](src/components/) | Reusable layout and UI components |
 
 Keep code used by one feature next to its page. Use relative imports within a

@@ -1,4 +1,4 @@
-"""Start an isolated local Runbox, invoke both upstream CLIs and check their reports."""
+"""Start an isolated local Runbox, invoke upstream evaluation CLIs and check their reports."""
 
 import argparse
 from collections import Counter
@@ -20,6 +20,7 @@ from runbox import AdminClient
 ROOT = Path(__file__).resolve().parents[1]
 BENCH = ROOT / "evaluations/sandbox-bench"
 HARBOR = ROOT / "evaluations/harbor"
+INSPECT = ROOT / "evaluations/inspect"
 BUN_VERSION = "1.4.4"
 CONTAINER_LIMITS = ("--cpus=1", "--memory=512m", "--memory-swap=512m", "--pids-limit=128")
 SCENARIOS = ("cold", "fingerprint", "command", "files-1kb", "files-10mb", "destroy", "sandbox-lifetime")
@@ -127,6 +128,27 @@ def harbor(url, runner, output, agent, expected):
         raise RuntimeError(f"Unexpected Harbor result for {agent}, expected {expected}")
 
 
+def inspect_ai(url, runner, output, mode, expected):
+    cli = Path(sys.executable).with_name("inspect.exe" if os.name == "nt" else "inspect")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("RUNBOX_")}
+    env.update(PYTHONPATH=str(INSPECT), HF_HUB_OFFLINE="1",
+               RUNBOX_URL=url, RUNBOX_TOKEN=runner, NO_PROXY="localhost,127.0.0.1", PYTHONUTF8="1")
+    subprocess.run([cli, "eval", "workspace_task.py", "--model", "mockllm/model",
+                    "--sandbox", "runbox", "-T", f"mode={mode}", "--max-sandboxes", "1",
+                    "--ctl-server", "false", "--display", "none",
+                    "--log-format", "json", "--log-dir", str(output)],
+                   check=True, cwd=INSPECT, env=env)
+    paths = list(output.glob("*.json"))
+    if len(paths) != 1:
+        raise RuntimeError(f"Expected one Inspect AI JSON log in {output}")
+    data = json.loads(paths[0].read_text(encoding="utf-8"))
+    results = data.get("results") or {}
+    accuracy = ((results.get("scores") or [{}])[0].get("metrics") or {}).get("accuracy", {}).get("value")
+    if (data.get("status") != "success" or results.get("total_samples") != 1 or
+            results.get("completed_samples") != 1 or accuracy != expected):
+        raise RuntimeError(f"Unexpected Inspect AI result for {mode}, expected {expected}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default="runbox:ci-minimal", help="Local Runbox Linux image")
@@ -159,7 +181,9 @@ def main():
             sandbox_bench(image["Id"], cid, runner, observer, tools, output / "sandbox-bench", args.runs)
             for agent, expected in (("oracle", 1), ("nop", 0)):
                 harbor(url, runner, output / "harbor" / agent, agent, expected)
-    print("Sandbox Bench observations and cleanup verified. Harbor oracle=1 and nop=0.")
+            for mode, expected in (("oracle", 1.0), ("nop", 0.0)):
+                inspect_ai(url, runner, output / "inspect" / mode, mode, expected)
+    print("Sandbox Bench, Harbor (oracle=1, nop=0) and Inspect AI (oracle=1, nop=0) verified.")
 
 
 if __name__ == "__main__":

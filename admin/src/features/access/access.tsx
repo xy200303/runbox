@@ -427,25 +427,9 @@ function AccessPanel({ hash }: { hash: string }) {
       />
     )
   if (hash === '#audit' && canAudit)
-    return (
-      <>
-        <div className="text-sm text-muted-foreground">
-          {t(
-            '查看谁在什么时候修改了配置、管理了令牌或访问了工作区目录。时间按当前设备显示。',
-            'Review configuration changes, token operations and directory access in local time.'
-          )}
-        </div>
-        <AuditList keyword={keyword} selectedGroup={selectedGroup} filterBar={filterBar} />
-      </>
-    )
+    return <AuditList keyword={keyword} selectedGroup={selectedGroup} filterBar={filterBar} />
   return (
     <>
-      <div className="text-sm text-muted-foreground">
-        {t(
-          '分组决定工作区存放位置和沙箱资源。令牌决定谁能使用这些分组、可以执行哪些操作。',
-          'Groups define storage and sandbox resources. Tokens grant access to groups and actions.'
-        )}
-      </div>
       <Tabs
         value={tab}
         onValueChange={(next) => {
@@ -463,6 +447,10 @@ function AccessPanel({ hash }: { hash: string }) {
           <TabsContent value="groups">
             <DataTable<Group>
               title={t('业务分组', 'Business Groups')}
+              description={t(
+                '分组定义工作区存储路径、容器池形态与网络隔离边界。相同分组共享容器池，不同分组物理隔离。',
+                'Groups define storage paths, container tiers and network egress rules.'
+              )}
               rowKey="name"
               data={groupRows}
               columns={groupColumns}
@@ -489,6 +477,10 @@ function AccessPanel({ hash }: { hash: string }) {
           <TabsContent value="tokens">
             <DataTable<Token>
               title={t('访问令牌', 'Access Tokens')}
+              description={t(
+                '按分组与角色签发 rb_ 结构化令牌，支持平滑宽限期轮换与免重启即时撤销。',
+                'Issue group-scoped rb_ tokens with grace-period rotation and instant revocation.'
+              )}
               rowKey="id"
               data={tokenRows}
               columns={tokenColumns}

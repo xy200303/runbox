@@ -110,7 +110,7 @@ flowchart LR
 
 ## 评测与参与开发
 
-[在本机运行 Sandbox Bench 和 Harbor](docs/benchmarks/evaluation.md)。用临时 Runbox 实例测量首条命令和文件往返耗时，再分别用标准答案和空操作验证任务评分。
+[在本机运行 Sandbox Bench、Harbor 和 Inspect AI](docs/benchmarks/evaluation.md)。用临时 Runbox 实例测量首条命令和文件往返耗时，再分别用标准答案和空操作验证任务评分。
 
 - [测试报告与原始数据](docs/benchmarks/README.md)覆盖 **v0.5.0 及更早的版本**。请结合各报告的硬件配置、负载与复现步骤解读数据。
 - 从[源码地图](docs/architecture.md#source-map)、[贡献指南](CONTRIBUTING.md)和 `make help` 开始。

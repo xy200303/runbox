@@ -168,7 +168,7 @@ export default function Page({ lang }: WakuRouteProps<typeof app>) {
         </div>
         <dl>
           <div><dt>{en ? 'Workspace and file latency' : '工作区与文件读写耗时'}</dt><dd>Sandbox Bench</dd></div>
-          <div><dt>{en ? 'Task execution and scoring' : '任务执行与评分'}</dt><dd>Harbor</dd></div>
+          <div><dt>{en ? 'Task execution and scoring' : '任务执行与评分'}</dt><dd>Harbor · Inspect AI</dd></div>
         </dl>
       </section>
 

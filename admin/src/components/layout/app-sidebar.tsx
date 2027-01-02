@@ -1,3 +1,4 @@
+// Adapted from shadcn-admin src/components/layout/app-sidebar.tsx. See THIRD_PARTY_NOTICES.md.
 import { createContext, useContext } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import {
@@ -113,7 +114,7 @@ export function AppSidebar() {
               <div className="flex size-7 shrink-0 items-center justify-center">
                 <img width={26} height={26} alt="" src="./mark.svg" />
               </div>
-              <span className="truncate text-base font-bold tracking-tight text-foreground">
+              <span className="truncate text-base font-semibold tracking-tight text-foreground">
                 Runbox
               </span>
             </a>
@@ -164,7 +165,7 @@ export function AppSidebar() {
       </SidebarContent>
 
       <SidebarSeparator />
-      <SidebarFooter>
+      <SidebarFooter className="p-3 group-data-[collapsible=icon]:p-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton tooltip={t('退出登录', 'Sign out')} onClick={logout}>

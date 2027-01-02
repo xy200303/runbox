@@ -228,7 +228,7 @@ export function Nodes() {
   if (!cluster) {
     const promoteCmd = `runbox cluster init --advertise ${location.origin} --restart`
     return (
-      <section className="grid gap-4 rounded-2xl border border-solid border-border/85 bg-card p-5 shadow-[0_1px_3px_rgb(15_23_42/0.03)]">
+      <section className="grid gap-4 ui-panel p-5">
         <div>
           <h1 className="m-0 text-lg font-semibold tracking-tight">
             {t('集群节点', 'Cluster Nodes')}

@@ -1,9 +1,9 @@
 ---
 title: "6.1 Evaluate Runbox locally"
-description: Measure workspace, command and file latency with Sandbox Bench. Check a reference solution and a no-op with Harbor and inspect the original reports.
+description: Measure workspace, command and file latency with Sandbox Bench. Verify reference solutions and no-op controls with Harbor and Inspect AI, and inspect the upstream reports.
 ---
 
-Run the evaluation on the machine where you plan to deploy Runbox. How long does a user wait for the first command? Can the verifier read the agent's file and score the answer correctly?
+Run the evaluation on the machine where you plan to deploy Runbox. How long does a user wait for the first command? Can the scorer read the agent's file and grade the answer accurately?
 
 ## Run the checks
 
@@ -14,7 +14,7 @@ docker build -f deploy/docker/Dockerfile.minimal -t runbox:ci-minimal .
 python evaluations/local.py --image runbox:ci-minimal --runs 3
 ```
 
-The launcher creates a temporary instance on a random loopback port, generates credentials for this run and stores workspaces in memory. It stops the container on exit. No production tokens, cloud accounts or model keys are needed. Runbox and the Sandbox Bench runner each have a limit of one CPU and 512 MiB of memory. Harbor runs one trial at a time on the host.
+The launcher creates a temporary instance on a random loopback port, generates credentials for this run and stores workspaces in memory. It stops the container on exit. No production tokens, cloud accounts or model keys are needed. Runbox and the Sandbox Bench runner each have a limit of one CPU and 512 MiB of memory. Harbor and Inspect AI run one sandbox at a time on the host.
 
 ## Read the results
 
@@ -22,13 +22,14 @@ The launcher creates a temporary instance on a random loopback port, generates c
 | --- | --- | --- |
 | Sandbox Bench | First command, environment fingerprint, warm command, 1 KiB and 10 MiB file round trips, deletion and lifetime | Seven observations per iteration, matching file contents and no remaining workspaces |
 | Harbor | A reference solution and a no-op for the same multiplication task | Rewards of 1 and 0 respectively, with no trial errors |
+| Inspect AI | Reference and no-op solvers through the `--sandbox runbox` plugin | Accuracies of `1.0` and `0.0` respectively, both with `success` status |
 
-Each run has a separate directory under `output/evaluations/`. Open the run's `index.html` under `sandbox-bench` for charts. Look for the job's `result.json` under `harbor/oracle` and `harbor/nop` for rewards and exceptions.
+Each run has a separate directory under `output/evaluations/`. Open the run's `index.html` under `sandbox-bench` for charts. Check `harbor/oracle` and `harbor/nop` for Harbor trial reports, and `inspect/oracle` and `inspect/nop` for Inspect AI evaluation logs.
 
 ## Compare equivalent runs
 
 The `cold` timer includes creating the workspace handle and completing its first command inside a running container. File round trips include upload, download and verification on temporary memory-backed storage. Match image, CPU, memory, storage, network location and cache state. Three iterations check the integration and cannot establish production throughput or public rankings.
 
-The Harbor fixture uses a shared verifier. It does not cover the full Terminal-Bench suite, independent verifiers, arbitrary Dockerfiles or multi-container tasks.
+The Harbor and Inspect AI fixtures target a preconfigured Runbox group and workspace-relative paths to check file staging, execution, scoring and cleanup. Arbitrary Dockerfiles, multi-container Compose tasks and root escalation are outside this profile.
 
 [Read the archived v0.5.0 report](/en/validation)

@@ -1,6 +1,6 @@
 # Runbox 历史性能与安全测试报告
 
-[如何评测 Runbox](evaluation.md) 介绍了当前的 Sandbox Bench 和 Harbor 接入及复现步骤。
+[如何评测 Runbox](evaluation.md) 介绍了当前的 Sandbox Bench、Harbor 和 Inspect AI 接入及复现步骤。
 
 本页保存历史报告。复跑旧版服务、探针和打包脚本时，请使用对应版本的源码及目录结构。
 下文中的旧脚本可在[归档提交](https://github.com/xy200303/runbox/tree/025485c99a45e6fdafd0a559f6bbc2fd921a16d7/scripts/benchmarks)查阅，早期版本中的目录名为 `validation`。

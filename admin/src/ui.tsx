@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Check, CircleAlert, Copy, Globe, Inbox, LoaderCircle, Moon, Sun } from 'lucide-react'
+import { Check, CircleAlert, Copy, Inbox, Languages, LoaderCircle, Moon, Sun } from 'lucide-react'
 import { toast } from 'sonner'
 import { ApiError } from './api'
 import { Button } from './components/ui/button'
 import { ConfirmModal } from './components/modals'
+import { PaletteMenu } from './components/palette-menu'
 import type { Group, Session, TerminationReason } from './types'
 
 type I18n = (zh: string, en: string) => string
@@ -62,18 +63,19 @@ export function AuthControls() {
     <div className="flex items-center gap-0.5">
       <Button
         variant="ghost"
-        className="rounded-lg px-2.5"
+        className="px-2.5"
         onClick={toggleLang}
         title={t('Switch to English', '切换到中文')}
         aria-label={t('Switch to English', '切换到中文')}
       >
-        <Globe aria-hidden="true" />
+        <Languages aria-hidden="true" />
         {zh ? 'EN' : '中文'}
       </Button>
+      <PaletteMenu />
       <Button
         variant="ghost"
         size="icon"
-        className="rounded-lg"
+        className="pointer-fine:size-9"
         onClick={toggleTheme}
         title={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
         aria-label={dark ? t('浅色模式', 'Light mode') : t('深色模式', 'Dark mode')}
@@ -186,7 +188,7 @@ export function Problem({ error }: { error: unknown }) {
   return (
     <div
       role="alert"
-      className="flex items-center gap-2 rounded-xl border border-solid border-destructive/22 bg-destructive/7 px-3.5 py-2.5 text-[0.84375rem] leading-snug text-destructive"
+      className="flex items-center gap-2 rounded-xl border border-solid border-destructive/22 bg-destructive/6 px-3.5 py-2.5 text-[0.84375rem] leading-snug text-destructive"
     >
       <CircleAlert className="size-4 shrink-0" />
       <span className="[overflow-wrap:anywhere]">{text}</span>
@@ -221,7 +223,7 @@ export function Pending({ error, loading }: { error: unknown; loading: boolean }
   return (
     <div
       role="status"
-      className="flex min-h-36 items-center justify-center gap-2 rounded-2xl border border-solid border-border/80 bg-card p-6 text-sm text-muted-foreground"
+      className="flex min-h-36 items-center justify-center gap-2 ui-panel p-6 text-sm text-muted-foreground"
     >
       <LoaderCircle className="size-4 text-primary motion-safe:animate-spin" />
       <span>{t('加载中', 'Loading')}</span>

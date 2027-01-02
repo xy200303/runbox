@@ -41,17 +41,20 @@ export function FormDialog({
   const { t } = useUI()
   const body = (
     <>
-      <div className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain px-6 py-4">
+      <div
+        data-slot="form-dialog-body"
+        className="relative grid min-h-0 min-w-0 flex-1 grid-cols-1 content-start gap-4 overflow-y-auto overscroll-contain px-5 py-4"
+      >
         {children}
       </div>
       {footer !== undefined ? (
         footer
       ) : onSubmit ? (
-        <div className="flex shrink-0 flex-wrap justify-end gap-3 border-0 border-t border-solid border-border/70 bg-popover px-6 py-3.5">
-          <Button variant="outline" className="min-w-24" disabled={busy} onClick={onClose}>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-0 border-t border-solid border-border/70 bg-popover px-3 py-3 @md/form:px-5">
+          <Button variant="ghost" className="min-w-20" disabled={busy} onClick={onClose}>
             {t('取消', 'Cancel')}
           </Button>
-          <Button type="submit" className="min-w-24" disabled={busy || disabled}>
+          <Button type="submit" className="min-w-20" disabled={busy || disabled}>
             {busy ? t('处理中…', 'Saving…') : (submitLabel ?? t('保存', 'Save'))}
           </Button>
         </div>
@@ -70,10 +73,10 @@ export function FormDialog({
       <DialogContent
         className={cn(
           'flex max-h-[88dvh] flex-col gap-0 overflow-clip p-0',
-          wide ? 'w-[min(44rem,94vw)]' : 'w-[min(32rem,94vw)]'
+          wide ? 'w-[min(48rem,94vw)]' : 'w-[min(34rem,94vw)]'
         )}
       >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-0 border-b border-solid border-border/70 px-6 py-4">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-0 border-b border-solid border-border/70 px-5 py-3.5">
           <div className="min-w-0 flex-1">
             <DialogTitle className="[overflow-wrap:anywhere]">{title}</DialogTitle>
             {description && (
@@ -95,7 +98,7 @@ export function FormDialog({
         </div>
         {onSubmit ? (
           <form
-            className="flex min-h-0 flex-1 flex-col"
+            className="@container/form flex min-h-0 flex-1 flex-col"
             autoComplete="off"
             onSubmit={(event) => {
               if (busy || disabled) event.preventDefault()
@@ -105,7 +108,7 @@ export function FormDialog({
             {body}
           </form>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col">{body}</div>
+          <div className="@container/form flex min-h-0 flex-1 flex-col">{body}</div>
         )}
       </DialogContent>
     </Dialog>
@@ -126,14 +129,17 @@ export function Field({
   children: ReactNode
 }) {
   return (
-    <div className="relative grid min-w-0 grid-cols-1 gap-1.5">
-      <label htmlFor={id} className="text-[0.84375rem] leading-5 font-medium text-foreground/92">
+    <div
+      data-field-invalid={invalid ? true : undefined}
+      className="relative grid min-w-0 grid-cols-1 content-start gap-1.5 [overflow-wrap:anywhere]"
+    >
+      <label htmlFor={id} className="font-medium text-foreground">
         {label}
       </label>
       {children}
-      {hint && <div className="text-xs text-muted-foreground">{hint}</div>}
+      {hint && <div className="text-[0.8125rem] leading-5 text-muted-foreground">{hint}</div>}
       {invalid && typeof invalid === 'string' && (
-        <span role="alert" className="text-xs text-destructive">
+        <span role="alert" className="text-[0.8125rem] text-destructive">
           {invalid}
         </span>
       )}
@@ -146,11 +152,16 @@ export function PasswordInput({ className, ...props }: ComponentProps<'input'>) 
   const { t } = useUI()
   return (
     <div className="relative flex w-full items-center">
-      <Input {...props} className={cn('pr-10.5', className)} type={shown ? 'text' : 'password'} />
+      <Input
+        autoComplete="new-password"
+        {...props}
+        className={cn('ui-password pr-11', className)}
+        type={shown ? 'text' : 'password'}
+      />
       <Button
         size="icon"
         variant="ghost"
-        className="absolute inset-y-0 right-1 my-auto rounded-lg text-muted-foreground hover:text-foreground focus-visible:ring-offset-0 pointer-fine:size-8.5"
+        className="absolute inset-y-0 right-1 my-auto focus-visible:ring-offset-0 pointer-fine:size-8"
         disabled={props.disabled}
         onMouseDown={(event) => event.preventDefault()}
         aria-label={shown ? t('隐藏', 'Hide') : t('显示', 'Show')}
@@ -202,15 +213,15 @@ export function ConfirmModal({
           {description}
         </AlertDialogDescription>
         {error}
-        <div className="flex flex-wrap justify-end gap-3 pt-2">
+        <div className="flex flex-wrap justify-end gap-2 pt-2">
           <AlertDialogCancel
-            render={<Button variant="outline" className="min-w-24" disabled={loading} />}
+            render={<Button variant="ghost" className="min-w-20" disabled={loading} />}
           >
             {t('取消', 'Cancel')}
           </AlertDialogCancel>
           <Button
             variant={danger ? 'destructive' : 'default'}
-            className="min-w-24"
+            className="min-w-20"
             disabled={loading}
             onClick={onConfirm}
           >

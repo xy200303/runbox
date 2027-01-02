@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Save, Undo2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AdminHelp } from '@/components/admin-help'
 import { PolicyButton, PolicyLookup, invalidatePolicies } from './policy'
 import { useAdmin, request, cache, refresh } from '@/api'
 import { Confirm, Pending, Problem, Status, useAction, useAuth, useUI } from '@/ui'
@@ -102,28 +103,28 @@ export function SettingsPage() {
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-4">
-      <div className="text-sm text-muted-foreground">
-        {t(
-          '这里的设置对整个节点生效。工作区的超时、上传大小等限制可以在默认策略或工作区策略中调整。',
-          'These limits apply to the whole node. Set timeouts and upload sizes in the default or workspace policy.'
-        )}
-      </div>
       {can('policies.write') && !can('monitor.read') && <PolicyLookup />}
       {can('settings.read') && <Pending loading={isPending} error={error} />}
 
       {data && (
         <form
-          className="rounded-2xl border border-solid border-border/85 bg-card shadow-[0_1px_3px_rgb(15_23_42/0.03),0_1px_2px_rgb(15_23_42/0.02)]"
+          className="ui-panel"
           onSubmit={(e) => {
             e.preventDefault()
             void action.run(() => submit(edits))
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-b border-solid border-border/75 px-5 py-4">
-            <div className="flex items-center gap-2.5">
-              <h1 className="m-0 text-lg font-semibold tracking-tight">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-0 border-b border-solid border-border px-5 py-3.5">
+            <div className="flex items-center gap-1.5">
+              <h1 className="m-0 text-base font-semibold tracking-tight">
                 {t('资源配置', 'Resource settings')}
               </h1>
+              <AdminHelp>
+                {t(
+                  '节点级容量与回收阈值。单工作区的超时与上传大小在“默认策略”或“工作区策略”中设置。',
+                  'Node-wide admission and cleanup limits. Set per-workspace timeouts and upload sizes in Default or Workspace policy.'
+                )}
+              </AdminHelp>
               {!writable && (
                 <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
                   {t('只读', 'Read only')}
@@ -218,8 +219,8 @@ export function SettingsPage() {
       )}
 
       {data && nodes.data && (
-        <section className="rounded-2xl border border-solid border-border/85 bg-card shadow-[0_1px_3px_rgb(15_23_42/0.03)]">
-          <div className="border-0 border-b border-solid border-border/75 px-5 py-3.5">
+        <section className="ui-panel">
+          <div className="border-0 border-b border-solid border-border px-5 py-3.5">
             <h2 className="m-0 text-base font-semibold">{t('节点同步状态', 'Rollout status')}</h2>
           </div>
           <div className="divide-y divide-border/75">

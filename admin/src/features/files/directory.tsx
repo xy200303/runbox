@@ -216,13 +216,13 @@ export function DirectoryPage({
       }}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-primary">
+        <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-primary">
           {t('松开鼠标，上传到当前目录', 'Drop files here to upload')}
         </div>
       )}
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="m-0 flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
+          <h1 className="m-0 flex items-center gap-2.5 text-xl font-semibold tracking-tight">
             {w.shared ? t('共享目录', 'Shared files') : t('文件管理', 'File manager')}
             {(!canWrite || listing.data?.readonly) && (
               <span className="rounded-lg bg-muted px-2 py-1 text-xs text-muted-foreground">
@@ -277,10 +277,7 @@ export function DirectoryPage({
         </p>
       )}
 
-      <div
-        className="min-w-0 rounded-2xl border border-solid border-border/85 bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.03)] md:p-5"
-        aria-busy={busy}
-      >
+      <div className="min-w-0 ui-panel p-4 md:p-5" aria-busy={busy}>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
@@ -524,7 +521,7 @@ export function DirectoryPage({
         )}
         {listing.data && !listing.error && (
           <>
-            <div className="min-h-72 overflow-x-auto rounded-xl border border-solid border-border/80">
+            <div className="min-h-72 overflow-x-auto border-0 border-b border-solid border-border">
               <FileTable
                 rows={rows}
                 writable={writable}

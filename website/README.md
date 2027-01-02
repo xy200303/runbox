@@ -20,7 +20,7 @@ npm run dev
 
 ## 维护评测页面
 
-当前评测见 [Sandbox Bench 和 Harbor](../evaluations/README.md)。修改场景和命令时同步更新 `(6-evaluation)/evaluation.mdx` 与英文页。`/validation` 和 [public/reports](public/reports/) 保留 v0.5.0 的历史证据，首页不引用旧数据评价新版本。
+当前评测见 [Sandbox Bench、Harbor 和 Inspect AI](../evaluations/README.md)。修改场景和命令时同步更新 `(6-evaluation)/evaluation.mdx` 与英文页。`/validation` 和 [public/reports](public/reports/) 保留 v0.5.0 的历史证据，首页不引用旧数据评价新版本。
 
 ## 构建与预览
 

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { DirectoryPage } from '@/features/files/directory'
-import { duration, hint } from './insights'
+import { duration } from './insights'
 import { CircleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ColumnDef } from '@tanstack/react-table'
@@ -26,7 +26,7 @@ export function PartialNotice() {
   return (
     <div
       role="status"
-      className="flex items-center gap-2 rounded-xl border border-solid border-warning/25 bg-warning/10 px-3.5 py-2 text-sm text-warning"
+      className="flex items-center gap-2 rounded-xl border border-solid border-warning/20 bg-warning/10 px-3.5 py-2 text-sm text-warning"
     >
       <CircleAlert className="size-4 shrink-0" />
       <span>
@@ -190,6 +190,14 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
       <DataTable<Task>
         title={compact ? t('最近任务', 'Recent jobs') : t('后台任务', 'Jobs')}
         headingLevel={compact ? 'h2' : 'h1'}
+        description={
+          !compact
+            ? t(
+                '后台任务在请求返回后继续运行，可在此查看状态或终止任务。普通命令与终端记录见“执行历史”。',
+                'Background jobs continue after the request returns. See Execution history for commands and terminals.'
+              )
+            : undefined
+        }
         rowKey="id"
         data={tasks}
         columns={columns}
@@ -208,7 +216,7 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
         }
         filters={
           !compact ? (
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
               <Select
                 aria-label={t('任务状态', 'Job status')}
                 className="w-36 max-w-full"
@@ -227,7 +235,7 @@ export function Tasks({ compact = false, ns }: { compact?: boolean; ns?: string 
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-64 max-w-full pointer-fine:h-9"
+                className="w-60 max-w-full pointer-fine:h-9"
                 placeholder={t('搜索任务或工作区编号', 'Search job or workspace ID')}
               />
             </div>
@@ -363,7 +371,7 @@ export function Tenants() {
         size: canRead ? 220 : 130,
         enableHiding: false,
         cell: ({ row }) => (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-2">
             {canRead && (
               <Button
                 variant="link"
@@ -395,22 +403,23 @@ export function Tenants() {
     )
 
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       {(names.data?.partial || identities.data?.partial || scope.data?.partial) && (
         <PartialNotice />
       )}
 
-      <div className={hint}>
-        {t('每个身份对应一个独立工作区。', 'Each identity has its own workspace. ')}
-        {total != null &&
-          t('当前范围内共 ' + total + ' 个工作区。', total + ' workspaces in this selection. ')}
-        {canRead
-          ? t('点击“查看文件”逐层浏览目录。', 'Choose Browse files to explore a directory.')
-          : t('此令牌无权浏览目录。', 'This token cannot browse files.')}
-      </div>
-
       <DataTable<Identity>
         title={t('工作区管理', 'Workspaces')}
+        description={
+          <>
+            {t('每个身份对应一个独立工作区。', 'Each identity owns an isolated workspace. ')}
+            {total != null &&
+              t('当前范围共 ' + total + ' 个工作区。', total + ' workspaces in scope. ')}
+            {canRead
+              ? t('支持在线浏览和编辑 UTF-8 文件。', 'Browse and edit UTF-8 files inline.')
+              : t('当前令牌无文件浏览权限。', 'This token cannot browse files.')}
+          </>
+        }
         rowKey="identity_hash"
         data={list}
         columns={columns}
@@ -428,10 +437,10 @@ export function Tenants() {
           isSuperadmin ? <PolicyButton label={t('默认策略', 'Default policy')} /> : undefined
         }
         filters={
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Select
               aria-label={t('命名空间', 'Namespace')}
-              className="w-56 max-w-full"
+              className="w-52 max-w-full"
               value={selected ?? '*'}
               onValueChange={(val) => {
                 choose(val === '*' ? undefined : val)
@@ -460,8 +469,8 @@ export function Tenants() {
             )}
             {selected !== undefined && scope.data && (
               <span className="text-xs text-muted-foreground tabular-nums">
-                {t('有任务在跑的工作区', 'Busy workspaces')} {scope.data.active_identities} ·{' '}
-                {t('正在执行的请求', 'Running requests')} {scope.data.running}
+                {t('活跃工作区', 'Busy')} {scope.data.active_identities} · {t('执行中', 'Running')}{' '}
+                {scope.data.running}
               </span>
             )}
           </div>

@@ -93,6 +93,8 @@ export function Shell({ signOut }: { signOut: () => void }) {
     return () => stream.close()
   }, [watchNodes, allowed, session.token_id, selectedGroup])
 
+  const tabs = pages.length > 1 ? <PageTabs pages={pages} activeId={page} /> : undefined
+
   return (
     <GroupScope.Provider
       value={{
@@ -115,14 +117,13 @@ export function Shell({ signOut }: { signOut: () => void }) {
         }}
       >
         <AuthenticatedLayout>
-          <AdminTopbar current={current} allowed={allowed} live={live} />
-          <PageTabs pages={pages} activeId={page} />
+          <AdminTopbar current={current} tabs={tabs} allowed={allowed} live={live} />
           <main
             id="content"
             tabIndex={-1}
-            className="min-h-0 flex-1 overflow-auto overscroll-contain bg-sidebar p-3 outline-none md:p-5 xl:p-6"
+            className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background p-4 outline-none [scrollbar-gutter:stable] md:px-6 md:py-5 xl:px-8"
           >
-            <div className="grid min-w-0 grid-cols-1 gap-4">
+            <div className="grid min-w-0 grid-cols-1 gap-5">
               <Suspense fallback={<Pending loading error={null} />}>
                 {page === 'overview' && <Dashboard series={series} />}
                 {page === 'spaces' && <Access hash={hash} />}
@@ -133,7 +134,7 @@ export function Shell({ signOut }: { signOut: () => void }) {
                 {page === 'audit' && <Access key="audit" hash="#audit" />}
                 {page === 'nodes' && <Nodes />}
                 {!current && (
-                  <section className="rounded-2xl border border-solid border-border/85 bg-card p-6">
+                  <section className="ui-panel p-6">
                     <Empty>
                       {t('当前令牌无可访问页面。', 'No views available.')} {session.token_id}
                     </Empty>

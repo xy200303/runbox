@@ -8,7 +8,7 @@ export const DropdownMenuTrigger = MenuPrimitive.Trigger
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup
 
 const panel =
-  'box-border max-h-[var(--available-height)] min-w-48 max-w-[min(22rem,90vw)] overflow-auto overscroll-contain rounded-xl border border-solid border-border/90 bg-popover p-1 font-sans text-sm text-popover-foreground shadow-[0_12px_32px_-8px_rgb(15_23_42/0.18),0_4px_12px_-4px_rgb(15_23_42/0.08)] outline-none dark:shadow-[0_16px_36px_-8px_rgb(0_0_0/0.62),0_4px_12px_-4px_rgb(0_0_0/0.4)]'
+  'box-border max-h-[var(--available-height)] min-w-48 max-w-[min(22rem,90vw)] overflow-auto overscroll-contain rounded-xl border border-solid border-border/90 bg-popover p-1 font-sans text-sm text-popover-foreground shadow-floating outline-none'
 const row =
   'flex box-border min-h-11 cursor-pointer touch-manipulation items-center gap-2.5 rounded-lg px-2.5 py-2 text-foreground no-underline outline-none transition-colors select-none pointer-fine:min-h-9 pointer-fine:py-1.5 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-muted [overflow-wrap:anywhere] [&_svg]:size-4 [&_svg]:shrink-0'
 
@@ -35,7 +35,7 @@ export function DropdownMenuContent({
         side={side}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        className="z-[1150] outline-none"
+        className="outline-none"
       >
         <MenuPrimitive.Popup
           data-slot="floating-content"

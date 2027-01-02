@@ -15,12 +15,12 @@ import {
   ChevronsLeft,
   ChevronsRight,
   CircleAlert,
-  Columns3,
+  Columns3Cog,
   Copy,
   Download,
   Eye,
   Inbox,
-  ListFilter,
+  ListChevronsUpDown,
   LoaderCircle,
   Maximize2,
   Minimize2,
@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { AdminHelp } from '@/components/admin-help'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -202,7 +203,7 @@ export function DataTable<T extends object>({
   const selectionColumn = useMemo<ColumnDef<T>>(
     () => ({
       id: 'selection',
-      size: 48,
+      size: 44,
       enableHiding: false,
       header: ({ table }) => (
         <Checkbox
@@ -271,8 +272,11 @@ export function DataTable<T extends object>({
   const selected = table.getSelectedRowModel().rows.map((r) => r.original)
   const hideableColumns = table.getAllLeafColumns().filter((col) => col.getCanHide())
   const onlyOneVisible = hideableColumns.filter((col) => col.getIsVisible()).length <= 1
+  const visibleColumns = table.getVisibleLeafColumns()
+  const tableWidth = visibleColumns.reduce((sum, col) => sum + col.getSize(), 0)
   const pageRows = table.getRowModel().rows
-  const cellPadding = density === 'large' ? 'py-4' : density === 'small' ? 'py-1.5' : 'py-2.5'
+  const cellPadding =
+    density === 'large' ? 'py-3' : density === 'small' ? 'py-0.5' : 'py-1.5 pointer-coarse:py-0.5'
   const HeadingTag = headingLevel
 
   function handleDownload() {
@@ -304,38 +308,44 @@ export function DataTable<T extends object>({
   return (
     <section
       aria-label={title}
-      className="grid min-w-0 grid-cols-1 gap-4 rounded-2xl border border-solid border-border/85 bg-card p-4 text-card-foreground shadow-[0_1px_3px_rgb(15_23_42/0.03),0_1px_2px_rgb(15_23_42/0.02)] md:p-5"
+      className="grid min-w-0 scroll-mt-4 grid-cols-1 gap-3 text-card-foreground md:gap-4"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <HeadingTag className="m-0 text-lg font-semibold tracking-tight">{title}</HeadingTag>
-          {description && (
-            <div className="mt-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
-              {description}
-            </div>
-          )}
+      <div className="@container/toolbar flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          <div className="flex min-w-0 items-center gap-1">
+            <HeadingTag className="m-0 text-base font-semibold tracking-tight">{title}</HeadingTag>
+            {description && <AdminHelp>{description}</AdminHelp>}
+          </div>
+          {filters}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
           {actions}
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-0.5 text-muted-foreground @2xl/content:before:mr-1.5 @2xl/content:before:h-5 @2xl/content:before:w-px @2xl/content:before:bg-border @2xl/content:only:before:hidden [&_button]:pointer-fine:size-8">
             {exportFileName && !error && (
               <Button
-                variant="outline"
-                className="mr-1 px-3 pointer-fine:min-h-9"
+                variant="ghost"
+                size="icon"
+                className={selected.length ? 'text-primary' : ''}
+                title={
+                  selected.length
+                    ? t(`导出所选 (${selected.length})`, `Export (${selected.length})`)
+                    : t('导出 CSV', 'Export CSV')
+                }
+                aria-label={
+                  selected.length
+                    ? t(`导出所选 (${selected.length})`, `Export (${selected.length})`)
+                    : t('导出 CSV', 'Export CSV')
+                }
                 disabled={loading || data.length === 0}
                 onClick={handleDownload}
               >
                 <Download />
-                {selected.length
-                  ? t(`导出所选 (${selected.length})`, `Export (${selected.length})`)
-                  : t('导出', 'Export')}
               </Button>
             )}
             {onRefresh && (
               <Button
                 size="icon"
                 variant="ghost"
-                className="pointer-fine:size-9"
                 title={t('刷新列表', 'Refresh list')}
                 aria-label={t('刷新列表', 'Refresh list')}
                 disabled={loading}
@@ -350,15 +360,14 @@ export function DataTable<T extends object>({
                   <Button
                     size="icon"
                     variant="ghost"
-                    className="pointer-fine:size-9"
                     title={t('表格行高', 'Row density')}
                     aria-label={t('表格行高', 'Row density')}
                   />
                 }
               >
-                <ListFilter />
+                <ListChevronsUpDown />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-32">
+              <DropdownMenuContent align="end" className="min-w-36">
                 <DropdownMenuRadioGroup value={density} onValueChange={setDensity}>
                   <DropdownMenuRadioItem value="large">
                     {t('宽松', 'Spacious')}
@@ -379,13 +388,12 @@ export function DataTable<T extends object>({
                     <Button
                       size="icon"
                       variant="ghost"
-                      className="pointer-fine:size-9"
                       title={t('列显示设置', 'Column visibility')}
                       aria-label={t('列显示设置', 'Column visibility')}
                     />
                   }
                 >
-                  <Columns3 />
+                  <Columns3Cog />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                   {hideableColumns.map((column) => (
@@ -411,17 +419,15 @@ export function DataTable<T extends object>({
         </div>
       </div>
 
-      {filters}
-
-      {selectable && selected.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-solid border-primary/20 bg-accent/45 px-3.5 py-2 text-sm">
-          <span className="font-medium text-primary">
+      {!error && selectable && selected.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-solid border-button-edge bg-selection px-3 py-1.5 text-sm">
+          <span role="status" className="font-medium text-primary">
             {t(`已选 ${selected.length} 项`, `${selected.length} selected`)}
           </span>
           <Button
             variant="link"
             size="link"
-            className="px-2 pointer-fine:min-h-7"
+            className="px-2 pointer-fine:min-h-8"
             onClick={() => table.resetRowSelection()}
           >
             {t('取消选择', 'Clear')}
@@ -445,10 +451,14 @@ export function DataTable<T extends object>({
       ) : (
         <>
           <div
-            className="min-w-0 overflow-hidden rounded-xl border border-solid border-border/85"
+            className="min-w-0 overflow-hidden border-0 border-b border-solid border-border"
             aria-busy={loading}
           >
-            <Table aria-label={title}>
+            <Table
+              aria-label={title}
+              className="min-w-(--table-width)"
+              style={{ '--table-width': tableWidth + 'px' } as CSSProperties}
+            >
               <TableHeader>
                 {table.getHeaderGroups().map((group) => (
                   <TableRow key={group.id}>
@@ -462,8 +472,9 @@ export function DataTable<T extends object>({
                             : undefined
                         }
                         className={cn(
-                          'px-3 py-2.5 leading-snug',
-                          header.id === 'selection' && 'w-11 px-2 text-center',
+                          'h-10 bg-(--table-heading) px-3 py-1 text-[0.8125rem] leading-snug font-medium text-balance [overflow-wrap:anywhere] first:rounded-l-md last:rounded-r-md pointer-coarse:py-0 @max-6xl/content:px-2',
+                          header.id === 'selection' &&
+                            'w-11 px-0 text-center @max-6xl/content:px-0',
                           header.column.columnDef.meta?.align === 'right' && 'text-right'
                         )}
                       >
@@ -479,20 +490,25 @@ export function DataTable<T extends object>({
                     <TableRow
                       key={row.id}
                       data-state={row.getIsSelected() ? 'selected' : undefined}
-                      className="data-[state=selected]:bg-accent/45"
+                      className="group/row hover:bg-(--row-hover) data-[state=selected]:bg-selection motion-reduce:transition-none"
                     >
                       {row.getVisibleCells().map((cell) => (
                         <TableCell
                           key={cell.id}
                           className={cn(
-                            'px-3',
+                            'px-3 @max-6xl/content:px-2',
                             cellPadding,
-                            cell.column.id === 'selection' && 'px-2 text-center',
+                            cell.column.id === 'selection' &&
+                              'px-0 text-center @max-6xl/content:px-0',
                             cell.column.columnDef.meta?.align === 'right' &&
-                              'text-right tabular-nums'
+                              'text-right tabular-nums',
+                            cell.column.id === 'actions' &&
+                              'whitespace-nowrap pointer-fine:[&_[data-slot=button]]:min-h-8 pointer-fine:[&_[data-slot=button]]:py-1'
                           )}
                         >
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          <div className="min-w-0">
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </div>
                         </TableCell>
                       ))}
                     </TableRow>
@@ -503,7 +519,7 @@ export function DataTable<T extends object>({
             {!pageRows.length && (
               <div
                 role="status"
-                className="flex min-h-44 flex-col items-center justify-center gap-3 py-8 text-sm text-muted-foreground"
+                className="flex min-h-48 flex-col items-center justify-center gap-3 py-8 text-sm text-muted-foreground"
               >
                 <span className="grid size-11 place-items-center rounded-full bg-muted/75 text-muted-foreground">
                   {loading ? (

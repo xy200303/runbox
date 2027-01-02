@@ -110,7 +110,7 @@ Use `GET /v1/capabilities` to inspect the runtime. See the [tool inventory and r
 
 ## Evaluate and contribute
 
-[Run Sandbox Bench and Harbor](evaluations/README.md) against a disposable local Runbox. Measure the first command and file round trips, then verify a workspace task with a reference solution and a no-op control.
+[Run Sandbox Bench, Harbor and Inspect AI](evaluations/README.md) against a disposable local Runbox. Measure the first command and file round trips, then verify workspace tasks with a reference solution and a no-op control.
 
 - [Benchmark reports and raw data](docs/benchmarks/README.md) cover **v0.5.0 and earlier**. Each report describes the hardware, workload and reproduction steps for that version.
 - Start with the [source map](docs/architecture.md#source-map), [contributor guide](CONTRIBUTING.md) and `make help`.

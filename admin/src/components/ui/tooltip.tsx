@@ -28,12 +28,12 @@ export function TooltipContent({
         alignOffset={alignOffset}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        className="pointer-events-none z-[1150]"
+        className="pointer-events-none data-[anchor-hidden]:invisible"
       >
         <TooltipPrimitive.Popup
           data-slot="floating-content"
           className={cn(
-            'max-w-xs rounded-lg bg-foreground px-2.5 py-1.5 font-sans text-xs leading-snug text-background shadow-md',
+            'max-w-[min(20rem,var(--available-width))] rounded-lg bg-foreground px-2.5 py-1.5 font-sans text-xs leading-snug wrap-anywhere text-background shadow-floating',
             className
           )}
           {...props}

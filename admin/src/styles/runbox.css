@@ -139,7 +139,7 @@
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 10%);
+  box-shadow: var(--menu-shadow);
   transition: top 0.15s ease;
 }
 .runbox-skip-link:focus-visible {
@@ -153,9 +153,9 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--panel-radius);
   border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--muted) 65%, var(--card));
+  background: color-mix(in srgb, var(--muted) 56%, var(--card));
   overflow-wrap: anywhere;
 }
 .secret-output code {
@@ -168,10 +168,10 @@ pre.command {
   max-height: 220px;
   overflow: auto;
   padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid #24324d;
-  background: #0f172a;
-  color: #e6eeff;
+  border-radius: var(--panel-radius);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 68%, var(--card));
+  color: var(--foreground);
   font-size: 0.8125rem;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -182,7 +182,6 @@ pre.command {
   fill: var(--muted-foreground);
 }
 
-/* The admin shell intentionally omits Tailwind preflight. Keep resets local. */
 @layer base {
   [data-admin-link] {
     color: inherit;

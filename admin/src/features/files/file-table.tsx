@@ -70,7 +70,7 @@ export function FileTable({
   }
   return (
     <table className="w-full border-collapse text-left text-[0.8125rem]">
-      <thead className="bg-muted/70 text-muted-foreground [&_th]:h-10 [&_th]:font-medium">
+      <thead className="bg-(--table-heading) text-muted-foreground [&_th]:h-10 [&_th]:font-medium [&_th:first-child]:rounded-l-md [&_th:last-child]:rounded-r-md">
         <tr>
           {canSelect && (
             <th className="w-11 text-center">
@@ -99,7 +99,7 @@ export function FileTable({
             <tr
               key={entry.path}
               data-selected={checked}
-              className="border-0 border-t border-solid border-border/65 transition-colors hover:bg-muted/40 data-[selected=true]:bg-accent/70"
+              className="border-0 border-b border-solid border-border/80 transition-colors last:border-0 hover:bg-(--row-hover) data-[selected=true]:bg-selection"
             >
               {canSelect && (
                 <td className="text-center">

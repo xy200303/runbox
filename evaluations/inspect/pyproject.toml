@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "runbox-inspect"
+version = "0.0.0"
+description = "Inspect AI sandbox environment for a preconfigured Runbox group"
+requires-python = ">=3.10"
+dependencies = ["inspect-ai>=0.3,<1", "runbox-sdk>=0.6,<1"]
+license = { text = "MIT" }
+
+[project.entry-points."inspect_ai"]
+runbox = "runbox_inspect"
+
+[tool.setuptools]
+py-modules = ["runbox_inspect"]

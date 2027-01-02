@@ -19,7 +19,7 @@
 
 - [Architecture and module layout](architecture.md)
 - [Design comparisons](comparison.md)
-- [Sandbox Bench 与 Harbor 评测](benchmarks/evaluation.md) · [Setup and adapters](../evaluations/README.md)
+- [Sandbox Bench、Harbor 与 Inspect AI 评测](benchmarks/evaluation.md) · [Setup and adapters](../evaluations/README.md)
 - [Historical v0.5.0 performance and security report](https://runbox.xyun.dev/validation), [PDF](../website/public/reports/runbox_benchmark_report.pdf), [reproduction steps](benchmarks/README.md)
 - [Historical validation](validation.md)
 

@@ -351,7 +351,7 @@ export function PolicyLookup() {
   const [hash, setHash] = useState('')
   const valid = /^[A-Za-z0-9_.-]{1,128}$/.test(ns) && ns !== '.' && ns !== '..'
   return (
-    <section className="grid gap-4 rounded-2xl border border-solid border-border/85 bg-card p-5">
+    <section className="grid gap-4 ui-panel p-5">
       <Field id="pl-ns" label={t('命名空间', 'Namespace')}>
         {session.namespaces?.length ? (
           <Select

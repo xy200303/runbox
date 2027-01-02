@@ -1,9 +1,9 @@
 ---
 title: "6.1 在本机评测 Runbox"
-description: 用 Sandbox Bench 测量新工作区、命令和文件往返耗时，再用 Harbor 的标准答案和空操作验证评分。包含环境限制、执行步骤和结果位置。
+description: 用 Sandbox Bench 测量新工作区、命令和文件往返耗时，再用 Harbor 与 Inspect AI 的标准答案和空操作验证评分。包含环境限制、执行步骤和结果位置。
 ---
 
-把评测放在准备部署 Runbox 的机器上，可以直接回答两个问题。用户第一次执行命令要等多久？智能体交出的文件能否被验证器正确读取和评分？
+把评测放在准备部署 Runbox 的机器上，可以直接回答两个问题。用户第一次执行命令要等多久？智能体交出的文件能否被评分器准确读取并打分？
 
 ## 运行一次
 
@@ -14,7 +14,7 @@ docker build -f deploy/docker/Dockerfile.minimal -t runbox:ci-minimal .
 python evaluations/local.py --image runbox:ci-minimal --runs 3
 ```
 
-工具会启动一个临时 Runbox，在本机回环地址监听随机端口。它为本次测试生成凭据，使用内存中的临时工作区，结束后停止容器。不需要生产令牌、云账号或模型 API 密钥。Runbox 和 Sandbox Bench 容器各限 1 核和 512 MiB 内存，Harbor 在宿主机串行执行。
+工具会启动一个临时 Runbox，在本机回环地址监听随机端口。它为当前运行生成临时凭据，使用内存存储工作区，结束后停止容器。全程不需要生产令牌、云账号或模型 API 密钥。Runbox 和 Sandbox Bench 容器各限 1 核和 512 MiB 内存，Harbor 与 Inspect AI 在宿主机串行执行。
 
 ## 如何读结果
 
@@ -22,13 +22,14 @@ python evaluations/local.py --image runbox:ci-minimal --runs 3
 | --- | --- | --- |
 | Sandbox Bench | 首次执行、环境信息、后续短命令、1 KiB 和 10 MiB 文件往返、删除、工作区存续时间 | 每轮 7 条观测，两种文件逐字节一致，清理后无残留 |
 | Harbor | 对同一道乘法题分别提交标准答案、留空 | 标准答案得 1 分，空操作得 0 分，两次均无执行异常 |
+| Inspect AI | 通过 `--sandbox runbox` 插件分别运行标准求解器和空求解器 | 标准求解器准确率 `1.0`，空求解器准确率 `0.0`，两次状态均为 `success` |
 
-每次运行都会在 `output/evaluations/` 下新建目录。打开 `sandbox-bench` 下对应运行的 `index.html` 查看图表，查看 `harbor/oracle` 和 `harbor/nop` 下对应任务的 `result.json` 核对奖励和异常。
+每次运行都会在 `output/evaluations/` 下新建目录。打开 `sandbox-bench` 下对应运行的 `index.html` 查看图表，查看 `harbor/oracle` 与 `harbor/nop` 下的结果文件核对奖励，查看 `inspect/oracle` 与 `inspect/nop` 下的评测日志核对准确率。
 
 ## 怎样比较才有意义
 
 这里的 `cold` 从创建工作区句柄计到第一条命令完成，Runbox 容器已经启动。文件往返包含上传、下载和校验，临时存储位于内存。比较两次结果时，保持镜像、CPU、内存、存储、网络位置和预热状态一致。三轮适合检查接入，不能据此推断生产吞吐或公开排名。
 
-Harbor 样例使用共享验证器，只检查任务链路。完整 Terminal-Bench、独立验证器、任意 Dockerfile 和多容器任务都超出了这个样例的范围。
+Harbor 和 Inspect AI 样例面向预置分组和工作区相对路径，重点检查文件传入、执行、读取、评分和清理链路。完整公开基准、任意 Dockerfile、多容器编排或 root 提权任务都不在该样例的覆盖范围内。
 
 [查看 v0.5.0 历史报告](/validation)

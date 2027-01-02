@@ -1,7 +1,9 @@
 import { useEffect, useState, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { ApiError, cache, request } from '@/api'
 import { Preferences, Problem, User, Pending } from '@/ui'
 import type { Session } from '@/types'
@@ -56,13 +58,23 @@ export function App() {
     }
   }, [session])
   useEffect(() => {
-    document.documentElement.lang = zh ? 'zh-CN' : 'en'
-    document.documentElement.classList.toggle('dark', dark)
-    if (dark) document.documentElement.setAttribute('data-theme', 'dark')
-    else document.documentElement.removeAttribute('data-theme')
+    const root = document.documentElement
+    root.setAttribute('data-theme-switching', '')
+    root.lang = zh ? 'zh-CN' : 'en'
+    root.classList.toggle('dark', dark)
+    root.dataset.theme = dark ? 'dark' : 'light'
+    root.style.colorScheme = dark ? 'dark' : 'light'
     document.title = 'Runbox Admin'
-    localStorage.setItem('runbox.lang', zh ? 'zh' : 'en')
-    localStorage.setItem('runbox.theme', dark ? 'dark' : 'light')
+    try {
+      localStorage.setItem('runbox.lang', zh ? 'zh' : 'en')
+      localStorage.setItem('runbox.theme', dark ? 'dark' : 'light')
+    } catch {
+      /* ignore */
+    }
+    const id = requestAnimationFrame(() => {
+      root.removeAttribute('data-theme-switching')
+    })
+    return () => cancelAnimationFrame(id)
   }, [dark, zh])
   return (
     <Preferences.Provider
@@ -75,37 +87,42 @@ export function App() {
         toggleTheme: () => theme(!dark),
       }}
     >
-      <Toaster
-        position="top-center"
-        visibleToasts={1}
-        duration={2400}
-        mobileOffset={{ top: 64 }}
-        theme={dark ? 'dark' : 'light'}
-      />
-      {session ? (
-        <User.Provider value={session}>
-          <Shell key={session.token_id} signOut={() => reset()} />
-        </User.Provider>
-      ) : isPending ? (
-        <div className="entry-state">
-          <Pending loading error={null} />
-        </div>
-      ) : error ? (
-        <div className="entry-state">
-          <div className="grid max-w-md gap-4">
-            <Problem error={error} />
-            <Button onClick={() => location.reload()}>{zh ? '重新连接' : 'Reconnect'}</Button>
+      <TooltipProvider delay={320} closeDelay={140}>
+        {createPortal(
+          <Toaster
+            position="top-center"
+            visibleToasts={1}
+            duration={2400}
+            mobileOffset={{ top: 64 }}
+            theme={dark ? 'dark' : 'light'}
+          />,
+          document.body
+        )}
+        {session ? (
+          <User.Provider value={session}>
+            <Shell key={session.token_id} signOut={() => reset()} />
+          </User.Provider>
+        ) : isPending ? (
+          <div className="entry-state">
+            <Pending loading error={null} />
           </div>
-        </div>
-      ) : (
-        <Login
-          expired={expired}
-          login={(data) => {
-            cache.setQueryData(['session'], data)
-            setExpired(false)
-          }}
-        />
-      )}
+        ) : error ? (
+          <div className="entry-state">
+            <div className="grid max-w-md gap-4">
+              <Problem error={error} />
+              <Button onClick={() => location.reload()}>{zh ? '重新连接' : 'Reconnect'}</Button>
+            </div>
+          </div>
+        ) : (
+          <Login
+            expired={expired}
+            login={(data) => {
+              cache.setQueryData(['session'], data)
+              setExpired(false)
+            }}
+          />
+        )}
+      </TooltipProvider>
     </Preferences.Provider>
   )
 }

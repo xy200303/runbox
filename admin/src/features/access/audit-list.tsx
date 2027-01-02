@@ -154,6 +154,10 @@ export function AuditList({
   return (
     <DataTable<Audit>
       title={t('审计日志', 'Audit Log')}
+      description={t(
+        '记录配置修改、令牌操作与工作区文件访问。时间按当前浏览器时区显示。',
+        'Records configuration changes, token operations and workspace file access in local time.'
+      )}
       rowKey="id"
       data={auditRows}
       columns={auditColumns}
