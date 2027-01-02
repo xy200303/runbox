@@ -1,18 +1,18 @@
 ---
 title: "3.4 文档构建流水线"
-description: 在 Runbox v0.6.16 full 镜像中用 Typst 和 XeLaTeX 排版中文文档，加载工作区字体，导出 PDF、SVG 和 PNG，转换办公文档。
+description: 在 Runbox v0.6.17 full 镜像中用 Typst 和 XeLaTeX 排版中文文档，加载工作区字体，导出 PDF、SVG 和 PNG，转换办公文档。
 ---
 
 在工作区中，Typst 可以将同一份文档导出为 PDF、SVG 或 PNG。已有 LaTeX 项目可以继续用 TeX Live 编译，办公文档和 Markdown 可以用 LibreOffice 或 Pandoc 转换。
 
 ## 3.4.1 运行环境与镜像准备
 
-先按[快速开始](/guide/quickstart)启动 `xy200303/runbox:v0.6.16`（或通过一键安装脚本安装宿主机服务，默认拉取 `full` 镜像）。`full` 镜像内置以下文档工具：
+先按[快速开始](/guide/quickstart)启动 `xy200303/runbox:v0.6.17`（或通过一键安装脚本安装宿主机服务，默认拉取 `full` 镜像）。`full` 镜像内置以下文档工具：
 
 - **中文 TeX 工具链**：`latexmk`、`xelatex`（`texlive-xetex`）、`ctex` 宏包与 Fandol 字体（`texlive-lang-chinese`）、`amsmath` / `booktabs` 等常用宏包（`texlive-latex-extra`），以及 `Noto CJK` 与 `Liberation` 字体。
 - **跨格式办公转换**：`pandoc` 与无头模式 `libreoffice`（Writer / Calc / Impress），配合 `python-docx`、`python-pptx`、`openpyxl`、`pypdf`、`pdfplumber` 等 Python 库。
 
-`v0.6.16-minimal` 和 `v0.6.16-toolbox` 也带有 Poppler。使用 Typst、Inkscape、ImageMagick、TeX 和 LibreOffice 时请选择 `full`。
+`v0.6.17-minimal` 和 `v0.6.17-toolbox` 也带有 Poppler。使用 Typst、Inkscape、ImageMagick、TeX 和 LibreOffice 时请选择 `full`。
 
 ### 使用 Typst 离线排版
 
@@ -80,10 +80,10 @@ python3 -c 'import pymupdf, PIL, cairosvg, fontTools'
 
 ### 论文、技术报告与代码清单
 
-从 `v0.6.8` 起，full 镜像已内置下列宏包和字体。先在宿主机上拉取镜像，再将编译任务所在分组的镜像设置为 `xy200303/runbox:v0.6.16`。下方的排版命令都在沙箱内运行。
+从 `v0.6.8` 起，full 镜像已内置下列宏包和字体。先在宿主机上拉取镜像，再将编译任务所在分组的镜像设置为 `xy200303/runbox:v0.6.17`。下方的排版命令都在沙箱内运行。
 
 ```sh
-docker pull xy200303/runbox:v0.6.16
+docker pull xy200303/runbox:v0.6.17
 ```
 
 | 排版用途 | 可直接选用的字体族 |
@@ -404,7 +404,7 @@ sandbox = Client(
 )
 
 # 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX + Noto CJK 字体）
-sandbox.write_text("brief.md", "# 项目周报\n\n- 已完成 **Runbox v0.6.16** 接入\n- 导出延迟降至 `15ms`\n")
+sandbox.write_text("brief.md", "# 项目周报\n\n- 已完成 **Runbox v0.6.17** 接入\n- 导出延迟降至 `15ms`\n")
 md_res = sandbox.exec(
     'mkdir -p out && pandoc brief.md -o out/brief.pdf '
     '--pdf-engine=xelatex -V CJKmainfont="Noto Sans CJK SC" -V geometry:margin=2cm',
@@ -443,7 +443,7 @@ const sandbox = new Client({
 // 1. Markdown -> 中文 PDF（Pandoc + XeLaTeX）
 await sandbox.writeText(
   'brief.md',
-  '# 项目周报\n\n- 已完成 **Runbox v0.6.16** 接入\n- 导出延迟降至 `15ms`\n',
+  '# 项目周报\n\n- 已完成 **Runbox v0.6.17** 接入\n- 导出延迟降至 `15ms`\n',
 )
 const mdRes = await sandbox.exec(
   'mkdir -p out && pandoc brief.md -o out/brief.pdf ' +
@@ -494,7 +494,7 @@ func main() {
 	}
 
 	// 1. Markdown -> 中文 PDF
-	md := "# 项目周报\n\n- 已完成 **Runbox v0.6.16** 接入\n- 导出延迟降至 `15ms`\n"
+	md := "# 项目周报\n\n- 已完成 **Runbox v0.6.17** 接入\n- 导出延迟降至 `15ms`\n"
 	if err := sandbox.WriteText(ctx, "brief.md", md); err != nil {
 		log.Fatal(err)
 	}
@@ -534,7 +534,7 @@ curl -fsS -X PUT "http://127.0.0.1:8099/v1/text?path=brief.md" \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice" \
   -H "Content-Type: text/plain; charset=utf-8" \
-  --data-binary $'# 项目周报\n\n- 已完成 **Runbox v0.6.16** 接入\n- 导出延迟降至 `15ms`\n'
+  --data-binary $'# 项目周报\n\n- 已完成 **Runbox v0.6.17** 接入\n- 导出延迟降至 `15ms`\n'
 
 curl -fsS http://127.0.0.1:8099/v1/exec \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
@@ -563,7 +563,7 @@ curl -fsS http://127.0.0.1:8099/v1/exec \
 
 当大模型生成的 LaTeX 出现未闭合花括号或未定义宏时，按下面三步即可让 Agent 自动定位并自愈修复：
 
-1. **确认镜像层级**：若报错 `latexmk: command not found` 或 `libreoffice: not found`，检查当前空间绑定的镜像是否为 `xy200303/runbox:v0.6.16`（`full`）。
+1. **确认镜像层级**：若报错 `latexmk: command not found` 或 `libreoffice: not found`，检查当前空间绑定的镜像是否为 `xy200303/runbox:v0.6.17`（`full`）。
 2. **精准提取 `.tmp/latex/report.log` 错误行**：编译参数中开启了 `-file-line-error` 后，TeX 会在日志里输出 `report.tex:18: Undefined control sequence` 格式的定位行。无须把整份几千行的编译日志塞进模型上下文，运行 `rg -n -C 3 '^!|report\.tex:[0-9]+:' .tmp/latex/report.log`（或通过 `read_text(".tmp/latex/report.log", start_line=1, end_line=120)` 分段查看）即可拿到准确报错位置，配合 `edit_text` 修复后再重跑。
 3. **长篇论文改走后台任务**：包含大量 TikZ 矢量绘图、BibTeX 参考文献与多遍索引的百页文档可能耗时 2～5 分钟。改用[后台异步长任务](/guide/agent#314-后台任务与增量日志)（`start_job` + `job_output` 长轮询）提交编译命令，避免中间网关切断长连接；同一身份下并行编译多份文档时，请为每个任务分配独立的输出目录（如 `.tmp/latex-job1` 与 `out/job1/report.pdf`）。
 

@@ -55,7 +55,7 @@ Re-running the exact same installer command on an existing Runbox host performs 
 Choose this path if you want to run without Docker Desktop. Starting with v0.6.15, run the following PowerShell commands in place of the native installation above. The installer creates a dedicated `Runbox` distribution with Ubuntu 24.04, Docker Engine and the Linux Runbox service. If Windows asks for a reboot to enable WSL, sign back in and repeat the command.
 
 ```powershell
-irm https://github.com/xy200303/runbox/releases/download/v0.6.16/install.ps1 -OutFile install.ps1
+irm https://github.com/xy200303/runbox/releases/download/v0.6.17/install.ps1 -OutFile install.ps1
 .\install.ps1 -WSL2
 Invoke-RestMethod http://127.0.0.1:38099/ready
 wsl.exe -d Runbox --cd / --exec /usr/bin/runbox status
@@ -265,9 +265,9 @@ Runbox ships three official sandbox image tiers. Switch your host default anytim
 
 | Image tier | Pinned tag | Included toolchain & best fit |
 | --- | --- | --- |
-| `minimal` | `v0.6.16-minimal` | Python 3, Node.js, core CLI utilities, and PDF text extraction for fast lightweight tasks |
-| `toolbox` | `v0.6.16-toolbox` | Adds Git, GCC/Make, native build tools, and test runners for compiling and linting |
-| `full` | `v0.6.16` | Adds Typst, Inkscape, ImageMagick, Chinese XeLaTeX, LibreOffice, FFmpeg, and scientific Python (Pandas, Matplotlib) for reports and charts |
+| `minimal` | `v0.6.17-minimal` | Python 3, Node.js, core CLI utilities, and PDF text extraction for fast lightweight tasks |
+| `toolbox` | `v0.6.17-toolbox` | Adds Git, GCC/Make, native build tools, and test runners for compiling and linting |
+| `full` | `v0.6.17` | Adds Typst, Inkscape, ImageMagick, Chinese XeLaTeX, LibreOffice, FFmpeg, and scientific Python (Pandas, Matplotlib) for reports and charts |
 
 Each host's container pool also offers three isolation tiers, selectable per space policy or per SDK call with zero code rewrite:
 

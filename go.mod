@@ -19,7 +19,7 @@ require (
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/tiktoken-go/tokenizer v0.10.0
-	github.com/xy200303/runbox/sdk/go v0.6.16
+	github.com/xy200303/runbox/sdk/go v0.6.17
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
 )

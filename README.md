@@ -168,9 +168,9 @@ Open `/admin/` to review execution history, investigate failures and check node 
 
 | Variant | Pinned image | Best for |
 | --- | --- | --- |
-| minimal | `xy200303/runbox:v0.6.16-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
-| toolbox | `xy200303/runbox:v0.6.16-toolbox` | Native builds, testing, linting and TypeScript |
-| full | `xy200303/runbox:v0.6.16` | [Typst, Chinese LaTeX and vector graphics](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
+| minimal | `xy200303/runbox:v0.6.17-minimal` | Python, Node.js, Git, ripgrep and PDF text extraction |
+| toolbox | `xy200303/runbox:v0.6.17-toolbox` | Native builds, testing, linting and TypeScript |
+| full | `xy200303/runbox:v0.6.17` | [Typst, Chinese LaTeX and vector graphics](https://runbox.xyun.dev/en/guide/latex), LibreOffice, FFmpeg, Pandoc and scientific computing |
 
 The variants share an identical API. Rolling tags are `latest-minimal`, `latest-toolbox`, and `latest`. [Installed tools](docs/toolchain.md) · [Deployment guide](https://runbox.xyun.dev/en/guide/deploy)
 

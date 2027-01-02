@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.17 — 2027-01-02
 
 - **Breaking** — Replace `max_output_bytes` with `max_output_tokens` in command, stream, session and job requests. Use `max_lines` and `max_tokens` instead of `max_bytes` for text reads. Update the server, execution image and SDKs together. Choose new limits in tokens rather than copying byte values. Signed transfers and server byte ceilings are unchanged.
 - Keep interactive terminal output live and return the most recent lines or tokens in `output_preview` on exit. Set `log_on_overflow` in the WebSocket `start` message to save a transcript only when the buffer overflows. Set `output_log` to choose its path.
