@@ -10,15 +10,24 @@ class OutputOptionsTests(unittest.TestCase):
     def _client(self):
         return Client("http://runbox.test", "business", "alice")
 
+    def test_read_text_sends_line_and_token_limits(self):
+        with self._client() as client:
+            with patch.object(client, "_json", return_value={}) as request:
+                client.read_text("main.py", start_line=2, max_lines=3, max_tokens=4)
+            url = request.call_args.args[1]
+            self.assertIn("max_lines=3", url)
+            self.assertIn("max_tokens=4", url)
+            self.assertNotIn("max_bytes", url)
+
     def test_exec_sends_output_options_and_returns_log(self):
         body = (b'{"exit_code":0,"stdout":"ok","files":[],"queue_ms":0,'
                 b'"log_path":"work/run.log","output_lines":2,"output_bytes":5,"output_truncated":true}')
         with self._client() as client:
             with patch.object(client._pool, "request", return_value=Mock(status=200, data=body)) as request:
-                result = client.exec("true", max_output_lines=10, max_output_bytes=2048, output_log="work/run.log")
+                result = client.exec("true", max_output_lines=10, max_output_tokens=2048, output_log="work/run.log")
             sent = json.loads(request.call_args.kwargs["body"].decode())
             self.assertEqual(sent["max_output_lines"], 10)
-            self.assertEqual(sent["max_output_bytes"], 2048)
+            self.assertEqual(sent["max_output_tokens"], 2048)
             self.assertEqual(sent["output_log"], "work/run.log")
             self.assertEqual(result["log_path"], "work/run.log")
             self.assertEqual(result["output_lines"], 2)
@@ -27,22 +36,22 @@ class OutputOptionsTests(unittest.TestCase):
         with self._client() as client:
             with patch.object(client, "_multipart", return_value={}) as multipart:
                 client.exec("true", files=[FileUpload("files/in.txt", data=b"x")],
-                            max_output_lines=3, max_output_bytes=1024, output_log="work/run.log")
+                            max_output_lines=3, max_output_tokens=1024, output_log="work/run.log")
             fields = dict(multipart.call_args.args[1])
             self.assertEqual(fields["max_output_lines"], "3")
-            self.assertEqual(fields["max_output_bytes"], "1024")
+            self.assertEqual(fields["max_output_tokens"], "1024")
             self.assertEqual(fields["output_log"], "work/run.log")
 
     def test_session_job_and_stream_send_output_options(self):
         with self._client() as client:
             with patch.object(client, "_json", return_value={}) as call:
                 client.exec_session("0" * 32, "pass", max_output_lines=2,
-                                    max_output_bytes=100, output_log="work/session.log")
+                                    max_output_tokens=100, output_log="work/session.log")
                 self.assertEqual(call.call_args.args[2]["max_output_lines"], 2)
                 self.assertEqual(call.call_args.args[2]["output_log"], "work/session.log")
             with patch.object(client, "_json", return_value={}) as call:
                 client.start_job("true", max_output_lines=4,
-                                 max_output_bytes=200, output_log="work/job.log")
+                                 max_output_tokens=200, output_log="work/job.log")
                 self.assertEqual(call.call_args.args[2]["max_output_lines"], 4)
                 self.assertEqual(call.call_args.args[2]["output_log"], "work/job.log")
             response = Mock(status=200)
@@ -51,7 +60,7 @@ class OutputOptionsTests(unittest.TestCase):
             response.__exit__ = Mock(return_value=False)
             with patch.object(client._pool, "request", return_value=response) as request:
                 events = list(client.exec_stream("true", max_output_lines=5,
-                                                 max_output_bytes=300, output_log="work/stream.log"))
+                                                 max_output_tokens=300, output_log="work/stream.log"))
             sent = json.loads(request.call_args.kwargs["body"].decode())
             self.assertEqual(sent["max_output_lines"], 5)
             self.assertEqual(sent["output_log"], "work/stream.log")

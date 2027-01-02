@@ -107,12 +107,15 @@ For large or binary files use `GET /v1/path` with a byte range.
 ### GET /v1/text?path=src/main.py
 
 `start_line` and `end_line` are one-based and inclusive. Omit them to read
-from the beginning through EOF. `max_bytes` limits the raw text in each
-page, with a minimum of 4 and a default and maximum of `RUNBOX_MAX_STDOUT_BYTES`.
+from the beginning through EOF. Use `max_lines` and `max_tokens` to bound a
+page. The first limit reached wins. Both default to zero (no caller limit).
+Runbox counts `o200k_base` tokens locally. The server's byte ceiling still
+protects memory. If even the first character exceeds the token budget,
+increase `max_tokens` and retry the same offset after the 400 response.
 Each request reads the current file independently.
 
 ```http
-GET /v1/text?path=src/main.py&start_line=1&max_bytes=8
+GET /v1/text?path=src/main.py&start_line=1&max_lines=1&max_tokens=32
 ```
 
 For a file containing `x = 1\nx = 1\n` the response body is
@@ -124,8 +127,8 @@ For a file containing `x = 1\nx = 1\n` the response body is
 If `next_byte` is present, send it as the absolute, zero-based `offset` in
 place of `start_line`. Keep the same `end_line` if supplied. Coordinate
 concurrent writes in the caller if multiple pages must reflect the same content.
-Pages prefer whole lines and split long lines at UTF-8 character
-boundaries. Concatenate the returned content without adding line breaks.
+The token budget can end a page mid-line, always at a UTF-8 character
+boundary. Concatenate the returned content without adding line breaks.
 
 ### PUT /v1/text?path=src/main.py
 
@@ -174,11 +177,13 @@ Content-Type: application/json
 - `timeout_seconds` is optional; `0`/absent uses `RUNBOX_DEFAULT_TIMEOUT` and
   values above `RUNBOX_MAX_TIMEOUT` are clamped.
 - Files are referenced by workspace-relative path, for example `files/input.csv`.
-- `max_output_lines` and `max_output_bytes` are optional inline output budgets.
+- `max_output_lines` and `max_output_tokens` are optional inline output budgets.
   When either is exceeded, Runbox saves the complete secret-scrubbed output to a
   workspace log and returns `log_path`, `output_lines`, `output_bytes` and
-  `output_truncated`. `max_output_bytes` is capped by
-  `RUNBOX_MAX_STDOUT_BYTES` and the active resource policy.
+  `output_truncated`. Tokens use the same `o200k_base` encoding as text
+  reads. The preview starts at the beginning of the output and contains no
+  truncation marker. `RUNBOX_MAX_STDOUT_BYTES` and resource policies remain
+  independent safety ceilings.
 - `output_log` is an optional workspace-relative path. When set, Runbox always
   saves the complete output there, even below the inline limit. Without it, a
   log is created only after a limit is exceeded.
@@ -186,7 +191,7 @@ Content-Type: application/json
 ### Multipart
 
 Send `command` and optional `timeout_seconds`, `skip_outputs`,
-`max_output_lines`, `max_output_bytes` or `output_log` before the file parts.
+`max_output_lines`, `max_output_tokens` or `output_log` before the file parts.
 Follow the ordered manifest format below. A failed upload prevents command launch.
 Set `skip_outputs` to true for an execution that only needs stdout and exit status.
 

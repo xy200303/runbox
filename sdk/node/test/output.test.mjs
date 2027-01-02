@@ -23,12 +23,12 @@ test('exec sends output options and decodes log metadata', async () => {
     },
   })
   const result = await client.exec('true', {
-    maxOutputLines: 3, maxOutputBytes: 2048, outputLog: 'work/run.log',
+    maxOutputLines: 3, maxOutputTokens: 2048, outputLog: 'work/run.log',
   })
   const request = requests.find((item) => item.url.endsWith('/v1/exec'))
   const body = JSON.parse(String(request.init.body))
   assert.equal(body.max_output_lines, 3)
-  assert.equal(body.max_output_bytes, 2048)
+  assert.equal(body.max_output_tokens, 2048)
   assert.equal(body.output_log, 'work/run.log')
   assert.equal(result.log_path, 'work/run.log')
   assert.equal(result.output_lines, 7)
@@ -89,10 +89,10 @@ test('session and job requests send output options', async () => {
     },
   })
   await client.execSession('0'.repeat(32), 'pass', {
-    maxOutputLines: 2, maxOutputBytes: 100, outputLog: 'work/session.log',
+    maxOutputLines: 2, maxOutputTokens: 100, outputLog: 'work/session.log',
   })
   await client.startJob('true', {
-    maxOutputLines: 4, maxOutputBytes: 200, outputLog: 'work/job.log',
+    maxOutputLines: 4, maxOutputTokens: 200, outputLog: 'work/job.log',
   })
   const session = bodies.find((item) => item.url.endsWith('/exec'))
   const job = bodies.find((item) => item.url.endsWith('/v1/jobs'))
@@ -115,10 +115,24 @@ test('execStream sends output options', async () => {
   })
   const events = []
   for await (const event of client.execStream('true', {
-    maxOutputLines: 5, maxOutputBytes: 300, outputLog: 'work/stream.log',
+    maxOutputLines: 5, maxOutputTokens: 300, outputLog: 'work/stream.log',
   })) events.push(event.type)
   assert.equal(body.max_output_lines, 5)
-  assert.equal(body.max_output_bytes, 300)
+  assert.equal(body.max_output_tokens, 300)
   assert.equal(body.output_log, 'work/stream.log')
   assert.deepEqual(events, ['exit'])
+})
+
+test('text pages send both budgets and preserve the byte cursor', async () => {
+  const urls = []
+  const client = new Client({
+    baseUrl: 'http://runbox.test', token: 'k', identity: 'alice',
+    fetch: async url => { urls.push(new URL(url)); return jsonFetch({ content: 'hello', next_byte: 5 })() },
+  })
+  const page = await client.readText('main.py', { max_lines: 3, max_tokens: 1 })
+  const query = urls.at(-1).searchParams
+  assert.equal(query.get('max_lines'), '3')
+  assert.equal(query.get('max_tokens'), '1')
+  assert.equal(query.has('max_bytes'), false)
+  assert.equal(page.next_byte, 5)
 })

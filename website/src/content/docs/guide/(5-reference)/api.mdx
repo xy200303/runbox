@@ -379,9 +379,9 @@ Runbox 在工作区根目录中启动非特权进程执行 Shell 命令。默认
   - `timeout_seconds`（`int`，可选）：超时秒数，默认 `60`，受 `max_timeout_seconds` 与资源策略上限约束。
   - `skip_outputs`（`bool`，可选）：设为 `true` 时跳过 `out/` 目录产物扫描，适合高频纯命令调用。
   - `max_output_lines`（`int`，可选）：内联输出的行数预算，标准输出和标准错误合计；超过后完整输出自动落盘并返回 `log_path`。
-  - `max_output_bytes`（`int`，可选）：内联输出的字节预算；实际上限取该值与服务端 `max_stdout_bytes` 的较小者。
+  - `max_output_tokens` 限制返回文本的 token 数，使用 `o200k_base` 离线计数。服务端仍单独执行 `max_stdout_bytes` 资源限制。
   - `output_log`（`string`，可选）：工作区相对路径；设置后始终把完整输出保存到该文件，即使未超过内联限制。
-- **请求格式 2（`multipart/form-data`）**：在一次 HTTP 请求里先上传输入文件再立即执行命令。文本表单字段（`command`、可选 `timeout_seconds`、可选 `skip_outputs`、可选 `max_output_lines`、可选 `max_output_bytes`、可选 `output_log`、`manifest`）必须排在所有 `files` 二进制字段之前，`manifest` 为形如 `[{"path":"in/data.csv"}]` 的 JSON 字符串，`files` 的顺序和数量必须与 `manifest` 严格一致。
+- **请求格式 2（`multipart/form-data`）**：在一次 HTTP 请求里先上传输入文件再立即执行命令。文本表单字段（`command`、可选 `timeout_seconds`、可选 `skip_outputs`、可选 `max_output_lines`、可选 `max_output_tokens`、可选 `output_log`、`manifest`）必须排在所有 `files` 二进制字段之前，`manifest` 为形如 `[{"path":"in/data.csv"}]` 的 JSON 字符串，`files` 的顺序和数量必须与 `manifest` 严格一致。
 
 响应体（`200 OK`）：
 
@@ -407,7 +407,7 @@ Runbox 在工作区根目录中启动非特权进程执行 Shell 命令。默认
 ### `POST /v1/exec/stream`（流式 NDJSON 执行）
 
 - **所需权限**：`execute`
-- **请求体（`application/json`）**：包含 `command`、`timeout_seconds`、`skip_outputs`，以及可选的 `max_output_lines`、`max_output_bytes`、`output_log`，字段含义与 `POST /v1/exec` 相同。
+- **请求体（`application/json`）**：包含 `command`、`timeout_seconds`、`skip_outputs`，以及可选的 `max_output_lines`、`max_output_tokens`、`output_log`，字段含义与 `POST /v1/exec` 相同。
 - **响应体（`200 OK`，`application/x-ndjson`）**：每行一条独立的 JSON 事件对象，按产生时间实时刷出：
 
 ```json
@@ -432,14 +432,16 @@ Runbox 不会因为命令慢或长时间没有输出而主动断开请求。唯�
 
 ### 输出限制与自动落盘
 
-`POST /v1/exec`、`POST /v1/exec/stream`、`POST /v1/sessions/{id}/exec` 和 `POST /v1/jobs` 都接受可选的 `max_output_lines`、`max_output_bytes` 与 `output_log`：
+`POST /v1/exec`、`POST /v1/exec/stream`、`POST /v1/sessions/{id}/exec` 和 `POST /v1/jobs` 都接受可选的 `max_output_lines`、`max_output_tokens` 与 `output_log`：
 
 - `max_output_lines`：合并标准输出/标准错误后的内联行数预算（按脱敏后的内容计，未以换行结尾的最后一行也算一行）。
-- `max_output_bytes`：内联字节预算，实际上限取该值与服务端 `max_stdout_bytes` 的较小者。
+- `max_output_tokens` 限制返回文本的 token 数，使用 `o200k_base` 离线计数。服务端仍单独执行 `max_stdout_bytes` 资源限制。
 - `output_log`：工作区相对路径；设置后始终保存完整输出，即使未超过内联限制。
 
-超过任一行/字节预算时，Runbox 把脱敏后的完整输出保存到工作区日志文件（未指定路径时自动生成 `.logs/exec_<id>.log`、`.logs/session_<id>.log` 或 `.logs/job_<id>.log`），并在结果或错误中返回 `log_path`、`output_lines`、`output_bytes`、`output_truncated` 和 `log_truncated`。未传 `output_log` 且未超限时不会产生文件。日志文件是普通工作区文件，调用方如果提供工作区文件浏览，应自行隐藏并清理 `.logs`。
+超过任一行数或 token 预算时，Runbox 把脱敏后的完整输出保存到工作区日志文件（未指定路径时自动生成 `.logs/exec_<id>.log`、`.logs/session_<id>.log` 或 `.logs/job_<id>.log`），并在结果或错误中返回 `log_path`、`output_lines`、`output_bytes`、`output_truncated` 和 `log_truncated`。未传 `output_log` 且未超限时不会产生文件。日志文件是普通工作区文件，调用方如果提供工作区文件浏览，应自行隐藏并清理 `.logs`。
 日志和内联预览按到达顺序合并标准输出与标准错误。
+
+交互式终端会持续回显。在 `start` 消息里用 `max_output_lines` 和 `max_output_tokens` 控制环形缓冲区的预览范围。退出时，`output_preview` 返回最近的输出，`output_truncated` 表示是否丢弃了较早的内容。设置 `log_on_overflow: true` 后，只有超限才会从头保存终端记录。可以用 `output_log` 指定路径，省略时自动生成。只传路径时始终保存，两项都不传时不写日志。终端记录可能包含回显的输入。
 
 后台任务的增量输出接口仍维护 1 MiB 环形缓冲和 `dropped_bytes` 语义，完整日志文件才是全量来源；任务元数据和输出分页都会返回 `log_path`。任务日志自动落盘同样受 `RUNBOX_MAX_OUTPUT_BYTES` 上限约束，`log_truncated` 表示日志本身被截断。
 
@@ -605,7 +607,7 @@ curl -fsSN http://127.0.0.1:8099/v1/exec/stream \
 | `POST` | `/v1/sessions` | `201 Created` | 创建会话：`{"runtime": "python", "idle_timeout_seconds": 300, "lifetime_seconds": 1800}`。`runtime` 支持 `shell`、`python`、`node`。 |
 | `GET` | `/v1/sessions` | `200 OK` | 列出当前身份下所有存活会话，返回 `{"sessions": [...]}`。 |
 | `GET` | `/v1/sessions/{id}` | `200 OK` | 查询单个 32 位十六进制会话 `{id}` 的状态（`idle`、`running` 或 `closed`）及过期时间。 |
-| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | 在会话内执行一段代码：`{"code": "x += 1\nprint(x)", "timeout_seconds": 30}`，返回 `Result` 结构；也支持 `max_output_lines`、`max_output_bytes`、`output_log` 输出选项。 |
+| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | 在会话内执行一段代码：`{"code": "x += 1\nprint(x)", "timeout_seconds": 30}`，返回 `Result` 结构；也支持 `max_output_lines`、`max_output_tokens`、`output_log` 输出选项。 |
 | `DELETE` | `/v1/sessions/{id}` | `200 OK` | 终止解释器进程并释放内存资源，返回关闭后的 `Session` 对象。 |
 
 ### 会话对象 JSON 示例
@@ -791,7 +793,7 @@ curl -fsS -X DELETE "http://127.0.0.1:8099/v1/sessions/$sid" \
 }
 ```
 
-每个任务维护 1 MiB 环形输出缓冲区。下次轮询时将上次返回的 `next_offset` 作为 `offset` 传入；若输出速率极快导致旧日志滑出环形窗口，`dropped_bytes` 会告诉你被跳过的字节数。当 `done` 变为 `true` 后，再调用一次 `GET /v1/jobs/{id}` 即可读取最终的 `exit_code`。传入 `output_log`、`max_output_lines` 或 `max_output_bytes` 时，Runbox 会把完整输出保存到工作区日志，任务元数据和输出分页返回 `log_path`，`output_lines` 与 `log_truncated` 也会出现在任务元数据中；环形缓冲和 `dropped_bytes` 语义不变。
+每个任务维护 1 MiB 环形输出缓冲区。下次轮询时将上次返回的 `next_offset` 作为 `offset` 传入；若输出速率极快导致旧日志滑出环形窗口，`dropped_bytes` 会告诉你被跳过的字节数。当 `done` 变为 `true` 后，再调用一次 `GET /v1/jobs/{id}` 即可读取最终的 `exit_code`。传入 `output_log`、`max_output_lines` 或 `max_output_tokens` 时，Runbox 会把完整输出保存到工作区日志，任务元数据和输出分页返回 `log_path`，`output_lines` 与 `log_truncated` 也会出现在任务元数据中；环形缓冲和 `dropped_bytes` 语义不变。
 
 ### 多语言调用示例
 
@@ -1072,7 +1074,7 @@ func main() {
 
 | 方法 | 路径与参数 | 所需权限 | 请求与响应说明 |
 | --- | --- | --- | --- |
-| `GET` | `/v1/text?path=...` | `files.read` | 按行范围或字节偏移分页读取 UTF-8 文本。支持可选查询参数 `start_line`（从 `1` 开始，含）、`end_line`（含）、`offset`、`max_bytes`。返回 `TextPage`。 |
+| `GET` | `/v1/text?path=...` | `files.read` | 按行范围或字节偏移分页读取 UTF-8 文本。支持可选查询参数 `start_line`（从 `1` 开始，含）、`end_line`（含）、`offset`、`max_lines`、`max_tokens`。返回 `TextPage`。 |
 | `PUT` | `/v1/text?path=...` | `files.write` | 创建或覆盖单个 UTF-8 文本文件（自动创建父目录）。要求 `Content-Type: text/plain; charset=utf-8`，新建返回 `201`，覆盖返回 `200`，响应 `{"path": "..."}`。 |
 | `PATCH` | `/v1/text?path=...` | `files.write` | 对单个文件原子应用 1 到 64 处互不重叠的文本替换。请求体 `{"edits": [{"old_text": "...", "new_text": "...", "start_line": 10}]}`，其中 `start_line` 可选，用于在多处相同文本中消歧。 |
 | `POST` | `/v1/patch` | `files.write` | 在工作区根目录执行 `git apply`。请求体 `{"diff": "...", "check": false}`；`check: true` 仅校验补丁能否干净合入（返回 `{"applied": false}`），实际合入返回 `{"applied": true}`。 |
@@ -1087,12 +1089,11 @@ func main() {
   "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
   "start_line": 1,
   "end_line": 2,
-  "total_lines": 2,
-  "next_byte": 0
+  "total_lines": 2
 }
 ```
 
-当文件较大被 `max_bytes` 截断时，`next_byte` 会大于 `0`，下一轮把 `next_byte` 作为 `offset` 传入即可继续翻页。
+用 `max_lines` 和 `max_tokens` 控制每页大小。如果返回了 `next_byte`，下一页就把它传给 `offset`。页面可能在一行中间结束，但会保留完整的 UTF-8 字符。
 
 `GET /v1/list?path=src`：
 

@@ -68,7 +68,13 @@ with open("input.csv", "rb") as handle:
 Each attachment uses the workspace path supplied to `FileUpload`. `exec` returns the parsed JSON response, including
 `exit_code`, `stdout`, `files` and `duration_ms`. Synchronous execution combines stdout and stderr.
 
-Pass `max_output_lines`, `max_output_bytes` or `output_log` to bound inline
+Use `max_lines=120, max_tokens=2048` for a text page.
+For a bounded WebSocket terminal, pass `max_output_lines=120, max_output_tokens=2048`
+at startup. Live output continues. The exit preview keeps the most recent
+text within both limits. Set `log_on_overflow=True` to save the terminal
+transcript only on overflow. Tokens use `o200k_base`.
+
+Pass `max_output_lines`, `max_output_tokens` or `output_log` to bound inline
 output. When a limit is exceeded, Runbox saves the complete output to a workspace
 log and returns `log_path`, `output_lines`, `output_bytes` and
 `output_truncated`; `output_log` always saves the full output. The same options

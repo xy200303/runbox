@@ -22,23 +22,27 @@ func (h *Handler) HandleReadText(c *gin.Context) {
 		h.fail(c, err)
 		return
 	}
-	q := workspace.TextRange{MaxBytes: h.cfg.MaxStdoutBytes}
+	if _, old := c.GetQuery("max_bytes"); old {
+		h.fail(c, sandbox.BadRequest("max_bytes was removed; use max_lines or max_tokens"))
+		return
+	}
+	var q sandbox.TextRange
 	for key, dest := range map[string]*int{
 		"start_line": &q.StartLine,
 		"end_line":   &q.EndLine,
 		"offset":     &q.Offset,
-		"max_bytes":  &q.MaxBytes,
+		"max_lines":  &q.MaxLines,
+		"max_tokens": &q.MaxTokens,
 	} {
 		if value, ok := c.GetQuery(key); ok {
 			n, err := strconv.Atoi(value)
-			if err != nil || n < 0 || (n == 0 && key != "offset") {
+			if err != nil || n < 0 || (n == 0 && (key == "start_line" || key == "end_line")) {
 				h.fail(c, sandbox.BadRequest("invalid "+key))
 				return
 			}
 			*dest = n
 		}
 	}
-	q.MaxBytes = min(q.MaxBytes, h.cfg.MaxStdoutBytes)
 	page, err := h.svc.ReadText(c.Request.Context(), id, c.Query("path"), q)
 	if err != nil {
 		h.fail(c, err)

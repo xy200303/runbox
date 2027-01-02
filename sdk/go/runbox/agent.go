@@ -76,7 +76,8 @@ func (c *Client) ReadText(ctx context.Context, path string, q TextRange) (TextPa
 		"start_line": q.StartLine,
 		"end_line":   q.EndLine,
 		"offset":     q.Offset,
-		"max_bytes":  q.MaxBytes,
+		"max_lines":  q.MaxLines,
+		"max_tokens": q.MaxTokens,
 	} {
 		if v != 0 {
 			values.Set(k, strconv.Itoa(v))

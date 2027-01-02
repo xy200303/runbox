@@ -379,9 +379,9 @@ Commands run as an unprivileged user rooted at the workspace directory. Unless `
   - `timeout_seconds` (`int`, optional): Execution timeout in seconds (default `60`, capped by `max_timeout_seconds` and active resource policies).
   - `skip_outputs` (`bool`, optional): Set `true` to skip scanning `out/` when no output file list is needed.
   - `max_output_lines` (`int`, optional): Inline line budget across stdout and stderr. Overflow saves the complete output to a workspace log and returns `log_path`.
-  - `max_output_bytes` (`int`, optional): Inline byte budget; the effective limit is the smaller of this value and the server `max_stdout_bytes`.
+  - `max_output_tokens` limits the preview in `o200k_base` tokens. The server still enforces `max_stdout_bytes` independently.
   - `output_log` (`string`, optional): Workspace-relative path. When set, the complete output is always saved there, even below the inline limit.
-- **Format 2 (`multipart/form-data`)**: Upload input files and run a command in a single round-trip. All form text fields (`command`, optional `timeout_seconds`, optional `skip_outputs`, optional `max_output_lines`, optional `max_output_bytes`, optional `output_log`, and `manifest`) must precede the `files` binary parts. `manifest` is a JSON array such as `[{"path":"input/data.csv"}]` matching the exact order and count of `files`.
+- **Format 2 (`multipart/form-data`)**: Upload input files and run a command in a single round-trip. All form text fields (`command`, optional `timeout_seconds`, optional `skip_outputs`, optional `max_output_lines`, optional `max_output_tokens`, optional `output_log`, and `manifest`) must precede the `files` binary parts. `manifest` is a JSON array such as `[{"path":"input/data.csv"}]` matching the exact order and count of `files`.
 
 Response body (`200 OK`):
 
@@ -407,7 +407,7 @@ When output options are used, responses also include `log_path`, `output_lines`,
 ### `POST /v1/exec/stream` (Streaming NDJSON Execution)
 
 - **Permission**: `execute`
-- **Request body (`application/json`)**: `command`, `timeout_seconds`, `skip_outputs`, and optional `max_output_lines`, `max_output_bytes`, `output_log`.
+- **Request body (`application/json`)**: `command`, `timeout_seconds`, `skip_outputs`, and optional `max_output_lines`, `max_output_tokens`, `output_log`.
 - **Response body (`200 OK`, `application/x-ndjson`)**: Newline-delimited JSON events flushed in real time:
 
 ```json
@@ -432,14 +432,16 @@ Clients can therefore keep a response-header timeout and pass through proxies th
 
 ### Output Limits and Automatic Logs
 
-`POST /v1/exec`, `POST /v1/exec/stream`, `POST /v1/sessions/{id}/exec` and `POST /v1/jobs` accept optional `max_output_lines`, `max_output_bytes` and `output_log`:
+`POST /v1/exec`, `POST /v1/exec/stream`, `POST /v1/sessions/{id}/exec` and `POST /v1/jobs` accept optional `max_output_lines`, `max_output_tokens` and `output_log`:
 
 - `max_output_lines`: Inline line budget across stdout and stderr after secret scrubbing; an unterminated final line counts as a line.
-- `max_output_bytes`: Inline byte budget; the effective limit is the smaller of this value and `max_stdout_bytes`.
+- `max_output_tokens` limits the preview in `o200k_base` tokens. The server still enforces `max_stdout_bytes` independently.
 - `output_log`: Workspace-relative path; the complete output is always saved there, even below the inline limit.
 
 When either inline budget is exceeded, Runbox saves the complete secret-scrubbed output to a workspace log (`.logs/exec_<id>.log`, `.logs/session_<id>.log`, or `.logs/job_<id>.log` when no path is given) and returns `log_path`, `output_lines`, `output_bytes`, `output_truncated` and `log_truncated` on the result or error. Without `output_log` and below both limits, no file is created. Logs are ordinary workspace files; callers that expose a workspace browser should hide and expire `.logs`.
 The log and inline preview merge stdout and stderr in arrival order.
+
+A WebSocket terminal always streams live output. Set `max_output_lines` and `max_output_tokens` in `start` to keep a ring buffer. On `exit`, `output_preview` contains the latest text. Set `log_on_overflow: true` to save the transcript from the beginning only if the preview overflows. `output_log` selects the path. Without that switch an explicit path always saves the transcript. With neither option the terminal writes no log. Transcripts can contain echoed input.
 
 Background jobs keep their 1 MiB ring buffer and `dropped_bytes` on the incremental output endpoint; the log file is the complete source of truth. Job metadata and output pages include `log_path`. Logs share the `RUNBOX_MAX_OUTPUT_BYTES` cap, and `log_truncated` reports a cap hit.
 
@@ -605,7 +607,7 @@ Interpreter sessions keep a live `shell`, `python`, or `node` process running in
 | `POST` | `/v1/sessions` | `201 Created` | Start a session: `{"runtime": "python", "idle_timeout_seconds": 300, "lifetime_seconds": 1800}`. `runtime` accepts `shell`, `python`, or `node`. |
 | `GET` | `/v1/sessions` | `200 OK` | List live sessions for this identity: `{"sessions": [...]}`. |
 | `GET` | `/v1/sessions/{id}` | `200 OK` | Inspect status (`idle`, `running`, `closed`) and expiry of a 32-char hex session `{id}`. |
-| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | Run code in the session: `{"code": "x += 1\nprint(x)", "timeout_seconds": 30}` -> returns `Result`; also accepts `max_output_lines`, `max_output_bytes`, and `output_log`. |
+| `POST` | `/v1/sessions/{id}/exec` | `200 OK` | Run code in the session: `{"code": "x += 1\nprint(x)", "timeout_seconds": 30}` -> returns `Result`; also accepts `max_output_lines`, `max_output_tokens`, and `output_log`. |
 | `DELETE` | `/v1/sessions/{id}` | `200 OK` | Stop the interpreter and release resources -> returns final `Session`. |
 
 ### Session JSON Example
@@ -791,7 +793,7 @@ Use background jobs for long-running builds, test suites, or batch scripts witho
 }
 ```
 
-Each job retains a 1 MiB rolling ring buffer. Pass `next_offset` as `offset` on the next poll; `dropped_bytes` reports any bytes evicted from the ring buffer if output exceeded 1 MiB between reads. Once `done` is `true`, call `GET /v1/jobs/{id}` to inspect `exit_code`. With `output_log`, `max_output_lines`, or `max_output_bytes`, Runbox saves the complete output to a workspace log; job metadata and output pages include `log_path`, and job metadata also includes `output_lines` and `log_truncated`. The ring buffer and `dropped_bytes` semantics are unchanged.
+Each job retains a 1 MiB rolling ring buffer. Pass `next_offset` as `offset` on the next poll; `dropped_bytes` reports any bytes evicted from the ring buffer if output exceeded 1 MiB between reads. Once `done` is `true`, call `GET /v1/jobs/{id}` to inspect `exit_code`. With `output_log`, `max_output_lines`, or `max_output_tokens`, Runbox saves the complete output to a workspace log; job metadata and output pages include `log_path`, and job metadata also includes `output_lines` and `log_truncated`. The ring buffer and `dropped_bytes` semantics are unchanged.
 
 ### Multi-Language Examples
 
@@ -1072,7 +1074,7 @@ These structured code-editing routes let AI coding agents inspect line ranges, p
 
 | Method | Path & Query | Permission | Request & Response |
 | --- | --- | --- | --- |
-| `GET` | `/v1/text?path=...` | `files.read` | Read UTF-8 text by 1-based inclusive `start_line` / `end_line` or byte `offset` / `max_bytes`. Returns `TextPage`. |
+| `GET` | `/v1/text?path=...` | `files.read` | Read UTF-8 text by 1-based inclusive `start_line` / `end_line` or byte `offset`. Bound the page with `max_lines`, `max_tokens`. Returns `TextPage`. |
 | `PUT` | `/v1/text?path=...` | `files.write` | Create (`201`) or overwrite (`200`) a UTF-8 file (`Content-Type: text/plain; charset=utf-8`), creating parent directories automatically. Returns `{"path": "..."}`. |
 | `PATCH` | `/v1/text?path=...` | `files.write` | Apply 1 to 64 disjoint exact replacements (`Content-Type: application/json`): `{"edits": [{"old_text": "...", "new_text": "...", "start_line": 10}]}`. Optional `start_line` disambiguates duplicate occurrences. |
 | `POST` | `/v1/patch` | `files.write` | Run `git apply` in the workspace root: `{"diff": "...", "check": false}`. `check: true` validates cleanly without writing (`{"applied": false}`); `check: false` applies and returns `{"applied": true}`. |
@@ -1087,12 +1089,11 @@ These structured code-editing routes let AI coding agents inspect line ranges, p
   "content": "def add(a: int, b: int) -> int:\n    return a + b\n",
   "start_line": 1,
   "end_line": 2,
-  "total_lines": 2,
-  "next_byte": 0
+  "total_lines": 2
 }
 ```
 
-When a large file is truncated by `max_bytes`, `next_byte` is positive; pass `next_byte` as `offset` to fetch the next page.
+Limit each page with `max_lines` and `max_tokens`. Use `next_byte` as the next `offset` until it is omitted. A page may end mid-line but always ends on a UTF-8 character boundary.
 
 `GET /v1/list?path=src`:
 

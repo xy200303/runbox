@@ -102,7 +102,7 @@ export interface ExecOptions {
   files?: FileUpload[]
   secrets?: Record<string, string>
   maxOutputLines?: number
-  maxOutputBytes?: number
+  maxOutputTokens?: number
   outputLog?: string
   identity?: Identity
 }

@@ -106,7 +106,7 @@ func (s *Service) RunCommand(ctx context.Context, id sandbox.Identity, req sandb
 	if err != nil {
 		return nil, err
 	}
-	opts, capture, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	opts, capture, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputTokens, req.OutputLog)
 	if err != nil {
 		return nil, err
 	}
@@ -130,8 +130,7 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 	run.spec.Secrets = secrets
 	var capture *outputCapture
 	if captureOutput {
-		inline := effectiveInlineBytes(run.spec.MaxStdout, opts.MaxBytes)
-		capture = newOutputCapture(inline, opts, "exec", stdout != nil || stderr != nil, s.maxLogBytes(), stdout, stderr)
+		capture = newOutputCapture(run.spec.MaxStdout, opts, "exec", stdout != nil || stderr != nil, s.maxLogBytes(), stdout, stderr)
 		run.spec.Stdout = capture.stdoutWriter()
 		run.spec.Stderr = capture.stderrWriter()
 	} else {
@@ -178,19 +177,7 @@ func (s *Service) execute(ctx context.Context, id sandbox.Identity, command stri
 		OOMKilled:         outcome.OOMKilled,
 	}
 	if capture != nil {
-		if stdout == nil && stderr == nil {
-			result.Stdout = info.Preview
-		} else {
-			result.Stdout = ""
-			if info.OutputTruncated {
-				result.OutputPreview = info.Preview
-			}
-		}
-		result.LogPath = info.LogPath
-		result.OutputLines = info.OutputLines
-		result.OutputBytes = info.OutputBytes
-		result.OutputTruncated = info.OutputTruncated
-		result.LogTruncated = info.LogTruncated
+		info.apply(result, stdout != nil || stderr != nil)
 	}
 	return result, nil
 }
@@ -227,9 +214,10 @@ func (s *Service) ApplyPatch(ctx context.Context, id sandbox.Identity, request s
 	return out, nil
 }
 
-func (s *Service) Terminal(ctx context.Context, id sandbox.Identity, start sandbox.Event, input <-chan proc.TerminalInput, ready func() error, output io.Writer) (int, error) {
+func (s *Service) Terminal(ctx context.Context, id sandbox.Identity, start sandbox.Event, input <-chan proc.TerminalInput, ready func() error, output io.Writer) (sandbox.Result, error) {
+	var result sandbox.Result
 	if runtime.GOOS != "linux" {
-		return 0, sandbox.NewError(501, "unsupported", "interactive terminals require Linux")
+		return result, sandbox.NewError(501, "unsupported", "interactive terminals require Linux")
 	}
 	if start.Command == "" {
 		start.Command = "exec /bin/bash --noprofile --norc -i"
@@ -242,23 +230,44 @@ func (s *Service) Terminal(ctx context.Context, id sandbox.Identity, start sandb
 	}
 	timeout, err := commandTimeout(start.TimeoutSeconds)
 	if err != nil {
-		return 0, err
+		return result, err
+	}
+	opts, captureOutput, err := normalizeOutputOptions(start.MaxOutputLines, start.MaxOutputTokens, start.OutputLog)
+	if err != nil {
+		return result, err
 	}
 	run, err := s.reserve(ctx, id, start.Command, timeout)
 	if err != nil {
-		return 0, err
+		return result, err
 	}
 	defer run.release()
 	session, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(s.work.ctx, cancel)()
+	var capture *outputCapture
+	if captureOutput || start.LogOnOverflow {
+		capture = newTerminalCapture(run.spec.MaxStdout, opts, start.LogOnOverflow, s.maxLogBytes(), output)
+		output = capture.stdoutWriter()
+	}
 	started := time.Now()
 	code, err := proc.RunTerminal(session, run.spec, start.Cols, start.Rows, input, ready, output)
 	s.record(run, "terminal", started, &proc.Result{ExitCode: code}, err)
+	result = sandbox.Result{ExitCode: code, Files: []sandbox.Output{}}
 	if err != nil {
-		return 0, executionError(err)
+		err = executionError(err)
 	}
-	return code, nil
+	if capture != nil {
+		info, saveErr := s.finishOutputCapture(ctx, capture, run.spec.Dir, run.spec.UID)
+		if err == nil && saveErr != nil {
+			err = sandbox.Internal("save output log: " + saveErr.Error())
+		}
+		if err != nil {
+			return result, withOutputResult(err, info)
+		}
+		info.apply(&result, true)
+		result.OutputPreview = info.Preview
+	}
+	return result, err
 }
 
 func executionError(err error) error {

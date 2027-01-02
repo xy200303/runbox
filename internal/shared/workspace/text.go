@@ -13,7 +13,12 @@ import (
 const MaxTextBytes = 2 << 20
 const MaxTextEdits = 64
 
-type TextRange = sandbox.TextRange
+// TextRange is the worker's bounded read window. The executor applies the
+// caller's line and token budgets without loading a tokenizer per worker.
+type TextRange struct {
+	StartLine, EndLine, Offset, MaxBytes int
+}
+
 type TextPage = sandbox.TextPage
 
 type TextEdit struct {

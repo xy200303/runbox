@@ -283,13 +283,13 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 	var response *http.Response
 	if len(req.Files) == 0 {
 		payload := Command{
-			Command:        req.Command,
-			TimeoutSeconds: wire.SecondsCeil(timeout),
-			SkipOutputs:    req.SkipOutputs,
-			Secrets:        req.Secrets,
-			MaxOutputLines: req.MaxOutputLines,
-			MaxOutputBytes: req.MaxOutputBytes,
-			OutputLog:      req.OutputLog,
+			Command:         req.Command,
+			TimeoutSeconds:  wire.SecondsCeil(timeout),
+			SkipOutputs:     req.SkipOutputs,
+			Secrets:         req.Secrets,
+			MaxOutputLines:  req.MaxOutputLines,
+			MaxOutputTokens: req.MaxOutputTokens,
+			OutputLog:       req.OutputLog,
 		}
 		body, err := json.Marshal(payload)
 		if err != nil {
@@ -326,14 +326,14 @@ func (c *Client) Run(ctx context.Context, req ExecRequest) (*Result, error) {
 					return
 				}
 			}
-			if req.MaxOutputLines > 0 {
+			if req.MaxOutputLines != 0 {
 				if err := writer.WriteField("max_output_lines", strconv.Itoa(req.MaxOutputLines)); err != nil {
 					pw.CloseWithError(err)
 					return
 				}
 			}
-			if req.MaxOutputBytes > 0 {
-				if err := writer.WriteField("max_output_bytes", strconv.Itoa(req.MaxOutputBytes)); err != nil {
+			if req.MaxOutputTokens != 0 {
+				if err := writer.WriteField("max_output_tokens", strconv.Itoa(req.MaxOutputTokens)); err != nil {
 					pw.CloseWithError(err)
 					return
 				}

@@ -155,7 +155,7 @@ func TestTextAPI(t *testing.T) {
 	if code, _ := call("PUT", path, "alice", "a\r\n中文\nb\nb\n"); code != 200 {
 		t.Fatalf("want 200, got %d", code)
 	}
-	code, raw := call("GET", path+"&start_line=2&end_line=3&max_bytes=7", "alice", "")
+	code, raw := call("GET", path+"&start_line=2&end_line=3&max_lines=1&max_tokens=4", "alice", "")
 	if code != 200 {
 		t.Fatalf("want 200, got %d", code)
 	}

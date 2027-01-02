@@ -77,7 +77,7 @@ func addTool[I, O any](srv *mcp.Server, permission, name, description string, fn
 func (h *Handler) MCPHandler() gin.HandlerFunc {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "runbox", Version: h.cfg.Version}, nil)
 	r := h.svc
-	addTool(srv, protocol.PermExecute, "execute_command", "Run a shell command in the workspace. Use rg or grep for content and rg --files or find for file names. Set skip_outputs for commands that need no artifact list. Set max_output_lines or max_output_bytes to bound inline output and save the full log; log_path is returned. Check exit_code.", func(ctx context.Context, id sandbox.Identity, in sandbox.Command) (*sandbox.Result, error) {
+	addTool(srv, protocol.PermExecute, "execute_command", "Run a shell command in the workspace. Use rg or grep for content and rg --files or find for file names. Set skip_outputs for commands that need no artifact list. Set max_output_lines or max_output_tokens (o200k_base) to bound inline output and save the full log; log_path is returned. Check exit_code.", func(ctx context.Context, id sandbox.Identity, in sandbox.Command) (*sandbox.Result, error) {
 		return r.RunCommand(ctx, id, in, nil, nil)
 	})
 	addTool(srv, protocol.PermRead, "list_directory", "List a workspace directory. Omit path for the root.", func(ctx context.Context, id sandbox.Identity, in struct {
@@ -86,13 +86,8 @@ func (h *Handler) MCPHandler() gin.HandlerFunc {
 		entries, err := r.List(ctx, id, in.Path)
 		return gin.H{"entries": entries}, err
 	})
-	addTool(srv, protocol.PermRead, "read_file", "Read UTF-8 text by inclusive 1-based lines or byte offset. Continue with next_byte as offset.", func(ctx context.Context, id sandbox.Identity, in readArgs) (workspace.TextPage, error) {
-		q := workspace.TextRange(in.TextRange)
-		if q.MaxBytes == 0 {
-			q.MaxBytes = h.cfg.MaxStdoutBytes
-		}
-		q.MaxBytes = min(q.MaxBytes, h.cfg.MaxStdoutBytes)
-		return r.ReadText(ctx, id, in.Path, q)
+	addTool(srv, protocol.PermRead, "read_file", "Read UTF-8 text by inclusive 1-based lines or byte offset. Bound a page with max_lines and max_tokens (o200k_base). Continue with next_byte as offset.", func(ctx context.Context, id sandbox.Identity, in readArgs) (workspace.TextPage, error) {
+		return r.ReadText(ctx, id, in.Path, in.TextRange)
 	})
 	addTool(srv, protocol.PermWrite, "write_file", "Create or overwrite one UTF-8 file. Empty content clears it.", func(ctx context.Context, id sandbox.Identity, in writeArgs) (fileArgs, error) {
 		_, err := r.ChangeText(ctx, id, in.Path, workspace.TextChange{Content: []byte(in.Content)})

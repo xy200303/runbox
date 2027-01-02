@@ -1,7 +1,7 @@
 # Agent protocols and SDKs
 
-Use matching v0.4.1 releases for the runner and SDKs. Use `GET /v1/capabilities`
-to check `features.text_api`, `apply_patch`, `jobs`, `exec_stream`,
+Use matching releases for the runner and SDKs. Use `GET /v1/capabilities`
+to check `features.text_api`, `token_limits`, `apply_patch`, `jobs`, `exec_stream`,
 `terminal` and `mcp`. Earlier images may lack these endpoints.
 
 All examples assume the [normal authentication and identity headers](api.md#authentication-and-identity).
@@ -90,17 +90,41 @@ overall timeout. Bound calls with a context, or with `signal` in Node.js.
 - `max_output_lines`: inline line budget across stdout and stderr, after secret
   scrubbing. An unterminated final line counts as a line. `0`/absent means no
   line limit.
-- `max_output_bytes`: inline byte budget. The effective limit is the smaller of
-  this value and the server's `max_stdout_bytes`; `0`/absent uses the server
-  limit.
+- `max_output_tokens` bounds the returned text in `o200k_base` tokens.
+  Counting is local and independent of the agent's model. Zero or omission
+  disables this budget. The server still enforces its byte ceiling.
 - `output_log`: workspace-relative path. When set, the complete output is always
   saved there, even if it stays below the inline limit.
 
-When an inline limit is exceeded, Runbox saves the complete secret-scrubbed
+Set both budgets when a tool has a fixed context window. For example,
+`{"command":"git diff","max_output_lines":120,"max_output_tokens":2048}`
+returns a prefix of at most 120 lines and 2,048 tokens, without a truncation
+marker. Check `output_truncated` before assuming the output is complete.
+JSON framing and metadata are outside the text budget.
+
+On `GET /v1/text` and MCP `read_file` use `max_lines` and `max_tokens`.
+Continue with `next_byte` as `offset`, even if the page ended mid-line.
+WebSocket terminals keep sending live `output` events. In `start` set
+`max_output_lines` and `max_output_tokens` to keep a bounded ring buffer.
+The `exit` result includes the latest text in `output_preview` and reports
+whether older text was dropped in `output_truncated`. Echoed input and
+control sequences count toward the terminal preview.
+
+```json
+{"type":"start","command":"make test","max_output_lines":80,"max_output_tokens":2048,"log_on_overflow":true,"output_log":"logs/tests.log"}
+```
+
+The terminal leaves `logs/tests.log` untouched if everything fits. On
+overflow it saves the transcript from the beginning, up to the server's log
+cap. Omit `output_log` to generate a path. With `log_on_overflow` omitted
+or false, an explicit path always saves the transcript and no path means
+no logging. Terminal transcripts can contain sensitive input.
+
+For commands, sessions and jobs that exceed an inline limit, Runbox saves the secret-scrubbed
 output to a workspace log and returns `log_path`, `output_lines`, `output_bytes`,
 `output_truncated` and `log_truncated`. Without `output_log` and below both
 limits, no file is created. Generated logs are `.logs/exec_<id>.log`,
-`.logs/session_<id>.log` or `.logs/job_<id>.log`. A log is capped by
+`.logs/session_<id>.log`, `.logs/terminal_<id>.log` or `.logs/job_<id>.log`. A log is capped by
 `RUNBOX_MAX_OUTPUT_BYTES`; `log_truncated` reports a cap hit. Errors after a
 spill include the same fields. `.logs` files are ordinary workspace files;
 callers that browse the workspace should hide and expire them. The log and
@@ -144,7 +168,7 @@ Pass the returned `next_offset` to the next read until `done`. The job
 log merges stdout and stderr in a bounded in-memory ring of at most
 `min(RUNBOX_MAX_STDOUT_BYTES, 1 MiB)` bytes. A positive `dropped_bytes`
 reports the gap before `offset`. Pass `output_log`, `max_output_lines` or
-`max_output_bytes` to keep a durable, complete log in the workspace; otherwise
+`max_output_tokens` to keep a durable, complete log in the workspace; otherwise
 use command redirection and `GET /v1/path` for downloads.
 
 The registry retains recent completions for up to 30 minutes. New jobs

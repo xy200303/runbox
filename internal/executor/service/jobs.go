@@ -148,12 +148,7 @@ func (j *job) Write(p []byte) (int, error) {
 	defer j.mu.Unlock()
 	n := len(p)
 	j.state.OutputBytes += int64(n)
-	if len(p) > len(j.log) {
-		p = p[len(p)-len(j.log):]
-	}
-	start := int((j.state.OutputBytes - int64(len(p))) % int64(len(j.log)))
-	written := copy(j.log[start:], p)
-	copy(j.log, p[written:])
+	writeRing(j.log, j.state.OutputBytes, p)
 	close(j.changed)
 	j.changed = make(chan struct{})
 	return n, nil
@@ -204,7 +199,7 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	if err != nil {
 		return sandbox.Job{}, err
 	}
-	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputTokens, req.OutputLog)
 	if err != nil {
 		return sandbox.Job{}, err
 	}
@@ -230,8 +225,7 @@ func (s *Service) StartJob(ctx context.Context, id sandbox.Identity, req sandbox
 	run.spec.Secrets = req.Secrets
 	var capture *outputCapture
 	if captureOutput {
-		inline := effectiveInlineBytes(run.spec.MaxStdout, opts.MaxBytes)
-		capture = newOutputCapture(inline, opts, "job", false, s.maxLogBytes(), j, j)
+		capture = newOutputCapture(run.spec.MaxStdout, opts, "job", false, s.maxLogBytes(), j, j)
 		run.spec.Stdout = capture.stdoutWriter()
 		run.spec.Stderr = capture.stderrWriter()
 	} else {

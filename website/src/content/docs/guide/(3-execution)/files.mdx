@@ -532,9 +532,11 @@ curl -fsS "http://127.0.0.1:8099/v1/archive?path=src&path=out" \
 </Tab>
 </Tabs>
 
-## 3.2.7 按行读取与字节分页
+## 3.2.7 按行数和 token 数读取
 
 AI Agent 阅读代码时通常只需要看某个函数所在的行区间。`GET /v1/text` 支持 1 起始的闭区间行号参数 `start_line` 与 `end_line`，同时返回文件总行数 `total_lines`。
+
+同时设置 `max_lines` 和 `max_tokens`，先达到哪个上限就停在哪。Runbox 在本地用 `o200k_base` 计数。如果连第一个字符都放不下，增大 `max_tokens` 后重试。
 
 读取包含中文或 Emoji 的长文本时，不要在客户端按字符个数推算偏移量。一个 UTF-8 中文字符占 3 个字节，按字符切分很容易截断多字节序列或漏读内容。`GET /v1/text` 会在未读完时返回对齐到完整 UTF-8 字符边界的 `next_byte`，下一页直接把 `offset` 设为上一页的 `next_byte` 即可无损拼接全文。
 
@@ -558,7 +560,7 @@ print(f"共 {snippet['total_lines']} 行:\n{snippet['content']}")
 # 2. 使用服务端返回的 next_byte 安全翻页读取完整长文本（永不截断中文字符）
 parts, offset = [], 0
 while True:
-    page = sandbox.read_text("src/app.py", offset=offset, max_bytes=4096)
+    page = sandbox.read_text("src/app.py", offset=offset, max_lines=120, max_tokens=2048)
     parts.append(page["content"])
     if "next_byte" not in page:
         break
@@ -585,7 +587,7 @@ console.log(`共 ${snippet.total_lines} 行:\n${snippet.content}`)
 // 2. 跟随 next_byte 按 UTF-8 安全字节边界翻页拼接全文
 const parts = []
 for (let offset = 0; ; ) {
-  const page = await sandbox.readText('src/app.py', { offset, max_bytes: 4096 })
+  const page = await sandbox.readText('src/app.py', { offset, max_lines: 120, max_tokens: 2048 })
   parts.push(page.content)
   if (page.next_byte === undefined) break
   offset = page.next_byte
@@ -635,7 +637,7 @@ func main() {
 	for offset := 0; ; {
 		page, err := sandbox.ReadText(ctx, "src/app.py", runbox.TextRange{
 			Offset:   offset,
-			MaxBytes: 4096,
+			MaxLines: 120, MaxTokens: 2048,
 		})
 		if err != nil {
 			log.Fatal(err)
@@ -659,7 +661,7 @@ curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&start_line=1&end_line=2
   -H "X-Runbox-Identity: alice"
 
 # 2. 按字节偏移翻页读取；若响应含 next_byte，下一次请求传 offset=<next_byte>
-curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&offset=0&max_bytes=4096" \
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&offset=0&max_lines=120&max_tokens=2048" \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```

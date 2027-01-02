@@ -950,18 +950,18 @@ func main() {
 
 | 工具名称 | 所需权限 | 输入参数 | 功能说明 |
 | --- | --- | --- | --- |
-| `execute_command` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs` | 在工作区同步运行 Shell 命令，返回 `exit_code`、`stdout` 与 `out/` 产物列表 |
+| `execute_command` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs`、`max_output_lines`、`max_output_tokens`、`output_log` | 在工作区同步运行 Shell 命令，返回 `exit_code`、`stdout` 与 `out/` 产物列表 |
 | `list_directory` | `files.read` | `path`（可选，省略则列根目录） | 列出指定工作区目录下的文件与子目录元信息 |
-| `read_file` | `files.read` | `path`（必填）、`start_line`、`end_line`、`offset`、`max_bytes` | 按 1 起始闭区间行号或字节偏移读取 UTF-8 文本，未读完时返回 `next_byte` |
+| `read_file` | `files.read` | `path`（必填）、`start_line`、`end_line`、`offset`、`max_lines`, `max_tokens` | 按 1 起始闭区间行号或字节偏移读取 UTF-8 文本，未读完时返回 `next_byte` |
 | `write_file` | `files.write` | `path`（必填）、`content`（必填） | 创建或整份覆盖单个 UTF-8 文本文件；`content` 为空字符串时清空文件 |
 | `edit_file` | `files.write` | `path`（必填）、`edits`（必填，`1~64` 项 `old_text`、`new_text`、可选 `start_line`） | 在单文件内执行 `1` 到 `64` 处互不重叠的精确替换，`start_line` 用于消除重复匹配歧义 |
 | `apply_patch` | `files.write` | `diff`（必填）、`check`（可选布尔值） | 在工作区内校验（`check=true`）或正式应用多文件 Git `unified diff` 补丁 |
 | `create_session` | `execute` | `runtime`（必填：`shell`、`python` 或 `node`）、`idle_timeout_seconds`、`lifetime_seconds` | 启动常驻有状态解释器进程，返回 32 位十六进制会话 `id` |
 | `list_sessions` | `execute` | 无参数 | 列出当前身份下所有存活的解释器会话 |
 | `get_session` | `execute` | `id`（必填） | 查询单个解释器会话的运行状态（`idle`、`running`、`closed`）与过期时间 |
-| `exec_session` | `execute` | `id`（必填）、`code`（必填）、`timeout_seconds` | 在指定常驻解释器中执行代码并保留内存状态；单步执行超时会关闭会话 |
+| `exec_session` | `execute` | `id`（必填）、`code`（必填）、`timeout_seconds`、`max_output_lines`、`max_output_tokens`、`output_log` | 在指定常驻解释器中执行代码并保留内存状态；单步执行超时会关闭会话 |
 | `close_session` | `execute` | `id`（必填） | 终止指定解释器会话并释放进程资源 |
-| `start_job` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs` | 启动后台异步 Shell 任务并立即返回任务 `id` |
+| `start_job` | `execute` | `command`（必填）、`timeout_seconds`、`skip_outputs`、`max_output_lines`、`max_output_tokens`、`output_log` | 启动后台异步 Shell 任务并立即返回任务 `id` |
 | `list_jobs` | `execute` | 无参数 | 列出当前工作区正在运行与近期结束的后台任务 |
 | `get_job` | `execute` | `id`（必填） | 查询后台任务状态、退出码、累计输出字节数与起止时间 |
 | `job_output` | `execute` | `id`（必填）、`offset`、`limit`、`wait_ms`（最大 `30000`） | 按字节偏移长轮询增量读取任务日志，下一页把 `offset` 设为返回的 `next_offset` |

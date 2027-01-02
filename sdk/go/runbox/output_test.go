@@ -32,16 +32,16 @@ func TestRunSendsOutputOptionsAndDecodesLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := client.Run(context.Background(), ExecRequest{
-		Command:        "true",
-		Timeout:        time.Second,
-		MaxOutputLines: 3,
-		MaxOutputBytes: 2048,
-		OutputLog:      ".logs/exec_x.log",
+		Command:         "true",
+		Timeout:         time.Second,
+		MaxOutputLines:  3,
+		MaxOutputTokens: 2048,
+		OutputLog:       ".logs/exec_x.log",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sent.MaxOutputLines != 3 || sent.MaxOutputBytes != 2048 || sent.OutputLog != ".logs/exec_x.log" {
+	if sent.MaxOutputLines != 3 || sent.MaxOutputTokens != 2048 || sent.OutputLog != ".logs/exec_x.log" {
 		t.Fatalf("request options = %+v", sent)
 	}
 	if result.LogPath != ".logs/exec_x.log" || result.OutputLines != 7 || result.OutputBytes != 4096 ||
@@ -58,9 +58,9 @@ func TestRunMultipartSendsOutputOptions(t *testing.T) {
 			return
 		}
 		form = map[string]string{
-			"max_output_lines": r.FormValue("max_output_lines"),
-			"max_output_bytes": r.FormValue("max_output_bytes"),
-			"output_log":       r.FormValue("output_log"),
+			"max_output_lines":  r.FormValue("max_output_lines"),
+			"max_output_tokens": r.FormValue("max_output_tokens"),
+			"output_log":        r.FormValue("output_log"),
 		}
 		file, _, err := r.FormFile("files")
 		if err != nil {
@@ -77,16 +77,16 @@ func TestRunMultipartSendsOutputOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = client.Run(context.Background(), ExecRequest{
-		Command:        "true",
-		Files:          []FileUpload{{Path: "files/in.txt", Reader: strings.NewReader("x"), Size: 1}},
-		MaxOutputLines: 4,
-		MaxOutputBytes: 1024,
-		OutputLog:      "work/exec.log",
+		Command:         "true",
+		Files:           []FileUpload{{Path: "files/in.txt", Reader: strings.NewReader("x"), Size: 1}},
+		MaxOutputLines:  4,
+		MaxOutputTokens: 1024,
+		OutputLog:       "work/exec.log",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if form["max_output_lines"] != "4" || form["max_output_bytes"] != "1024" || form["output_log"] != "work/exec.log" {
+	if form["max_output_lines"] != "4" || form["max_output_tokens"] != "1024" || form["output_log"] != "work/exec.log" {
 		t.Fatalf("multipart options = %+v", form)
 	}
 }

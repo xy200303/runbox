@@ -74,7 +74,13 @@ func main() {
 }
 ```
 
-`ExecRequest` also accepts `MaxOutputLines`, `MaxOutputBytes` and `OutputLog`.
+Use `TextRange{MaxLines: 120, MaxTokens: 2048}` for a text page.
+For a bounded WebSocket terminal, pass `Event{MaxOutputLines: 120, MaxOutputTokens: 2048}`
+at startup. Live output continues. The exit preview keeps the most recent
+text within both limits. Set `LogOnOverflow: true` to save the terminal
+transcript only on overflow. Tokens use `o200k_base`.
+
+`ExecRequest` also accepts `MaxOutputLines`, `MaxOutputTokens` and `OutputLog`.
 When either limit is exceeded, Runbox saves the complete output to a workspace
 log and returns `LogPath`, `OutputLines`, `OutputBytes` and `OutputTruncated`;
 `OutputLog` always saves the full output at the given workspace path. Streamed

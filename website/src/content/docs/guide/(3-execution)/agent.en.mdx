@@ -949,18 +949,18 @@ Each tool enforces the token permissions bound to `Authorization` (for example, 
 
 | Tool Name | Permission | Input Parameters | Description |
 | --- | --- | --- | --- |
-| `execute_command` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs` | Run a synchronous shell command in the workspace and return `exit_code`, `stdout`, and `out/` artifacts |
+| `execute_command` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs`, `max_output_lines`, `max_output_tokens`, `output_log` | Run a synchronous shell command in the workspace and return `exit_code`, `stdout`, and `out/` artifacts |
 | `list_directory` | `files.read` | `path` (optional; omit for workspace root) | List entries (`name`, `path`, `size`, `is_dir`, `modified`) in a workspace directory |
-| `read_file` | `files.read` | `path` (required), `start_line`, `end_line`, `offset`, `max_bytes` | Read UTF-8 text by inclusive 1-based line numbers or byte `offset`; continue pagination with `next_byte` |
+| `read_file` | `files.read` | `path` (required), `start_line`, `end_line`, `offset`, `max_lines`, `max_tokens` | Read UTF-8 text by inclusive 1-based line numbers or byte `offset`; continue pagination with `next_byte` |
 | `write_file` | `files.write` | `path` (required), `content` (required) | Create or overwrite one UTF-8 file; an empty `content` string truncates the file |
 | `edit_file` | `files.write` | `path` (required), `edits` (required: `1–64` items with `old_text`, `new_text`, optional `start_line`) | Apply `1` to `64` disjoint exact replacements in one UTF-8 file, using `start_line` to disambiguate matches |
 | `apply_patch` | `files.write` | `diff` (required), `check` (optional boolean) | Validate (`check=true`) or apply a multi-file Git `unified diff` patch across the workspace |
 | `create_session` | `execute` | `runtime` (required: `shell`, `python`, or `node`), `idle_timeout_seconds`, `lifetime_seconds` | Start a persistent stateful interpreter process and return its 32-char hex session `id` |
 | `list_sessions` | `execute` | *(none)* | List active interpreter sessions for the current workspace identity |
 | `get_session` | `execute` | `id` (required) | Read interpreter session status (`idle`, `running`, `closed`) and expiration timestamps |
-| `exec_session` | `execute` | `id` (required), `code` (required), `timeout_seconds` | Execute code in a live interpreter session while preserving memory state; a timeout closes the session |
+| `exec_session` | `execute` | `id` (required), `code` (required), `timeout_seconds`, `max_output_lines`, `max_output_tokens`, `output_log` | Execute code in a live interpreter session while preserving memory state; a timeout closes the session |
 | `close_session` | `execute` | `id` (required) | Stop the interpreter session and release its process resources |
-| `start_job` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs` | Launch a detached background shell command and return its job `id` immediately |
+| `start_job` | `execute` | `command` (required), `timeout_seconds`, `skip_outputs`, `max_output_lines`, `max_output_tokens`, `output_log` | Launch a detached background shell command and return its job `id` immediately |
 | `list_jobs` | `execute` | *(none)* | List running and recent background jobs in the current workspace |
 | `get_job` | `execute` | `id` (required) | Read background job status, `exit_code`, `output_bytes`, and timestamps |
 | `job_output` | `execute` | `id` (required), `offset`, `limit`, `wait_ms` (up to `30000`) | Long-poll incremental job output starting at `offset`; pass `next_offset` on the subsequent call |

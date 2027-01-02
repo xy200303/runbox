@@ -168,9 +168,16 @@ func (s *Service) Remove(ctx context.Context, id sandbox.Identity, rel string) e
 	return err
 }
 
-func (s *Service) ReadText(ctx context.Context, id sandbox.Identity, rel string, q workspace.TextRange) (workspace.TextPage, error) {
-	result, err := s.existing(ctx, id, fileops.Request{Op: fileops.ReadText, Path: rel, Query: q, Limit: min(s.opts.MaxUploadBytes, workspace.MaxTextBytes)})
-	return result.Page, err
+func (s *Service) ReadText(ctx context.Context, id sandbox.Identity, rel string, q sandbox.TextRange) (workspace.TextPage, error) {
+	if q.MaxTokens < 0 || q.MaxLines < 0 {
+		return workspace.TextPage{}, sandbox.BadRequest("max_lines and max_tokens must be nonnegative")
+	}
+	bounds := workspace.TextRange{StartLine: q.StartLine, EndLine: q.EndLine, Offset: q.Offset, MaxBytes: s.opts.MaxStdoutBytes}
+	result, err := s.existing(ctx, id, fileops.Request{Op: fileops.ReadText, Path: rel, Query: bounds, Limit: min(s.opts.MaxUploadBytes, workspace.MaxTextBytes)})
+	if err != nil {
+		return workspace.TextPage{}, err
+	}
+	return limitTextPage(result.Page, q)
 }
 
 func (s *Service) ChangeText(ctx context.Context, id sandbox.Identity, rel string, change workspace.TextChange) (bool, error) {

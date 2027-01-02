@@ -286,6 +286,7 @@ func scanFeatures() map[string]bool {
 	}
 	features := make(map[string]bool, len(candidates)+8)
 	features["text_api"] = true
+	features["token_limits"] = true
 	features["jobs"] = true
 	for _, language := range []string{"shell", "python", "node"} {
 		_, _, err := proc.InterpreterCommand(language)

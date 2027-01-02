@@ -235,9 +235,8 @@ type Result struct {
 	OutputBytes int64 `json:"output_bytes,omitempty"`
 	// OutputTruncated reports that only a bounded preview was returned inline.
 	OutputTruncated bool `json:"output_truncated,omitempty"`
-	// OutputPreview carries the bounded preview for streamed commands whose
-	// inline output events stopped at the limit. Non-streaming commands use
-	// Stdout for the preview.
+	// OutputPreview carries the tail of a bounded terminal or the prefix
+	// sent before a command stream reached its limit.
 	OutputPreview string `json:"output_preview,omitempty"`
 	// LogTruncated reports that the log itself hit the server's size limit.
 	LogTruncated bool `json:"log_truncated,omitempty"`
@@ -267,24 +266,24 @@ type ExecRequest struct {
 	Timeout     time.Duration
 	Files       []FileUpload
 	Secrets     map[string]string
-	// MaxOutputLines and MaxOutputBytes bound inline output. When either is
+	// MaxOutputLines and MaxOutputTokens bound inline output. When either is
 	// exceeded, the complete output is saved to a workspace log and LogPath is
 	// returned by the server.
-	MaxOutputLines int
-	MaxOutputBytes int
+	MaxOutputLines  int
+	MaxOutputTokens int
 	// OutputLog saves the complete output to this workspace-relative path even
 	// when it stays below the inline limit.
 	OutputLog string
 }
 
 type Command struct {
-	SkipOutputs    bool              `json:"skip_outputs,omitempty"`
-	Command        string            `json:"command"`
-	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
-	Secrets        map[string]string `json:"secrets,omitempty"`
-	MaxOutputLines int               `json:"max_output_lines,omitempty"`
-	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
-	OutputLog      string            `json:"output_log,omitempty"`
+	SkipOutputs     bool              `json:"skip_outputs,omitempty"`
+	Command         string            `json:"command"`
+	TimeoutSeconds  int               `json:"timeout_seconds,omitempty"`
+	Secrets         map[string]string `json:"secrets,omitempty"`
+	MaxOutputLines  int               `json:"max_output_lines,omitempty"`
+	MaxOutputTokens int               `json:"max_output_tokens,omitempty"`
+	OutputLog       string            `json:"output_log,omitempty"`
 }
 
 // FileOperation is scoped to a single workspace. Destination is a folder for
@@ -369,12 +368,12 @@ type SessionOptions struct {
 }
 
 type SessionCode struct {
-	Code           string            `json:"code"`
-	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
-	Secrets        map[string]string `json:"secrets,omitempty"`
-	MaxOutputLines int               `json:"max_output_lines,omitempty"`
-	MaxOutputBytes int               `json:"max_output_bytes,omitempty"`
-	OutputLog      string            `json:"output_log,omitempty"`
+	Code            string            `json:"code"`
+	TimeoutSeconds  int               `json:"timeout_seconds,omitempty"`
+	Secrets         map[string]string `json:"secrets,omitempty"`
+	MaxOutputLines  int               `json:"max_output_lines,omitempty"`
+	MaxOutputTokens int               `json:"max_output_tokens,omitempty"`
+	OutputLog       string            `json:"output_log,omitempty"`
 }
 
 type Session struct {
@@ -418,14 +417,19 @@ type JobOutput struct {
 const EventHeartbeat = "heartbeat"
 
 type Event struct {
-	Type           string  `json:"type"`
-	Data           string  `json:"data,omitempty"`
-	Result         *Result `json:"result,omitempty"`
-	Error          *Error  `json:"error,omitempty"`
-	Cols           uint16  `json:"cols,omitempty"`
-	Rows           uint16  `json:"rows,omitempty"`
-	Command        string  `json:"command,omitempty"`
-	TimeoutSeconds int     `json:"timeout_seconds,omitempty"`
+	// LogOnOverflow saves the terminal transcript only if its preview is truncated.
+	LogOnOverflow   bool    `json:"log_on_overflow,omitempty"`
+	MaxOutputLines  int     `json:"max_output_lines,omitempty"`
+	MaxOutputTokens int     `json:"max_output_tokens,omitempty"`
+	OutputLog       string  `json:"output_log,omitempty"`
+	Type            string  `json:"type"`
+	Data            string  `json:"data,omitempty"`
+	Result          *Result `json:"result,omitempty"`
+	Error           *Error  `json:"error,omitempty"`
+	Cols            uint16  `json:"cols,omitempty"`
+	Rows            uint16  `json:"rows,omitempty"`
+	Command         string  `json:"command,omitempty"`
+	TimeoutSeconds  int     `json:"timeout_seconds,omitempty"`
 }
 
 type PatchRequest struct {
@@ -441,10 +445,12 @@ type TextRange struct {
 	StartLine int `json:"start_line,omitempty"`
 	EndLine   int `json:"end_line,omitempty"`
 	Offset    int `json:"offset,omitempty"`
-	MaxBytes  int `json:"max_bytes,omitempty"`
+	MaxLines  int `json:"max_lines,omitempty"`
+	MaxTokens int `json:"max_tokens,omitempty"`
 }
 
 type TextPage struct {
+	StartByte  int    `json:"start_byte,omitempty"`
 	Content    string `json:"content"`
 	StartLine  int    `json:"start_line"`
 	EndLine    int    `json:"end_line"`

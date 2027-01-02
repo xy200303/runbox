@@ -102,6 +102,7 @@ func streamPage(r io.Reader, q TextRange, limit int64) (TextPage, error) {
 		}
 		page.NextByte = start + len(data)
 	}
+	page.StartByte = max(0, start)
 	page.Content = string(data)
 	page.EndLine = page.StartLine + lineCount(data) - 1
 	return page, nil

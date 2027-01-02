@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xy200303/runbox/internal/executor/proc"
 	"github.com/xy200303/runbox/internal/shared/caller"
 	sandbox "github.com/xy200303/runbox/sdk/go/runbox"
 )
@@ -80,6 +81,9 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 	if int64(len(req.Code)) > s.opts.MaxCommandBytes {
 		return empty, sandbox.TooLarge("session code exceeds the command limit")
 	}
+	if err := proc.ValidateSecrets(req.Secrets); err != nil {
+		return empty, err
+	}
 	timeout, err := commandTimeout(req.TimeoutSeconds)
 	if err != nil {
 		return empty, err
@@ -87,7 +91,7 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 	if timeout == 0 {
 		timeout = s.opts.DefaultTimeout
 	}
-	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputBytes, req.OutputLog)
+	opts, captureOutput, err := normalizeOutputOptions(req.MaxOutputLines, req.MaxOutputTokens, req.OutputLog)
 	if err != nil {
 		return empty, err
 	}
@@ -105,7 +109,7 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 			return empty, sandbox.Conflict("busy", "workspace is being removed or runner is shutting down")
 		}
 		defer s.work.unpin(c.Key())
-		capture = newOutputCapture(effectiveInlineBytes(limit, opts.MaxBytes), opts, "session", false, s.maxLogBytes(), nil, nil)
+		capture = newOutputCapture(limit, opts, "session", false, s.maxLogBytes(), nil, nil)
 		out = capture.stdoutWriter()
 	}
 	started := time.Now()
@@ -120,12 +124,7 @@ func (s *Service) ExecSession(ctx context.Context, id sandbox.Identity, sessionI
 		} else if captureErr != nil {
 			err = withOutputResult(sandbox.Internal("save output log: "+captureErr.Error()), info)
 		} else {
-			result.Stdout = info.Preview
-			result.LogPath = info.LogPath
-			result.OutputLines = info.OutputLines
-			result.OutputBytes = info.OutputBytes
-			result.OutputTruncated = info.OutputTruncated
-			result.LogTruncated = info.LogTruncated
+			info.apply(&result, false)
 		}
 	}
 	e := sandbox.Execution{IdentityHash: c.Key(), Group: c.EffectiveGroup(), Namespace: c.Namespace(), Kind: "session", FinishedAt: time.Now().UTC(), DurationMS: result.DurationMS}

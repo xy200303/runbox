@@ -335,7 +335,7 @@ class Client:
         skip_outputs: bool = False,
         secrets: Optional[Dict[str, str]] = None,
         max_output_lines: int = 0,
-        max_output_bytes: int = 0,
+        max_output_tokens: int = 0,
         output_log: Optional[str] = None,
     ) -> Dict[str, Any]:
         file_list = list(files or [])
@@ -348,10 +348,10 @@ class Client:
             }
             if secrets:
                 payload["secrets"] = secrets
-            if max_output_lines > 0:
+            if max_output_lines != 0:
                 payload["max_output_lines"] = max_output_lines
-            if max_output_bytes > 0:
-                payload["max_output_bytes"] = max_output_bytes
+            if max_output_tokens != 0:
+                payload["max_output_tokens"] = max_output_tokens
             if output_log:
                 payload["output_log"] = output_log
             return self._json(
@@ -366,10 +366,10 @@ class Client:
             fields.append(("skip_outputs", "true"))
         if secrets:
             fields.append(("secrets", json.dumps(secrets, ensure_ascii=False)))
-        if max_output_lines > 0:
+        if max_output_lines != 0:
             fields.append(("max_output_lines", str(max_output_lines)))
-        if max_output_bytes > 0:
-            fields.append(("max_output_bytes", str(max_output_bytes)))
+        if max_output_tokens != 0:
+            fields.append(("max_output_tokens", str(max_output_tokens)))
         if output_log:
             fields.append(("output_log", output_log))
         return self._multipart("/v1/exec", fields, file_list, identity, request_timeout)
@@ -412,9 +412,9 @@ class Client:
         return list(data.get("entries", []))
 
     def read_text(self, path: str, *, start_line=None, end_line=None, offset=None,
-                  max_bytes=None, identity=None) -> Dict[str, Any]:
+                  max_lines=None, max_tokens=None, identity=None) -> Dict[str, Any]:
         params = dict(path=path, start_line=start_line, end_line=end_line, offset=offset,
-                      max_bytes=max_bytes)
+                      max_lines=max_lines, max_tokens=max_tokens)
         url = self._url_path("/v1/text", {k: v for k, v in params.items() if v is not None})
         return self._json("GET", url, identity=identity)
 
@@ -473,15 +473,15 @@ class Client:
     def exec_session(self, session_id: str, code: str, timeout: int = 0,
                      identity: Optional[Identity] = None, *,
                      secrets: Optional[Dict[str, str]] = None,
-                     max_output_lines: int = 0, max_output_bytes: int = 0,
+                     max_output_lines: int = 0, max_output_tokens: int = 0,
                      output_log: Optional[str] = None) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"code": code, "timeout_seconds": timeout}
         if secrets:
             payload["secrets"] = secrets
-        if max_output_lines > 0:
+        if max_output_lines != 0:
             payload["max_output_lines"] = max_output_lines
-        if max_output_bytes > 0:
-            payload["max_output_bytes"] = max_output_bytes
+        if max_output_tokens != 0:
+            payload["max_output_tokens"] = max_output_tokens
         if output_log:
             payload["output_log"] = output_log
         return self._json("POST", self._session_path(session_id) + "/exec",
@@ -493,15 +493,15 @@ class Client:
 
     def start_job(self, command: str, timeout=0, identity=None, *,
                   secrets: Optional[Dict[str, str]] = None,
-                  max_output_lines: int = 0, max_output_bytes: int = 0,
+                  max_output_lines: int = 0, max_output_tokens: int = 0,
                   output_log: Optional[str] = None) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"command": command, "timeout_seconds": timeout}
         if secrets:
             payload["secrets"] = secrets
-        if max_output_lines > 0:
+        if max_output_lines != 0:
             payload["max_output_lines"] = max_output_lines
-        if max_output_bytes > 0:
-            payload["max_output_bytes"] = max_output_bytes
+        if max_output_tokens != 0:
+            payload["max_output_tokens"] = max_output_tokens
         if output_log:
             payload["output_log"] = output_log
         return self._json("POST", "/v1/jobs", payload, identity)
@@ -523,16 +523,16 @@ class Client:
     def exec_stream(self, command: str, timeout=0, identity=None, *,
                     skip_outputs: bool = False,
                     secrets: Optional[Dict[str, str]] = None,
-                    max_output_lines: int = 0, max_output_bytes: int = 0,
+                    max_output_lines: int = 0, max_output_tokens: int = 0,
                     output_log: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         headers = self._headers(identity, {"Accept": "application/x-ndjson", "Content-Type": "application/json"})
         payload: Dict[str, Any] = {"command": command, "timeout_seconds": timeout, "skip_outputs": skip_outputs}
         if secrets:
             payload["secrets"] = secrets
-        if max_output_lines > 0:
+        if max_output_lines != 0:
             payload["max_output_lines"] = max_output_lines
-        if max_output_bytes > 0:
-            payload["max_output_bytes"] = max_output_bytes
+        if max_output_tokens != 0:
+            payload["max_output_tokens"] = max_output_tokens
         if output_log:
             payload["output_log"] = output_log
         body = json.dumps(payload).encode()
@@ -552,14 +552,17 @@ class Client:
             raise EOFError("command stream closed without an exit or error event")
 
     @contextmanager
-    def terminal(self, command="", *, rows=30, cols=100, timeout=0, identity=None):
+    def terminal(self, command="", *, rows=30, cols=100, timeout=0, max_output_lines=0,
+                 max_output_tokens=0, output_log="", log_on_overflow=False, identity=None):
         """Open a PTY and yield a JSON event connection after the ready message."""
         from websockets.sync.client import connect
 
         url, headers, _ = self._target("/v1/terminal", self._headers(identity))
         with connect("ws" + url[4:], additional_headers=headers) as socket:
             terminal = Terminal(socket)
-            terminal.send("start", command=command, rows=rows, cols=cols, timeout_seconds=timeout)
+            terminal.send("start", command=command, rows=rows, cols=cols, timeout_seconds=timeout,
+                          max_output_lines=max_output_lines, max_output_tokens=max_output_tokens,
+                          output_log=output_log, log_on_overflow=log_on_overflow)
             event = terminal.receive(timeout=self.timeout)
             if event["type"] != "ready":
                 detail = event.get("error", {})

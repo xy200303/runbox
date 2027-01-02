@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking** — Replace `max_output_bytes` with `max_output_tokens` in command, stream, session and job requests. Use `max_lines` and `max_tokens` instead of `max_bytes` for text reads. Update the server, execution image and SDKs together. Choose new limits in tokens rather than copying byte values. Signed transfers and server byte ceilings are unchanged.
+- Keep interactive terminal output live and return the most recent lines or tokens in `output_preview` on exit. Set `log_on_overflow` in the WebSocket `start` message to save a transcript only when the buffer overflows. Set `output_log` to choose its path.
+- Count tokens offline with `o200k_base`. Command previews contain the beginning of the output without extra markers. Check `output_truncated` and read `log_path` for the rest.
+- Reject invalid session secrets before opening the requested output log so a failed validation cannot erase a previous run.
+
 ## 0.6.16 — 2027-01-02
 
 - Keep slow and quiet calls open. `POST /v1/exec/stream` returns its headers before the command starts and sends `{"type":"heartbeat"}` after 10 quiet seconds. `POST /v1/exec` and session execution commit `200` after 2 seconds, write a newline every 10 seconds and report a later failure as `{"error":{...},"status":N}`. Terminals send WebSocket pings. Callers with a response-header timeout, such as `http.Transport.ResponseHeaderTimeout`, and idle proxies no longer cut off long commands.

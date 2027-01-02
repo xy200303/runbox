@@ -143,6 +143,7 @@ func referencePage(data []byte, q TextRange) (TextPage, error) {
 		}
 		page.NextByte = end
 	}
+	page.StartByte = start
 	page.Content = string(data[start:end])
 	page.EndLine = page.StartLine + lineCount(data[start:end]) - 1
 	return page, nil

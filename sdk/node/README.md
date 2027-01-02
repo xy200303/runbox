@@ -63,7 +63,13 @@ Each `FileUpload` has a destination `path` and one source, `data` (bytes or stri
 `ReadableStream`, or a Node stream — for example `request` from an incoming
 Express handler). The command reads the file at its specified workspace path.
 
-Pass `maxOutputLines`, `maxOutputBytes` or `outputLog` to bound inline output.
+Use `{ max_lines: 120, max_tokens: 2048 }` for a text page.
+For a bounded WebSocket terminal, pass `{ max_output_lines: 120, max_output_tokens: 2048 }`
+at startup. Live output continues. The exit preview keeps the most recent
+text within both limits. Set `log_on_overflow: true` to save the terminal
+transcript only on overflow. Tokens use `o200k_base`.
+
+Pass `maxOutputLines`, `maxOutputTokens` or `outputLog` to bound inline output.
 When a limit is exceeded, Runbox saves the complete output to a workspace log and
 returns `log_path`, `output_lines`, `output_bytes` and `output_truncated`;
 `outputLog` always saves the full output. The same options work for `execStream`,

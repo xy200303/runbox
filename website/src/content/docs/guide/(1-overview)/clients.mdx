@@ -384,7 +384,7 @@ if res.ExitCode != 0 {
 
 | 操作说明 | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP 端点 |
 | --- | --- | --- | --- | --- |
-| 按行号区间或字节分页读取文本 | `read_text(path, start_line=..., end_line=..., offset=..., max_bytes=...)` | `readText(path, { start_line, end_line, offset, max_bytes })` | `ReadText(ctx, path, TextRange{...})` | `GET /v1/text` |
+| 按行数和 token 数分页读取文本 | `read_text(path, start_line=..., end_line=..., offset=..., max_lines=..., max_tokens=...)` | `readText(path, { start_line, end_line, offset, max_lines, max_tokens })` | `ReadText(ctx, path, TextRange{...})` | `GET /v1/text` |
 | 写入 UTF-8 文本文件（自动建父目录） | `write_text(path, content)` | `writeText(path, content)` | `WriteText(ctx, path, text)` | `PUT /v1/text` |
 | 按精确上下文批量替换文本片段 | `edit_text(path, edits)` | `editText(path, edits)` | `EditText(ctx, path, edits)` | `PATCH /v1/text` |
 | 应用或预检（`check`）Git 统一补丁 | `apply_patch(diff, check=False)` | `applyPatch(diff, check)` | `ApplyPatch(ctx, PatchRequest{...})` | `POST /v1/patch` |

@@ -63,6 +63,7 @@ func (h *Handler) HandleExec(c *gin.Context) {
 		}
 	case "application/json", "":
 		decoder := json.NewDecoder(c.Request.Body)
+		decoder.DisallowUnknownFields()
 		if decodeErr := decoder.Decode(&payload); decodeErr != nil && !errors.Is(decodeErr, io.EOF) {
 			h.failExec(c, httpx.BodyError(decodeErr, "invalid JSON body"))
 			return
@@ -174,12 +175,12 @@ func (h *Handler) ReceiveMultipart(c *gin.Context, id sandbox.Identity, execMode
 				return files, cmd, sandbox.BadRequest("invalid max_output_lines")
 			}
 			cmd.MaxOutputLines = lines
-		case execMode && field == "max_output_bytes":
-			size, parseErr := strconv.Atoi(strings.TrimSpace(value))
-			if parseErr != nil || size < 0 {
-				return files, cmd, sandbox.BadRequest("invalid max_output_bytes")
+		case execMode && field == "max_output_tokens":
+			tokens, parseErr := strconv.Atoi(strings.TrimSpace(value))
+			if parseErr != nil || tokens < 0 {
+				return files, cmd, sandbox.BadRequest("invalid max_output_tokens")
 			}
-			cmd.MaxOutputBytes = size
+			cmd.MaxOutputTokens = tokens
 		case execMode && field == "output_log":
 			cmd.OutputLog = value
 		case execMode && field == "skip_outputs":
@@ -379,12 +380,12 @@ func (h *Handler) HandleTerminal(c *gin.Context) {
 		}
 	}()
 	ready := func() error { return send(sandbox.Event{Type: "ready"}) }
-	code, err := h.svc.Terminal(ctx, id, start, input, ready, &eventWriter{kind: "output", send: send})
+	result, err := h.svc.Terminal(ctx, id, start, input, ready, &eventWriter{kind: "output", send: send})
 	if err != nil {
 		_ = send(eventError(err))
 		return
 	}
-	_ = send(sandbox.Event{Type: "exit", Result: &sandbox.Result{ExitCode: code, Files: []sandbox.Output{}}})
+	_ = send(sandbox.Event{Type: "exit", Result: &result})
 }
 
 func (h *Handler) HandlePatch(c *gin.Context) {

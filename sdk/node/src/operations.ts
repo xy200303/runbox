@@ -6,9 +6,11 @@ export interface TextRange {
   start_line?: number
   end_line?: number
   offset?: number
-  max_bytes?: number
+  max_lines?: number
+  max_tokens?: number
 }
 export interface TextPage {
+  start_byte?: number
   content: string
   start_line: number
   end_line: number
@@ -60,6 +62,10 @@ export type RunEvent =
   | { type: 'ready' }
 
 export interface TerminalOptions {
+  log_on_overflow?: boolean
+  max_output_lines?: number
+  max_output_tokens?: number
+  output_log?: string
   command?: string
   cols?: number
   rows?: number

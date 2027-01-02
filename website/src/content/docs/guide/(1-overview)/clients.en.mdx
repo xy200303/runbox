@@ -384,7 +384,7 @@ The tables below map every public `Client` and `AdminClient` operation across Py
 
 | Operation | Python (`Client`) | Node.js (`Client`) | Go (`*runbox.Client`) | HTTP Endpoint |
 | --- | --- | --- | --- | --- |
-| Read UTF-8 text by line range or byte offset | `read_text(path, start_line=..., end_line=..., offset=..., max_bytes=...)` | `readText(path, { start_line, end_line, offset, max_bytes })` | `ReadText(ctx, path, TextRange{...})` | `GET /v1/text` |
+| Read UTF-8 text by line and token budgets | `read_text(path, start_line=..., end_line=..., offset=..., max_lines=..., max_tokens=...)` | `readText(path, { start_line, end_line, offset, max_lines, max_tokens })` | `ReadText(ctx, path, TextRange{...})` | `GET /v1/text` |
 | Write UTF-8 text file | `write_text(path, content)` | `writeText(path, content)` | `WriteText(ctx, path, text)` | `PUT /v1/text` |
 | Apply exact search-and-replace edits | `edit_text(path, edits)` | `editText(path, edits)` | `EditText(ctx, path, edits)` | `PATCH /v1/text` |
 | Apply or dry-run (`check`) unified Git patch | `apply_patch(diff, check=False)` | `applyPatch(diff, check)` | `ApplyPatch(ctx, PatchRequest{...})` | `POST /v1/patch` |

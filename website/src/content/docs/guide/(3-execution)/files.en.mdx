@@ -532,9 +532,11 @@ curl -fsS "http://127.0.0.1:8099/v1/archive?path=src&path=out" \
 </Tab>
 </Tabs>
 
-## 3.2.7 Line-Range Reads & Byte Pagination
+## 3.2.7 Read by Line and Token Count
 
 Coding agents rarely need an entire 2,000-line file when inspecting one function. `GET /v1/text` accepts inclusive 1-based `start_line` and `end_line` parameters and reports `total_lines`.
+
+Set `max_lines` and `max_tokens` together. Runbox stops at the first limit, counting tokens locally with `o200k_base`. If one character needs more tokens than the budget, increase `max_tokens` and retry.
 
 When reading long UTF-8 files that contain CJK characters, accented letters, or emojis, never compute byte offsets by counting string characters in the caller — multi-byte characters span 2 to 4 bytes and manual character slicing will corrupt or duplicate text. Instead, follow `next_byte` returned by `GET /v1/text`: Runbox aligns every page boundary to a complete UTF-8 rune and omits `next_byte` once EOF is reached.
 
@@ -558,7 +560,7 @@ print(f"Total {snippet['total_lines']} lines:\n{snippet['content']}")
 # 2. Paginate large UTF-8 text safely via next_byte without splitting multi-byte runes
 parts, offset = [], 0
 while True:
-    page = sandbox.read_text("src/app.py", offset=offset, max_bytes=4096)
+    page = sandbox.read_text("src/app.py", offset=offset, max_lines=120, max_tokens=2048)
     parts.append(page["content"])
     if "next_byte" not in page:
         break
@@ -585,7 +587,7 @@ console.log(`Total ${snippet.total_lines} lines:\n${snippet.content}`)
 // 2. Follow next_byte to paginate safely on UTF-8 rune boundaries
 const parts = []
 for (let offset = 0; ; ) {
-  const page = await sandbox.readText('src/app.py', { offset, max_bytes: 4096 })
+  const page = await sandbox.readText('src/app.py', { offset, max_lines: 120, max_tokens: 2048 })
   parts.push(page.content)
   if (page.next_byte === undefined) break
   offset = page.next_byte
@@ -635,7 +637,7 @@ func main() {
 	for offset := 0; ; {
 		page, err := sandbox.ReadText(ctx, "src/app.py", runbox.TextRange{
 			Offset:   offset,
-			MaxBytes: 4096,
+			MaxLines: 120, MaxTokens: 2048,
 		})
 		if err != nil {
 			log.Fatal(err)
@@ -659,7 +661,7 @@ curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&start_line=1&end_line=2
   -H "X-Runbox-Identity: alice"
 
 # 2. Paginate by byte offset; pass next_byte from the response as the next offset
-curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&offset=0&max_bytes=4096" \
+curl -fsS "http://127.0.0.1:8099/v1/text?path=src/app.py&offset=0&max_lines=120&max_tokens=2048" \
   -H "Authorization: Bearer $RUNBOX_TOKEN" \
   -H "X-Runbox-Identity: alice"
 ```
